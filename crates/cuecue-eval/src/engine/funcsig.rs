@@ -185,7 +185,7 @@ impl Engine {
 
     /// Go's `ExtraFuncParam`: a parameter of `val` that `typ` does not declare and that a
     /// call cannot omit.
-    fn extra_func_param<'a>(
+    pub(crate) fn extra_func_param<'a>(
         &self,
         typ: &FuncLit,
         val: &'a FuncLit,
@@ -341,7 +341,7 @@ impl Engine {
     }
 
     /// Go's `Environment.Equal`: the same parent and the same vertex.
-    pub(super) fn env_equal(&self, a: EnvId, b: EnvId) -> bool {
+    pub(crate) fn env_equal(&self, a: EnvId, b: EnvId) -> bool {
         if a == b {
             return true;
         }
@@ -491,18 +491,17 @@ impl Engine {
         {
             return false;
         }
-        for (v, w) in [(x, y), (y, x)] {
-            for t in std::iter::once(v.head).chain(v.types.iter().copied()) {
-                let body = self.func_lit(t).body.is_some();
-                let contains = std::iter::once(w.head)
-                    .chain(w.types.iter().copied())
-                    .any(|u| if body { self.same_func(u, t) } else { u == t });
-                if !contains {
-                    return false;
-                }
-            }
+        x.signatures().all(|t| self.has_func(y, t)) && y.signatures().all(|t| self.has_func(x, t))
+    }
+
+    /// A bodyless signature is identified by its literal and environment.
+    /// Implementations may also match through equal captured values.
+    pub(crate) fn has_func(&mut self, v: &FuncValue, t: FuncType) -> bool {
+        if self.func_lit(t).body.is_none() {
+            v.signatures().any(|u| u == t)
+        } else {
+            v.signatures().any(|u| self.same_func(u, t))
         }
-        true
     }
 }
 

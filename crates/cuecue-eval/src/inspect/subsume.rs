@@ -1,5 +1,7 @@
 //! Subsumption (Go's `Value.Subsume`) and recursive closedness.
 
+mod function;
+
 use std::cmp::Ordering;
 use std::collections::HashSet;
 
@@ -278,6 +280,9 @@ impl Runtime {
         }
         if (kb | ka) != ka {
             return false;
+        }
+        if ka == Kind::FUNC {
+            return self.function_subsumes(a, b, s);
         }
         let (la, lb) = (self.literal(a), self.literal(b));
         if let Some(la) = la {

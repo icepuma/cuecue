@@ -351,3 +351,115 @@ fn child_conflicts_make_the_whole_operand_bottom() -> Result<(), cuecue::Error> 
     }
     Ok(())
 }
+
+fn check_functions(src: &str, expected: bool) {
+    let mut ctx = Context::new();
+    let root = ctx
+        .compile_str("in.cue", &format!("@experiment(functions)\n{src}"))
+        .expect("function declarations");
+    let a = ctx.lookup(root, "a").expect("left");
+    let b = ctx.lookup(root, "b").expect("right");
+    for mask in 0..8 {
+        let options = profile(mask);
+        assert_eq!(
+            ctx.subsumes_with(a, b, options),
+            expected,
+            "{src} {options:?}"
+        );
+        let result = ctx.subsume_with(a, b, options);
+        assert_eq!(result.is_ok(), expected, "{src} {options:?}");
+        if let Err(err) = result {
+            assert_eq!(
+                err.to_string(),
+                "value not an instance",
+                "{src} {options:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn function_parameter_contracts() {
+    // Each row is the left signature. A '1' marks a right signature
+    // subsumed by this row, in the same order as the rows.
+    let signatures = [
+        ("int", "11............1"),
+        ("a: int", ".1............."),
+        ("a: number", ".111..........."),
+        ("a: <10", "...1..........."),
+        ("n: int, ...", "....1.........."),
+        ("n?: int, ...", "111111111111111"),
+        ("n!: int, ...", "....1.1........"),
+        ("int, int", ".......1......."),
+        ("x: _, ...", "........1......"),
+        ("a: int, m?: int, ...", ".1.......1....."),
+        ("a?: int, m?: int, ...", "11..11111111111"),
+        ("...", "111111111111111"),
+        ("", "............1.."),
+        ("int, a!: int", ".............1."),
+        ("int, a?: int", "11...........11"),
+    ];
+    for (left, row) in signatures {
+        assert_eq!(row.len(), signatures.len());
+        for ((right, _), result) in signatures.iter().zip(row.bytes()) {
+            check_functions(
+                &format!("a: func({left}) -> int, b: func({right}) -> int"),
+                result == b'1',
+            );
+        }
+    }
+}
+
+#[test]
+fn function_values_results_and_builtins() {
+    for (src, expected) in [
+        ("a:func(n:int)->number,b:func(n:int)->int", true),
+        ("a:func(n:int)->int,b:func(n:int)->number", false),
+        ("f:func(n:int)->int:n+1,a:f,b:f", true),
+        ("a:func(n:int)->int:n+1,b:func(n:int)->int:n+1", false),
+        ("a:func(n: int)->int,b:func(n:int)->int:n+1", true),
+        ("f:func(a:int,b:int)->int:a*b,g:f(2,...),a:g,b:g", true),
+        ("f:func(a:int,b:int)->int:a*b,a:f(2,...),b:f(2,...)", false),
+        ("f:func(a:int,b:int)->int:a*b,a:f(2,...),b:f(3,...)", false),
+        (
+            "f:func(n:int)->int:n, T:func(n:<8,...)->int,a:f,b:T&f",
+            true,
+        ),
+        (
+            "f:func(n:int)->int:n, T:func(n:<8,...)->int,a:T&f,b:f",
+            false,
+        ),
+        (
+            "xs:[for k in [3,4]{func(x:int)->int:x*k}],a:xs[0],b:xs[1]",
+            false,
+        ),
+        ("a:func(x:int)->int,b:42", false),
+        ("a:_,b:func(x:int)->int:x", true),
+        (
+            "import \"strings\"\na:strings.ToLower,b:strings.ToUpper",
+            false,
+        ),
+        (
+            "import \"strings\"\na:func(string)->string,b:strings.ToLower",
+            true,
+        ),
+        (
+            "import \"strings\"\na:func(arg:string)->string,b:strings.ToLower",
+            false,
+        ),
+        (
+            "import \"strings\"\na:func(string)->int,b:strings.ToLower",
+            false,
+        ),
+        (
+            "import \"strings\"\na:strings.ToLower,b:func(string)->string",
+            false,
+        ),
+        (
+            "import \"strings\"\na:func(string)->string,b:strings.ToLower & func(string)->string",
+            true,
+        ),
+    ] {
+        check_functions(src, expected);
+    }
+}

@@ -179,7 +179,9 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 - [x] Expose `Context::subsume` and `subsume_with` with diagnostics and the
       inexact marker. Check summaries and sorted details for 50 pairs in
       all eight profiles. A child conflict makes its containing value bottom.
-- [ ] Compare function signatures, parameter variance and bodies in subsumption.
+- [x] Compare function types, closures, partial applications, tightened
+      signatures and builtins. All 87 upstream cases and 244 additional
+      pairs matched Go for all eight profiles (2,648 comparisons).
 - [x] Expose original syntax through `Context::source`. Preserve file
       identity, declarations, references, operands with shared offsets and
       the expression that supplies a merged scalar. Test imported fields,

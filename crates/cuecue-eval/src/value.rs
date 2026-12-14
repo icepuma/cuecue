@@ -58,6 +58,11 @@ pub(crate) struct FuncValue {
 }
 
 impl FuncValue {
+    /// The head signature followed by each signature retained by unification.
+    pub(crate) fn signatures(&self) -> impl Iterator<Item = FuncType> + '_ {
+        std::iter::once(self.head).chain(self.types.iter().copied())
+    }
+
     /// Go's `FuncValue.IsPartial`: arguments are bound.
     pub(crate) fn is_partial(&self) -> bool {
         self.args.iter().any(Option::is_some)

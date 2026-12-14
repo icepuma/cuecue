@@ -90,10 +90,21 @@ impl Engine {
         n: usize,
         types: &[FuncType],
     ) -> Vec<Option<usize>> {
+        self.builtin_slots(x, n, types).0
+    }
+
+    /// The matching slots and the labels already attached to the builtin.
+    pub(crate) fn builtin_slots(
+        &self,
+        x: &FuncLit,
+        n: usize,
+        types: &[FuncType],
+    ) -> (Vec<Option<usize>>, FxMap<Label, Option<usize>>) {
         let (by_label, _) = builtin_param_labels(self, types);
         let mut used = vec![false; n];
         let mut pos = 0;
-        x.params
+        let slots = x
+            .params
             .iter()
             .map(|p| {
                 let j = if p.positional {
@@ -106,7 +117,8 @@ impl Engine {
                 used[j] = true;
                 Some(j)
             })
-            .collect()
+            .collect();
+        (slots, by_label)
     }
 
     /// Go's `checkBuiltinTightening`.
