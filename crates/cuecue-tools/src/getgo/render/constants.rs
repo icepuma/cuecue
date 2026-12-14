@@ -344,13 +344,23 @@ impl<'a> ConstantType<'a> {
 }
 
 fn constant_description(
+    e: &super::Extractor<'_>,
     typ: Option<ConstantType<'_>>,
     kind: &str,
     value: &str,
     source: &str,
 ) -> String {
     if let Some(t) = typ {
-        format!("constant {value} of type {}", t.name())
+        let description = match t {
+            ConstantType::Builtin(name) => format!("type {name}"),
+            ConstantType::Declared(scope, x) => {
+                super::Ty::new(e, scope.pkg, scope.file, x, None).described_type()
+            }
+            ConstantType::Local(scope, x, base) => {
+                format!("{base} type {}", scope.file.operand_text(x.unparen()))
+            }
+        };
+        format!("constant {value} of {description}")
     } else if value == source {
         format!("untyped {kind} constant")
     } else {
@@ -1396,12 +1406,7 @@ impl super::Extractor<'_> {
 
         let source = file.operand_text(x);
         let (kind, value) = constant.operand_diagnostic(typ, || site?.at(x).untyped_kind());
-        let desc = match (typ, base) {
-            (Some(t), Some(name)) if t.name() != name => {
-                format!("constant {value} of {name} type {}", t.name())
-            }
-            _ => constant_description(typ, kind, &value, &source),
-        };
+        let desc = constant_description(self, typ, kind, &value, &source);
         if bound == Bound::Array {
             return Err(if matches!(kind, "int" | "rune") {
                 format!("invalid array length {source} ({desc})")
@@ -1591,7 +1596,7 @@ impl<'a> Writer<'a> {
         self.render_error = Some(format!(
             "{}: invalid operation: {reason} shift count {source} ({})",
             self.constant_position(s, x.pos()),
-            constant_description(t, kind, &text, &source)
+            constant_description(self.e, t, kind, &text, &source)
         ));
         None
     }
@@ -1624,7 +1629,7 @@ impl<'a> Writer<'a> {
                         self.render_error = Some(format!(
                             "{}: invalid operation: shifted operand {source} ({}) must be integer",
                             self.constant_position(s, x.pos()),
-                            left.description(t, &source)
+                            left.description(self.e, t, &source)
                         ));
                         return None;
                     }

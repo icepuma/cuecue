@@ -101,11 +101,10 @@ impl<'ctx> Context<'ctx> {
         found
     }
 
-    fn single_operand<'a>(
-        &'a self,
-        x: &'a Expr,
-        usage: &str,
-    ) -> Result<Option<Actual<'a>>, String> {
+    fn single_operand<'a>(&self, x: &'a Expr, usage: &str) -> Result<Option<Actual<'a>>, String>
+    where
+        'ctx: 'a,
+    {
         self.single_operand_in(x, usage, &mut BTreeSet::new())
     }
 
@@ -137,11 +136,10 @@ impl<'ctx> Context<'ctx> {
         Err(self.diagnostic(x.pos(), msg))
     }
 
-    fn checked_operand<'a>(
-        &'a self,
-        x: &'a Expr,
-        usage: &str,
-    ) -> Result<Option<Actual<'a>>, String> {
+    fn checked_operand<'a>(&self, x: &'a Expr, usage: &str) -> Result<Option<Actual<'a>>, String>
+    where
+        'ctx: 'a,
+    {
         let arg = self.single_operand(x, usage)?;
         if arg.is_some()
             && matches!(

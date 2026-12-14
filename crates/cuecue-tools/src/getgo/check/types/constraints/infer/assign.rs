@@ -270,7 +270,7 @@ impl Actual<'_> {
 }
 
 impl Ty<'_> {
-    fn described_type(&self) -> String {
+    pub(in crate::getgo) fn described_type(&self) -> String {
         if let Some(bound) = self.bound() {
             return format!("type {} constrained by {}", self.text(), bound.text());
         }

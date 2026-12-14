@@ -38,7 +38,7 @@ impl<'a> Body<'a> {
     }
 
     pub(super) fn single_value(c: &mut Context<'a>, x: &'a Expr) -> Option<Actual<'a>> {
-        match c.single_operand_in(x, "value", &mut BTreeSet::new()) {
+        match c.checked_operand(x, "value") {
             Ok(value) => value,
             Err(msg) => {
                 c.errors.push(msg);

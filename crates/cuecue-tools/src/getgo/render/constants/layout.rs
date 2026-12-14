@@ -569,7 +569,7 @@ impl<'a> Measure<'_, 'a> {
                     let desc = match value {
                         Some((super::Constant::Str(b), typ)) => {
                             let text = crate::go::strconv::quote(std::str::from_utf8(&b).ok()?);
-                            super::constant_description(typ, "string", &text, &arg)
+                            super::constant_description(self.writer.e, typ, "string", &text, &arg)
                         }
                         _ => "variable of type string".into(),
                     };

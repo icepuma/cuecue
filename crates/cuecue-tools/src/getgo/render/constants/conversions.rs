@@ -13,9 +13,14 @@ impl<'a> ConstantType<'a> {
 }
 
 impl Constant {
-    pub(super) fn description(&self, typ: Option<ConstantType<'_>>, source: &str) -> String {
+    pub(super) fn description(
+        &self,
+        e: &super::super::Extractor<'_>,
+        typ: Option<ConstantType<'_>>,
+        source: &str,
+    ) -> String {
         let (kind, text) = self.diagnostic();
-        constant_description(typ, kind, &text, source)
+        constant_description(e, typ, kind, &text, source)
     }
 
     // go/constant stores runes as integers. Their type distinguishes
@@ -116,14 +121,7 @@ impl<'a> Writer<'a> {
         let (kind, original) =
             v.operand_diagnostic(from, || self.checked_type(s, x).untyped_kind());
         let text = rounded.unwrap_or(original);
-        let desc = if let Some(t) = from
-            && let Some(base) = t.basic(self.e)
-            && base != t.name()
-        {
-            format!("constant {text} of {base} type {}", t.name())
-        } else {
-            constant_description(from, kind, &text, &source)
-        };
+        let desc = constant_description(self.e, from, kind, &text, &source);
         let pos = self.constant_position(s, x.pos());
         // go/types checks arithmetic results against their underlying basic type.
         let name = if mode == Conversion::Implicit {
