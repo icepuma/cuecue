@@ -326,7 +326,8 @@ impl<'a> Ty<'a> {
         if let Some(binding) = self.binding(base) {
             return binding.type_spec.is_some();
         }
-        super::is_type(self.e, self.pkg, self.file, &self.bounds, base)
+        self.binding(super::import_base(base)).is_none()
+            && super::is_type(self.e, self.pkg, self.file, &self.bounds, base)
     }
 
     fn binding(&self, x: &Expr) -> Option<&Binding<'a>> {
@@ -340,7 +341,8 @@ impl<'a> Ty<'a> {
     }
 
     pub(in crate::getgo) fn named(&self) -> Option<(&'a Package, &'a str)> {
-        if self.signature.is_some() || self.local_type().is_some() {
+        let base = application(self.x.unparen()).0;
+        if self.signature.is_some() || self.binding(super::import_base(base)).is_some() {
             return None;
         }
         match application(self.x).0 {

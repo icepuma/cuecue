@@ -66,6 +66,34 @@ impl<'a> Body<'a> {
         Some(vals)
     }
 
+    fn compound_assignment(
+        &mut self,
+        c: &mut Context<'a>,
+        lhs: &'a [Expr],
+        rhs: &'a [Expr],
+        tok: Token,
+        pos: usize,
+    ) {
+        let ([x], [v]) = (lhs, rhs) else {
+            c.error(
+                pos,
+                format!(
+                    "assignment operation {} requires single-valued expressions",
+                    tok.as_str()
+                ),
+            );
+            return;
+        };
+        let valid = self.expr(c, x);
+        if self.expr(c, v)
+            && valid
+            && c.binary_operands(x, tok, v)
+            && let Some(dest) = Self::value(c, x)
+        {
+            Self::writable(c, &dest);
+        }
+    }
+
     pub(super) fn assignment(
         &mut self,
         c: &mut Context<'a>,
@@ -76,17 +104,7 @@ impl<'a> Body<'a> {
         start: usize,
     ) {
         if !matches!(tok, Token::Assign | Token::Define) {
-            if let ([x], [v]) = (lhs, rhs) {
-                let valid = self.expr(c, x);
-                if self.expr(c, v)
-                    && valid
-                    && c.binary_operands(x, tok, v)
-                    && let Some(dest) = Self::value(c, x)
-                {
-                    Self::writable(c, &dest);
-                }
-            }
-            return;
+            return self.compound_assignment(c, lhs, rhs, tok, pos);
         }
         let top = self.delayed.len();
         let define = tok == Token::Define;

@@ -4,7 +4,10 @@ use super::{Actual, BTreeSet, Expr, FuncType, Mode, Selection, Token, Ty, applic
 use crate::{
     getgo::{
         Package,
-        check::{Initializer, types::function},
+        check::{
+            Initializer,
+            types::{function, import_base},
+        },
     },
     go::ast::Ident,
 };
@@ -121,7 +124,7 @@ impl<'a> Ty<'a> {
     }
 
     fn symbol(&self, expr: &'a Expr) -> Option<(&'a Package, &'a str)> {
-        if self.binding(expr).is_some() {
+        if self.binding(import_base(expr)).is_some() {
             return None;
         }
         match expr {
@@ -141,7 +144,7 @@ impl<'a> Ty<'a> {
     }
 
     fn member(&self, expr: &Expr) -> bool {
-        matches!(expr, Expr::Selector {x, ..} if !self.file.imports.contains_key(self.file.text(x)))
+        matches!(expr, Expr::Selector {x, ..} if self.binding(x).is_some() || !self.file.imports.contains_key(self.file.text(x)))
     }
 
     fn callable(self) -> Option<(Self, &'a FuncType)> {
@@ -392,7 +395,9 @@ impl<'a> Ty<'a> {
                 if ty.local_type().is_some() || ty.bound().is_some() {
                     return Some(vec![typed(ty)]);
                 }
-                if let Some(name) = self.file.unsafe_member(fun) {
+                if self.binding(import_base(fun)).is_none()
+                    && let Some(name) = self.file.unsafe_member(fun)
+                {
                     let ty = self.unsafe_result(name, args, seen)?;
                     return Some(vec![typed(ty)]);
                 }

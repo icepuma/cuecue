@@ -11,7 +11,7 @@ use crate::getgo::check::{
     types::{
         Checker, Checks, Initializer, Local,
         constraints::{Check, Pending},
-        is_type, labels,
+        import_base, is_type, labels,
     },
 };
 use crate::go::ast::{self, BlockStmt, Decl, FieldList, Ident, Spec, Stmt};
@@ -49,11 +49,19 @@ impl<'a> Body<'a> {
         let unused = std::mem::take(&mut self.unused);
         for list in std::iter::once(&sig.params).chain(&sig.results) {
             for field in &list.list {
+                // A variadic parameter has type []T inside the function.
+                // Keep the ellipsis on the signature for call checking.
+                let (typ, init) = match field.typ.as_ref() {
+                    Some(Expr::Ellipsis { elt: Some(t), .. }) => {
+                        (None, Some(Initializer::inferred(&c.ty(t).slice())))
+                    }
+                    typ => (typ, None),
+                };
                 for id in &field.names {
                     self.locals.push(Local {
                         id,
-                        typ: field.typ.as_ref(),
-                        init: None,
+                        typ,
+                        init: init.clone(),
                         used: true,
                         type_spec: None,
                         constant: None,
@@ -393,7 +401,7 @@ impl<'a> Body<'a> {
         if !self.operand(c, x, "statement") {
             return;
         }
-        let local = self.local(x).is_some();
+        let local = self.local(import_base(x)).is_some();
         if c.ty(x).is_type_operand() {
             c.error(
                 x.pos(),
@@ -413,7 +421,10 @@ impl<'a> Body<'a> {
                 op: Token::Arrow, ..
             } => return,
             Expr::Call { fun, .. } => {
-                if self.local(fun).is_some_and(|l| l.type_spec.is_none()) {
+                if self
+                    .local(import_base(fun))
+                    .is_some_and(|l| l.type_spec.is_none())
+                {
                     return;
                 }
                 let name = c.pkg.builtin(fun).or_else(|| c.file.unsafe_builtin(fun));

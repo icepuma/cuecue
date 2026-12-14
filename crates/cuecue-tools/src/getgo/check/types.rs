@@ -183,6 +183,15 @@ pub(super) struct Local<'a> {
     constant: Option<crate::getgo::render::LocalConstant<'a>>,
 }
 
+// An import alias can be shadowed in a block. For a dot import the
+// unqualified name itself is the one that must be resolved locally first.
+fn import_base(x: &Expr) -> &Expr {
+    match x.unparen() {
+        Expr::Selector { x, .. } => x,
+        x => x,
+    }
+}
+
 impl Local<'_> {
     fn lookup<'b>(locals: &'b [Self], x: &Expr) -> Option<&'b Self> {
         let Expr::Ident(n) = x.unparen() else {
@@ -1009,7 +1018,7 @@ impl<'a> Checker<'a, '_> {
     }
 
     fn builtin_name<'x>(&self, fun: &'x Expr) -> Option<&'x str> {
-        if Local::lookup(self.locals, fun).is_some() {
+        if Local::lookup(self.locals, import_base(fun)).is_some() {
             return None;
         }
         self.pkg
@@ -1021,7 +1030,8 @@ impl<'a> Checker<'a, '_> {
         if let Some(local) = Local::lookup(self.locals, operand::type_base(x)) {
             return local.type_spec.is_some();
         }
-        is_type(self.e, self.pkg, self.file, &self.bounds, x)
+        Local::lookup(self.locals, import_base(operand::type_base(x))).is_none()
+            && is_type(self.e, self.pkg, self.file, &self.bounds, x)
     }
 
     fn builtin_operand(&self, x: &Expr) -> bool {
@@ -1034,7 +1044,10 @@ impl<'a> Checker<'a, '_> {
             if self.operand_name_error(expr, usage) {
                 return false;
             }
-            if usage == "value" && self.file.unsafe_builtin(expr).is_some() {
+            if usage == "value"
+                && self.file.unsafe_builtin(expr).is_some()
+                && Local::lookup(self.locals, import_base(expr)).is_none()
+            {
                 self.error(
                     expr.pos(),
                     format!("{} (built-in) must be called", self.file.operand_text(expr)),

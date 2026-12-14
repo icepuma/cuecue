@@ -317,6 +317,9 @@ impl<'a> Checker<'a, '_> {
         let Expr::Ident(id) = x.as_ref() else {
             return false;
         };
+        if super::Local::lookup(self.locals, x).is_some() {
+            return false;
+        }
         let Some(path) = self.file.imports.get(&id.name) else {
             return false;
         };
