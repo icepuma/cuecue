@@ -653,7 +653,7 @@ At `2bed4162`, 2,357 of 2,363 inputs matched. Go also exceeded the limit
 on issue 4540 medium. Rust exceeded it on issue 4531 large. After the
 allocation and ASCII changes, separate runs of both inputs matched the
 Go output and finished within 10 seconds. See `docs/PERFORMANCE.md`.
-The next strict run matched 2,359 of 2,363. Rust completed every input.
+The strict run at `3d1ee0c6` matched 2,359 of 2,363. Rust completed every input.
 The same four Go timeouts from the run at `179d608a` remain failures.
 
 ### Not started
