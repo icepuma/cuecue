@@ -145,7 +145,7 @@ impl Bottom {
         }
     }
 
-    /// Go CombineErrors creates a new bottom when a task returns
+    /// Go's `CombineErrors` creates a new bottom when a task returns
     /// the error that the operator context has already recorded. Its
     /// diagnostic survives, without the child, close or lookup flags.
     pub(crate) fn combined_with_self(&self) -> Arc<Self> {

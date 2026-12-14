@@ -221,6 +221,22 @@ impl Engine {
         Ok(k)
     }
 
+    /// Identify the scalar read that produced an operand's frozen
+    /// cycle. A nested expression can propagate the same failure.
+    fn frozen_operand(&self, b: &Arc<Bottom>) -> Option<VertexId> {
+        if !b.deferred.as_ref()?.concrete_cycle {
+            return None;
+        }
+        self.parked
+            .last()?
+            .operand_waits
+            .iter()
+            .find_map(|&(w, _, _)| {
+                let cycle = self.store.v(w).extra.as_ref()?.frozen_cycle.as_ref()?;
+                Arc::ptr_eq(b, cycle).then_some(w)
+            })
+    }
+
     /// Retain the vertices read by the operands. Resolving a selector a second
     /// time can create a fresh vertex without the evaluated value's source.
     fn binop(
@@ -249,6 +265,20 @@ impl Engine {
         let b = operand(yv, sources[1]);
         match (&a, &b) {
             (Value::Bottom(x), Value::Bottom(y)) => {
+                // If the right operand yields to a running resolver,
+                // unblockTasks completes an earlier field lookup first.
+                // Its own error remains on the selected field. Only the
+                // unresolved scalar still produces a cycle on this retry.
+                if let Some(left) = self.frozen_operand(x)
+                    && let Some(right) = self.frozen_operand(y)
+                    && self.resolver_running(right)
+                    && self
+                        .parked
+                        .last()
+                        .is_some_and(|c| self.waits_for_field(left, c.v))
+                {
+                    return b;
+                }
                 return Value::Bottom(crate::error::combine(x.clone(), y.clone()));
             }
             (Value::Bottom(_), _) => return a,

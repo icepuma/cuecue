@@ -337,7 +337,7 @@ fn scalar_cycles_keep_the_first_operand_while_a_selector_waits() -> io::Result<(
         "#Y:X+\"\"\nX:#Y.a",
         "X:#Y.a\n#Y:X+X",
         "X:#Y.a\nY:X+X\n#Y:X+X",
-        "X:#Y.a\n#Y:X+Z\nZ:#Y.b",
+        "#Y:X+X\nX:#Y.a",
         "X:#Y.a\n#Y:X+Z\nZ:#Y.a+1",
         "X:#Y.a\n#Y:X+Z\nZ:X",
         "X:#Y.a\n#Y:X+Z\nZ:#Y",
@@ -350,11 +350,30 @@ fn scalar_cycles_keep_the_first_operand_while_a_selector_waits() -> io::Result<(
 }
 
 #[test]
+fn scalar_cycles_follow_selector_and_operand_order() -> io::Result<()> {
+    let x = "X:#Y.a";
+    let z = "Z:#Y.b";
+    for y in ["#Y:X+Z", "#Y:Z+X"] {
+        for fields in [
+            [x, y, z],
+            [x, z, y],
+            [y, x, z],
+            [y, z, x],
+            [z, x, y],
+            [z, y, x],
+        ] {
+            compare(&fields.join("\n"), false)?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn independent_inline_selectors_keep_their_own_errors_before_sorting() -> io::Result<()> {
     // When multiple errors share a primary position the number of
     // independent failures affects which secondary positions survive.
     compare(
-        r#"inline: {
+        r"inline: {
     small: f: {n:int, out:1/0}
     medium: {
         f2: (f & {n:2}).out
@@ -372,7 +391,7 @@ fn independent_inline_selectors_keep_their_own_errors_before_sorting() -> io::Re
     }
     acrossFields: ok1: f: {in:number, out:in}
 }
-"#,
+",
         false,
     )
 }

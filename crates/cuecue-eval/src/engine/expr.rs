@@ -341,13 +341,24 @@ impl Engine {
                             && !b.is_unplaced_cycle()
                             && self.cycle_pending(w) =>
                     {
-                        if matches!(
-                            mode,
-                            ReadMode::Concrete | ReadMode::ClosedArgument | ReadMode::Scalar
-                        ) && self.store.v(self.store.deref(w)).status == Status::Expanding
+                        let target = self.store.deref(w);
+                        // A suspended resolver waiting on this reader's
+                        // field set still needs scalarKnown, just like
+                        // one that has not yielded yet.
+                        let suspended = mode == ReadMode::Concrete
+                            && self
+                                .parked
+                                .last()
+                                .is_some_and(|c| self.waits_for_field(target, c.v));
+                        let expanding = self.store.v(target).status == Status::Expanding
+                            && matches!(
+                                mode,
+                                ReadMode::Concrete | ReadMode::ClosedArgument | ReadMode::Scalar
+                            );
+                        if (suspended || expanding)
                             && let Some(reader) = self.parked.last_mut()
                         {
-                            reader.operand_waits.push((self.store.deref(w), pos, mode));
+                            reader.operand_waits.push((target, pos, mode));
                         }
                         // The comparison finalizes the selected member. A
                         // failed lookup inside it keeps its own source,
@@ -382,16 +393,16 @@ impl Engine {
                         } else if mode == ReadMode::FieldSet && self.resolver_running(w) {
                             cycle.deferred().value_wait = Some(w);
                         }
-                        if self.store.v(self.store.deref(w)).failed_cycle() {
+                        if self.store.v(target).failed_cycle() {
                             cycle.children.push(b);
                         }
-                        let target = self.store.deref(w);
-                        if self
-                            .store
-                            .v(target)
-                            .extra
-                            .as_ref()
-                            .is_some_and(|s| s.scalar_frozen)
+                        if suspended
+                            || self
+                                .store
+                                .v(target)
+                                .extra
+                                .as_ref()
+                                .is_some_and(|s| s.scalar_frozen)
                             || (mode == ReadMode::Concrete && self.resolver_running(target))
                         {
                             let state = self.store.vm(target).extra();

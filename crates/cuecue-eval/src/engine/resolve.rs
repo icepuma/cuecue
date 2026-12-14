@@ -991,6 +991,14 @@ impl Engine {
         found
     }
 
+    pub(super) fn waits_for_field(&self, v: VertexId, parent: VertexId) -> bool {
+        self.cycle_waits.get(&v).is_some_and(|wait| {
+            wait.reads
+                .iter()
+                .any(|&(p, label)| p == parent && label.is_some())
+        })
+    }
+
     /// After unblockTasks freezes a scalar read, a second resolver
     /// waiting on that same expression must finish its field lookup
     /// before the expression can resume. Its absent field is incomplete,
@@ -1009,7 +1017,7 @@ impl Engine {
                             .extra
                             .as_ref()
                             .is_some_and(|x| x.frozen_cycle.is_some())
-                        && self.resolver_running(w)
+                        && (self.resolver_running(w) || self.waits_for_field(w, p))
                 })
             })
     }
