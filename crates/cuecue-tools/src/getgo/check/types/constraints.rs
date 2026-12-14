@@ -985,6 +985,7 @@ pub(super) enum Check<'a> {
     Body(&'a crate::go::ast::FuncType, &'a crate::go::ast::BlockStmt),
     Assignment(&'a str, Option<&'a Expr>, &'a Expr),
     Call(&'a Expr),
+    CallArgument(&'a Expr, bool),
     Conversion(&'a Expr),
     Builtin(&'a Expr, &'static str),
     BuiltinArgument(&'a Expr),
@@ -1161,8 +1162,14 @@ impl<'a> Pending<'a> {
             Check::Body(typ, body) => c.function_body(typ, body),
             Check::Assignment(name, target, x) => c.assignment(name, target, x),
             Check::Call(t) => {
-                if !c.has_invalid_operand(t) {
+                if !c.invalid.contains(&std::ptr::from_ref(t)) {
                     c.call(t);
+                }
+            }
+            Check::CallArgument(x, sole) => {
+                if let Some(msg) = c.call_argument_error(x, sole) {
+                    errors.push(msg);
+                    invalid.insert(std::ptr::from_ref(x.unparen()));
                 }
             }
             Check::Init(t, target, tok, count) => {

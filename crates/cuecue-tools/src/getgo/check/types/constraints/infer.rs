@@ -33,8 +33,9 @@ use std::{
 
 type Diagnostic = (token::Pos, String);
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 enum Mode<'a> {
+    Invalid(String),
     Value,
     NamedResult(&'a str),
     FunctionResult(usize),
@@ -134,15 +135,35 @@ impl<'ctx> Context<'ctx> {
         }
     }
 
+    pub(super) fn call_argument_error(&self, x: &Expr, sole: bool) -> Option<String> {
+        if self.invalid_value(x) {
+            return None;
+        }
+        let site = self.ty(x);
+        let values = site.values(&mut BTreeSet::new())?;
+        let msg = match values.as_slice() {
+            [] => format!("{} (no value) used as value", self.file.operand_text(x)),
+            [_] => return None,
+            _ if sole => return None,
+            _ => site.multiple_values(x, &values),
+        };
+        Some(self.diagnostic(x.pos(), msg))
+    }
+
     pub(super) fn call(&mut self, expr: &Expr) {
         let Expr::Call { fun, .. } = expr else { return };
+        if self.invalid_value(fun) {
+            return;
+        }
         let call = self.ty(expr);
         let mut seen = BTreeSet::new();
         let Some((owner, sig)) = call.function(fun, &mut seen) else {
             return;
         };
         let mut errors = Vec::new();
-        let result = call.infer(owner, sig, &mut seen, &mut errors);
+        let result = call.infer(owner, sig, &mut seen, &mut errors, |x| {
+            self.invalid_value(x)
+        });
         self.report(errors);
         if let Err((pos, msg)) = result {
             self.error(pos, msg);
@@ -185,6 +206,7 @@ impl<'a> Ty<'a> {
         sig: &'a FuncType,
         seen: &mut BTreeSet<*const Expr>,
         errors: &mut Vec<Diagnostic>,
+        invalid: impl Fn(&Expr) -> bool,
     ) -> Result<Option<Self>, Diagnostic> {
         let Expr::Call {
             fun,
@@ -216,10 +238,23 @@ impl<'a> Ty<'a> {
         }
         let mut actual = Vec::new();
         for x in args {
-            let Some(values) = self.at(x).values(seen) else {
+            let site = self.at(x);
+            let values = site.values(seen);
+            if invalid(x) {
+                actual.push(Actual {
+                    x,
+                    mode: Mode::Invalid(site.invalid_argument_type(values.as_deref(), seen)),
+                    ty: site,
+                    untyped: None,
+                });
+            } else if let Some(values) = values
+                && !values.is_empty()
+                && (args.len() == 1 || values.len() == 1)
+            {
+                actual.extend(values);
+            } else {
                 return Ok(None);
-            };
-            actual.extend(values);
+            }
         }
         let mut formals: Vec<_> = owner.params(sig).collect();
         let mut generic = Vec::new();
@@ -277,6 +312,12 @@ impl<'a> Ty<'a> {
         }
         let callee = list.filter(|_| owner.scope.is_some());
         if !state.slots.is_empty() {
+            if actual
+                .iter()
+                .any(|arg| matches!(arg.mode, Mode::Invalid(_)))
+            {
+                return Ok(None);
+            }
             let name = self.at(fun).text();
             let error = |msg: String| (self.x.pos(), format!("in call to {name}, {msg}"));
             for (formal, arg) in formals.iter().zip(&actual) {
@@ -370,6 +411,9 @@ impl<'a> Ty<'a> {
             }
         }
         for (formal, arg) in formals.iter().zip(&actual) {
+            if matches!(arg.mode, Mode::Invalid(_)) {
+                continue;
+            }
             // Once inference succeeds, each argument is checked independently.
             let result = if formal.scope == Some(0) {
                 assign::check(self, arg, &owner.at(formal.x))
@@ -424,6 +468,9 @@ impl Ty<'_> {
 
 impl Actual<'_> {
     fn diagnostic_type(&self) -> String {
+        if let Mode::Invalid(text) = &self.mode {
+            return text.clone();
+        }
         if self.ty.scope.is_some()
             && let Some(sig) = self.ty.signature
             && let Some(list) = &sig.type_params

@@ -17,6 +17,14 @@ pub(super) use crate::getgo::check::basic_type as basic;
 
 impl<'a> Ty<'a> {
     pub(super) fn multiple_values(&self, x: &Expr, values: &[Actual<'_>]) -> String {
+        format!(
+            "multiple-value {} (value of type {}) in single-value context",
+            self.file.operand_text(x),
+            Self::tuple_type(values)
+        )
+    }
+
+    fn tuple_type(values: &[Actual<'_>]) -> String {
         let types = values
             .iter()
             .map(|v| match v.mode {
@@ -25,10 +33,49 @@ impl<'a> Ty<'a> {
             })
             .collect::<Vec<_>>()
             .join(", ");
-        format!(
-            "multiple-value {} (value of type ({types})) in single-value context",
-            self.file.operand_text(x)
-        )
+        format!("({types})")
+    }
+
+    // go/types keeps the partially resolved type of an invalid operand for
+    // the argument count diagnostic, even though it cannot be assigned.
+    pub(super) fn invalid_argument_type(
+        &self,
+        values: Option<&[Actual<'_>]>,
+        seen: &mut BTreeSet<*const Expr>,
+    ) -> String {
+        // A failed conversion or a statement builtin leaves its first
+        // operand in place. panic assigns that operand to any first.
+        if let Expr::Call { fun, args, .. } = self.x
+            && let Some(x) = args.first()
+            && (self.at(fun).is_type_operand() || self.pkg.builtin(fun).is_some())
+            && let Some(arg) = self.at(x).single(seen)
+        {
+            return if self.pkg.builtin(fun) == Some("panic") {
+                arg.ty.text()
+            } else {
+                super::arity::summary(&[arg])
+            };
+        }
+        match values {
+            Some([]) => {
+                if let Expr::Call { fun, .. } = self.x
+                    && let Some(arg) = self.at(fun).single(seen)
+                {
+                    return arg.ty.text();
+                }
+            }
+            Some(one @ [_]) => return super::arity::summary(one),
+            Some(tuple) => return Self::tuple_type(tuple),
+            None if self.is_type_operand() => return self.text(),
+            None => {
+                if let Expr::Binary { x, .. } = self.x
+                    && let Some(arg) = self.at(x).single(seen)
+                {
+                    return super::arity::summary(&[arg]);
+                }
+            }
+        }
+        "unknown type".to_owned()
     }
 
     fn element() -> Expr {
@@ -347,7 +394,8 @@ impl<'a> Ty<'a> {
                     let decl = if sig.type_params.is_none() {
                         owner
                     } else {
-                        self.infer(owner, sig, seen, &mut Vec::new()).ok()??
+                        self.infer(owner, sig, seen, &mut Vec::new(), |_| false)
+                            .ok()??
                     };
                     let mut values = Vec::new();
                     for field in sig.results.iter().flat_map(|list| &list.list) {

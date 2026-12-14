@@ -85,38 +85,18 @@ impl<'a> Body<'a> {
             c.error(x.pos(), format!("{text} (type) is not an expression"));
             return site.text();
         }
-        if let Some(args) = site.values(&mut BTreeSet::new()) {
-            match args.as_slice() {
-                [] => {
-                    c.error(x.pos(), format!("{text} (no value) used as value"));
-                    if let Expr::Call { fun, .. } = x.unparen()
-                        && let Some(arg) = Self::value(c, fun)
-                    {
-                        return arg.ty.text();
-                    }
-                }
-                [_] => return arity::summary(&args),
-                _ => {
-                    c.error(x.pos(), site.multiple_values(x, &args));
-                    return format!("({})", arity::summary(&args));
-                }
-            }
-        } else {
-            self.expr(c, x);
-            // A statement builtin keeps the operand type left by its argument check.
-            if let Expr::Call { fun, args, .. } = x.unparen()
-                && let Some(name) = c.pkg.builtin(fun)
-                && let Some(first) = args.first()
-                && let Some(arg) = Self::value(c, first)
-            {
-                return if name == "panic" {
-                    arg.ty.text()
-                } else {
-                    arity::summary(&[arg])
-                };
+        let mut seen = BTreeSet::new();
+        let args = site.values(&mut seen);
+        match args.as_deref() {
+            Some([]) => c.error(x.pos(), format!("{text} (no value) used as value")),
+            Some(one @ [_]) => return arity::summary(one),
+            Some(tuple) => c.error(x.pos(), site.multiple_values(x, tuple)),
+            None => {
+                self.expr(c, x);
             }
         }
-        "unknown type".into()
+        c.ty(x.unparen())
+            .invalid_argument_type(args.as_deref(), &mut seen)
     }
 
     fn return_value(c: &mut Context<'a>, arg: &Actual<'_>, t: &Expr) {

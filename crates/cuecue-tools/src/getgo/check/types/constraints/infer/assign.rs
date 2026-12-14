@@ -240,6 +240,7 @@ impl Actual<'_> {
             return format!("untyped {kind} value");
         }
         let mode = match self.mode {
+            Mode::Invalid(_) => "invalid",
             Mode::Variable => "variable",
             Mode::Value | Mode::NamedResult(_) | Mode::OkValue | Mode::FunctionResult(_) => "value",
             Mode::MapIndex => "map index expression",

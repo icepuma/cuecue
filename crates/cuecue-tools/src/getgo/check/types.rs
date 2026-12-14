@@ -1230,18 +1230,23 @@ impl<'a> Checker<'a, '_> {
                             // Only a sole argument can expand a tuple. Diagnose
                             // each operand before processing the next one.
                             self.defer(constraints::Check::BuiltinArgument(arg));
+                        } else if !invalid
+                            && builtin.is_none()
+                            && matches!(arg.unparen(), Expr::Call { .. })
+                        {
+                            self.defer(constraints::Check::CallArgument(arg, args.len() == 1));
                         }
                     }
                     self.in_argument = outer;
                     if check_callee {
                         self.guard_checks(arg_start, expr);
                     }
-                    if valid_args {
-                        if builtin.is_some() {
-                            self.defer(constraints::Check::Builtin(expr, usage));
-                        } else {
-                            self.defer(constraints::Check::Call(expr));
-                        }
+                    if builtin.is_none() && !invalid {
+                        // An invalid operand still counts for arity. Other operands
+                        // can be checked against a known parameter list.
+                        self.defer(constraints::Check::Call(expr));
+                    } else if valid_args {
+                        self.defer(constraints::Check::Builtin(expr, usage));
                     }
                 }
                 Expr::Index { .. } | Expr::IndexList { .. } => {
