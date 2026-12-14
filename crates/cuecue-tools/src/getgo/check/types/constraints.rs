@@ -986,7 +986,10 @@ impl<'a> Ty<'a> {
         let u = self.underlying();
         let mut set = Set::default();
         match u.x {
-            _ if u.invalid_type() => {}
+            // Invalid definitions cannot contribute a term. A valid
+            // interface still contributes its other methods and embeddings
+            // when a component has a separate diagnostic.
+            _ if u.invalid_underlying() => {}
             Expr::InterfaceType { methods, .. } => {
                 for field in &methods.list {
                     let Some(t) = &field.typ else { continue };
@@ -1019,9 +1022,17 @@ impl<'a> Ty<'a> {
                 op: Token::Or,
                 ..
             } => {
-                let a = u.at(x).type_set(seen);
-                let b = u.at(y).type_set(seen);
-                set.terms = a.terms.zip(b.terms).map(|(mut left, right)| {
+                // go/types.computeUnionTypeSet ignores invalid terms.
+                // In a union they contribute the empty set, not all types.
+                let mut terms = |x| {
+                    let ty = u.at(x);
+                    if ty.invalid_underlying() {
+                        Some(Vec::new())
+                    } else {
+                        ty.type_set(seen).terms
+                    }
+                };
+                set.terms = terms(x).zip(terms(y)).map(|(mut left, right)| {
                     for t in right {
                         if left.iter().any(|a| a.includes(&t)) {
                             continue;
@@ -1037,10 +1048,12 @@ impl<'a> Ty<'a> {
                 op: Token::Tilde,
                 ..
             } => {
-                set.terms = Some(vec![Term {
-                    ty: u.at(x),
-                    tilde: true,
-                }]);
+                let ty = u.at(x);
+                set.terms = Some(if ty.invalid_underlying() {
+                    Vec::new()
+                } else {
+                    vec![Term { ty, tilde: true }]
+                });
             }
             _ => {
                 set.terms = Some(vec![Term {
@@ -1444,7 +1457,7 @@ impl<'a> Context<'a> {
             let mut required = actual.rebind(pkg, file, x);
             required.args = Rc::clone(&bindings);
             required.bindings.clone_from(&self.bindings);
-            if actual.invalid_type() || required.invalid_type() {
+            if actual.invalid_underlying() || required.invalid_underlying() {
                 continue;
             }
             if let Some(msg) = actual.failure(&required) {
@@ -1522,6 +1535,11 @@ impl Ty<'_> {
                 } else if bound.underlying().interface() && bound.underlying().mentions(self) {
                     format!("{b} mentions {v}, but {v} is not in the type set of {b}")
                 } else {
+                    // An unnamed term containing an unresolved type would
+                    // print "invalid type", which Go omits after an error.
+                    if terms.iter().any(|t| t.ty.invalid_type()) {
+                        return None;
+                    }
                     let options = terms.iter().map(Term::text).collect::<Vec<_>>().join(" | ");
                     format!("{v} missing in {options}")
                 };

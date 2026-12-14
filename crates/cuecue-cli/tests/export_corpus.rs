@@ -1382,19 +1382,16 @@ fn get_go_declarations() -> std::io::Result<()> {
             .output()
     };
     let comparisons = std::cell::Cell::new(0usize);
+    let failures = std::cell::Cell::new(0usize);
     let check = |decls: &str, valid: bool| -> std::io::Result<()> {
         fs::write(dir.join("p.go"), format!("package p\n{decls}\n"))?;
         let oracle = run("cue")?;
         let rust = run(env!("CARGO_BIN_EXE_cuecue"))?;
-        assert_eq!(
-            oracle.status.success(),
-            valid,
-            "{decls}: {}",
-            String::from_utf8_lossy(&oracle.stderr)
-        );
-        assert_eq!(rust.stderr, oracle.stderr, "{decls}");
-        assert_eq!(rust.status.code(), oracle.status.code(), "{decls}");
-        assert_eq!(rust.stdout, oracle.stdout, "{decls}");
+        // Report every mismatch, including a reference crash on invalid input.
+        if oracle.status.code() != Some(i32::from(!valid)) || rust != oracle {
+            failures.set(failures.get() + 1);
+            eprintln!("{decls} (valid = {valid})\nGo: {oracle:?}\nRust: {rust:?}");
+        }
         comparisons.set(comparisons.get() + 1);
         Ok(())
     };
@@ -1408,11 +1405,18 @@ fn get_go_declarations() -> std::io::Result<()> {
     check_generic_indices(check)?;
     check_go_reference_limits(&dir, run)?;
     check_go_versions(&dir, check)?;
+    fs::remove_dir_all(dir)?;
+    assert_eq!(
+        failures.get(),
+        0,
+        "of {} Go declarations",
+        comparisons.get()
+    );
     eprintln!(
         "get go: {} exact declaration comparisons",
         comparisons.get()
     );
-    fs::remove_dir_all(dir)
+    Ok(())
 }
 
 fn check_go_reference_limits(
