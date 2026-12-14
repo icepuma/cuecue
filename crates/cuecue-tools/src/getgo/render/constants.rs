@@ -647,6 +647,22 @@ impl<'a> Writer<'a> {
         self.evaluate_origin(s, x, i, seen, &mut None)
     }
 
+    // go/constant.StringLen returns zero for an unknown string constant.
+    // A runtime string has no constant length.
+    fn string_length(
+        &mut self,
+        value: Option<(Constant, Option<ConstantType<'a>>)>,
+    ) -> Option<u64> {
+        match value {
+            Some((Constant::Str(bytes), _)) => Some(bytes.len() as u64),
+            None if matches!(self.constant_failure, Some(ConstantFailure::UnknownBinding)) => {
+                self.constant_failure = None;
+                Some(0)
+            }
+            _ => None,
+        }
+    }
+
     // go/types.keyVal retains object identity for integral constants outside
     // both 64-bit ranges. Only parentheses and typed references preserve it.
     fn evaluate_origin(
@@ -1260,10 +1276,14 @@ impl super::Extractor<'_> {
         site: &crate::getgo::check::Ty<'_>,
         x: &Expr,
     ) -> Option<u64> {
-        let (Constant::Str(bytes), _) = self.optional_constant(site, x)? else {
-            return None;
+        let mut writer = Writer::for_site(self, site);
+        writer.require_constant = false;
+        let scope = Scope {
+            pkg: site.pkg,
+            file: site.file,
         };
-        Some(bytes.len() as u64)
+        let value = writer.evaluate(scope, x, site.iota, &mut BTreeSet::new());
+        writer.string_length(value)
     }
 
     pub(in crate::getgo) fn literal_length(

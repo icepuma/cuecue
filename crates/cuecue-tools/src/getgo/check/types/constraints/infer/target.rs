@@ -231,15 +231,22 @@ impl Context<'_> {
             }
             return;
         }
-        let arg = match self.single_operand(x, "value") {
+        let mut arg = match self.single_operand(x, "value") {
             Ok(Some(arg)) => arg,
             Ok(None) => return,
             Err(error) => return self.errors.push(error),
         };
         let constant = tok == Token::Const;
-        // Generic functions get their type arguments from the destination
-        // signature in the preceding inference pass.
         if arg.mode != Mode::Variable && arg.ty.signature.is_some_and(|s| s.type_params.is_some()) {
+            // A variable can supply a destination signature in the preceding
+            // assignment pass. A constant never supplies one.
+            if constant {
+                if let Err((pos, msg)) = arg.instantiate_without_target(self.file) {
+                    self.error(pos, msg);
+                } else {
+                    self.error(x.pos(), format!("{} is not constant", arg.operand(&site)));
+                }
+            }
             return;
         }
         // A failed constant binding owns its initializer diagnostics.

@@ -518,13 +518,15 @@ impl<'a> Checker<'a, '_> {
             self.in_argument = outer;
             let invalid = tok == Token::Const && self.defer_operand_errors(value, before);
             if !invalid && self.errors.len() == before && valid_type {
-                if matches!(
-                    value.unparen(),
-                    Expr::Ident(_)
-                        | Expr::Selector { .. }
-                        | Expr::Index { .. }
-                        | Expr::IndexList { .. }
-                ) {
+                if tok == Token::Var
+                    && matches!(
+                        value.unparen(),
+                        Expr::Ident(_)
+                            | Expr::Selector { .. }
+                            | Expr::Index { .. }
+                            | Expr::IndexList { .. }
+                    )
+                {
                     // Reverse inference precedes checks on the instantiated constraints.
                     let assignment = self.pending(Check::Assignment(&name.name, typ, value));
                     self.delayed.insert(start, assignment);

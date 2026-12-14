@@ -565,8 +565,8 @@ impl<'a> Measure<'_, 'a> {
                     ));
                     return None;
                 }
-                if let Some((super::Constant::Str(bytes), _)) = value {
-                    return u64::try_from(bytes.len()).ok();
+                if let Some(length) = self.writer.string_length(value) {
+                    return Some(length);
                 }
             }
             _ => {}

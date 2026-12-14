@@ -18,7 +18,7 @@ impl<'a> Body<'a> {
             for (index, id) in names.iter().enumerate() {
                 locals.push(Local {
                     id,
-                    typ: typ.as_ref(),
+                    typ: None,
                     init: None,
                     used: true,
                     type_spec: None,
@@ -37,6 +37,8 @@ impl<'a> Body<'a> {
                         c.error(t.pos(), format!("invalid constant type {}", ty.text()));
                         continue;
                     }
+                    // A valid explicit type survives an invalid initializer.
+                    locals[index].typ = Some(t);
                 }
                 let Some(x) = values.get(index) else { continue };
                 c.inherited = (x.pos() < id.pos()).then(|| id.pos());
