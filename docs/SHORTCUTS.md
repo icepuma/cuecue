@@ -52,10 +52,12 @@ allocations) are not correctness shortcuts and stay until a benchmark says other
 
 ## Open differences from Go CUE v0.18.0
 
-- The [standalone export checks](STATUS.md#standalone-export-checks) keep
-  four timeouts as failures. Go exceeds 10 seconds on all three issue 4603
+- The [standalone export checks](STATUS.md#standalone-export-checks) count
+  every timeout as a failure. Go exceeds 10 seconds on all three issue 4603
   inputs and the large inline union in issue 4540. Rust finishes all four.
   The issue 4603 tests check each result. The large inline union produces
   the same 15 tasks as the equivalent named definition in Go.
+  At `8199d847`, Go also timed out on issue 4540 medium and Rust timed out
+  on issue 4531 large. Both outputs matched in separate, longer runs.
 - Some debug formats for a CUE node, such as `%#v`, include process addresses
   in Go. These addresses change between runs. Rust does not print them.

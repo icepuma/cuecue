@@ -733,6 +733,14 @@ The strict runs at `3d1ee0c6`, `bff2538f` and `9e435269` matched 2,359 of 2,363.
 Rust completed every input in all three runs.
 The same four Go timeouts from the run at `179d608a` remain failures.
 
+At `8199d847`, 2,357 of 2,363 inputs matched within 10 seconds. Go exceeded
+the limit on the same four inputs and issue 4540 medium. Rust exceeded it
+on issue 4531 large. All six count as failures. There were no other
+differences. Separate runs with a 25-second limit matched exit status,
+standard output and standard error for both additional timeouts. Issue
+4531 large produced 2,257,823 bytes (Rust 13.65 s, Go 3.71 s). Issue 4540
+medium produced 12,895 bytes (Rust 0.02 s, Go 11.12 s).
+
 ### Remaining work
 
 - [x] Preserve scalar callback source positions through freeze and thaw.
@@ -782,6 +790,9 @@ The same four Go timeouts from the run at `179d608a` remain failures.
       labels. Preserve dependencies through let chains, including self aliases.
       Reuse scalar and bound results within constrained fields. Run the
       remaining checks with current positions and limits.
+- [x] Invalidate active field recordings, pending results and lazy import
+      caches when size limits change. Check that restoring the same limits
+      after an intervening change cannot revive outdated results.
 - [x] Compare edits and restored inputs with fresh builds, including all
       prior results, diagnostics, expression selections and validation.
       Test multi-file key swaps, collisions, changed limits and YAML spelling.
