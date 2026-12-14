@@ -1,8 +1,6 @@
 //! Types of expressions supplied to a generic call. A variable initialized
 //! by a constant takes its default type, while a const preserves its kind.
-use super::{
-    Actual, BTreeSet, Expr, FuncType, Mode, Selection, Token, Ty, application, components, token,
-};
+use super::{Actual, BTreeSet, Expr, FuncType, Mode, Selection, Token, Ty, application, token};
 use crate::{
     getgo::{Package, check::types::function},
     go::ast::Ident,
@@ -21,7 +19,10 @@ impl<'a> Ty<'a> {
     pub(super) fn multiple_values(&self, x: &Expr, values: &[Actual<'_>]) -> String {
         let types = values
             .iter()
-            .map(|v| v.ty.text())
+            .map(|v| match v.mode {
+                Mode::NamedResult(name) => format!("{name} {}", v.ty.text()),
+                _ => v.ty.text(),
+            })
             .collect::<Vec<_>>()
             .join(", ");
         format!(
@@ -348,13 +349,19 @@ impl<'a> Ty<'a> {
                     } else {
                         self.infer(owner, sig, seen, &mut Vec::new()).ok()??
                     };
-                    return Some(
-                        sig.results
-                            .iter()
-                            .flat_map(components)
-                            .map(|t| typed(decl.at(t)))
-                            .collect(),
-                    );
+                    let mut values = Vec::new();
+                    for field in sig.results.iter().flat_map(|list| &list.list) {
+                        let ty = decl.at(field.typ.as_ref()?);
+                        if field.names.is_empty() {
+                            values.push(typed(ty));
+                        } else {
+                            values.extend(field.names.iter().map(|name| Actual {
+                                mode: Mode::NamedResult(&name.name),
+                                ..typed(ty.clone())
+                            }));
+                        }
+                    }
+                    return Some(values);
                 }
                 match self.pkg.builtin(fun) {
                     Some("new") => {

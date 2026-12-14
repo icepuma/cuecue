@@ -767,10 +767,7 @@ impl<'a> Checker<'a, '_> {
         };
         if let Some((file, spec @ Spec::Type { type_params, .. })) = pkg.type_spec(&n.name) {
             if !std::ptr::eq(pkg, self.pkg) && !exported(&n.name) {
-                self.error(
-                    n.pos(),
-                    format!("name {} not exported by package {}", n.name, pkg.name),
-                );
+                self.unexported_member(n, pkg);
             } else {
                 let expr = if std::ptr::eq(pkg, self.pkg) && self.invalid_alias(file, spec) {
                     self.checks.invalid.insert(std::ptr::from_ref(t));

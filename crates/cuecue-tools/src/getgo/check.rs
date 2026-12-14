@@ -201,7 +201,7 @@ impl Extractor<'_> {
                         tok: tok @ (Token::Const | Token::Var),
                         specs,
                         ..
-                    } => file.arity(self, pkg, *tok, specs, errors),
+                    } => file.arity(*tok, specs, errors),
                     Decl::Func {
                         recv: None,
                         name,
@@ -317,45 +317,26 @@ impl File {
             .filter_map(|(_, _, path)| e.packages.get(path))
             .collect()
     }
-    fn arity(
-        &self,
-        e: &Extractor<'_>,
-        pkg: &Package,
-        tok: Token,
-        specs: &[Spec],
-        errors: &mut Vec<String>,
-    ) {
+    fn arity(&self, tok: Token, specs: &[Spec], errors: &mut Vec<String>) {
         if tok == Token::Const {
             for (spec, init) in const_specs(specs) {
                 self.check_arity(spec, Some(init), errors);
             }
-            return;
-        }
-        for spec in specs {
-            if let Spec::Value { names, values, .. } = spec
-                && self.check_arity(spec, None, errors)
-            {
-                for value in values {
-                    self.assignment(
-                        e,
-                        pkg,
-                        value,
-                        if values.len() == 1 { names.len() } else { 1 },
-                        errors,
-                    );
-                }
+        } else {
+            for spec in specs {
+                self.check_arity(spec, None, errors);
             }
         }
     }
 
     // go/types.arityMatch runs before checking each local declaration, but
     // before checking any initializers at package scope.
-    fn check_arity(&self, spec: &Spec, init: Option<&Spec>, errors: &mut Vec<String>) -> bool {
+    fn check_arity(&self, spec: &Spec, init: Option<&Spec>, errors: &mut Vec<String>) {
         let Spec::Value {
             names, typ, values, ..
         } = spec
         else {
-            return false;
+            return;
         };
         let n = names.len();
         let pos = self.positions.position(spec.pos());
@@ -364,10 +345,9 @@ impl File {
             _ => values.len(),
         };
         if init.is_none() && r == 0 {
-            if typ.is_some() {
-                return true;
+            if typ.is_none() {
+                errors.push(format!("{pos}: missing type or init expr"));
             }
-            errors.push(format!("{pos}: missing type or init expr"));
         } else if let Some(x) = values.get(n) {
             errors.push(format!(
                 "{}: extra init expr {}",
@@ -384,10 +364,7 @@ impl File {
                 self.positions.position(missing.pos()),
                 missing.name
             ));
-        } else {
-            return true;
         }
-        false
     }
 }
 
@@ -618,92 +595,6 @@ fn members(pkg: &Package, errors: &mut Vec<String>) {
                 }
                 _ => break,
             }
-        }
-    }
-}
-
-impl File {
-    fn assignment(
-        &self,
-        e: &Extractor<'_>,
-        pkg: &Package,
-        value: &Expr,
-        n: usize,
-        errors: &mut Vec<String>,
-    ) {
-        let pos = self.positions.position(value.pos());
-        let mismatch = |rhs: &str| format!("{pos}: assignment mismatch: {n} variables but {rhs}");
-        let Expr::Call { fun, .. } = value.unparen() else {
-            if n == 1 {
-                return;
-            }
-            // The type checker distinguishes map lookups from array indices.
-            if matches!(value.unparen(), Expr::Index { .. } | Expr::IndexList { .. })
-                || n == 2
-                    && matches!(
-                        value.unparen(),
-                        Expr::TypeAssert { .. }
-                            | Expr::Unary {
-                                op: Token::Arrow,
-                                ..
-                            }
-                    )
-            {
-                return;
-            }
-            errors.push(mismatch("1 value"));
-            return;
-        };
-        let base = application(fun.unparen()).0.unparen();
-        let sig = match base {
-            Expr::FuncLit { typ, .. } => Some((self, typ.as_ref())),
-            Expr::Ident(id) => types::function(pkg, &id.name),
-            Expr::Selector { x, sel } => self
-                .imports
-                .get(self.text(x))
-                .and_then(|path| e.packages.get(path))
-                .and_then(|dep| types::function(dep, &sel.name)),
-            _ => None,
-        };
-        let actual = if let Some((_, typ)) = sig {
-            typ.results.as_ref().map_or(0, FieldList::num_fields)
-        } else if let Expr::Ident(id) = base
-            && (pkg.decl(&id.name).is_some()
-                || (e.target.basic(&id.name).is_some()
-                    && !pkg
-                        .files
-                        .iter()
-                        .flat_map(|f| &f.ast.decls)
-                        .flat_map(package_names)
-                        .any(|n| n.name == id.name))
-                || pkg.builtin(fun).is_some())
-        {
-            1
-        } else {
-            return;
-        };
-        if n == actual {
-            return;
-        }
-        if actual == 0 {
-            errors.push(format!(
-                "{pos}: {} (no value) used as value",
-                self.operand_text(value)
-            ));
-        } else if n == 1 {
-            if let Some((owner, typ)) = sig
-                && let Some(results) = &typ.results
-            {
-                let types = super::render::method_types(owner, results).join(", ");
-                errors.push(format!(
-                    "{pos}: multiple-value {} (value of type ({types})) in single-value context",
-                    self.operand_text(value)
-                ));
-            }
-        } else {
-            let name = self.operand_text(fun);
-            let suffix = if actual == 1 { "" } else { "s" };
-            errors.push(mismatch(&format!("{name} returns {actual} value{suffix}")));
         }
     }
 }

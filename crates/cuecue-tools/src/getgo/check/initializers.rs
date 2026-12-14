@@ -169,13 +169,16 @@ fn visit(
     });
 }
 
-pub(super) fn exports(pkg: &Package) -> impl Iterator<Item = &str> {
+pub(super) fn members(pkg: &Package) -> impl Iterator<Item = &str> {
     pkg.files
         .iter()
         .flat_map(|f| &f.ast.decls)
         .flat_map(package_names)
         .map(|id| id.name.as_str())
-        .filter(|name| exported(name))
+}
+
+pub(super) fn exports(pkg: &Package) -> impl Iterator<Item = &str> {
+    members(pkg).filter(|name| exported(name))
 }
 
 pub(super) fn declared(

@@ -34,8 +34,9 @@ use std::{
 type Diagnostic = (token::Pos, String);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Mode {
+enum Mode<'a> {
     Value,
+    NamedResult(&'a str),
     FunctionResult(usize),
     OkValue,
     Variable,
@@ -48,13 +49,30 @@ struct Actual<'a> {
     x: &'a Expr,
     ty: Ty<'a>,
     untyped: Option<&'static str>,
-    mode: Mode,
+    mode: Mode<'a>,
 }
 
 mod selector;
 pub(super) use selector::selector_error;
 
 impl<'ctx> Context<'ctx> {
+    // Argument errors do not invalidate the result of a call with a
+    // known, non-generic signature. Inference still needs valid inputs.
+    fn invalid_value(&self, x: &Expr) -> bool {
+        if !self.has_invalid_operand(x) {
+            return false;
+        }
+        let Expr::Call { fun, .. } = x.unparen() else {
+            return true;
+        };
+        self.invalid.contains(&std::ptr::from_ref(x.unparen()))
+            || self.has_invalid_operand(fun)
+            || self
+                .ty(x)
+                .function(fun, &mut BTreeSet::new())
+                .is_none_or(|(_, sig)| sig.type_params.is_some())
+    }
+
     fn single_operand<'a>(
         &'a self,
         x: &'a Expr,
@@ -72,7 +90,7 @@ impl<'ctx> Context<'ctx> {
     where
         'ctx: 'a,
     {
-        if self.has_invalid_operand(x) {
+        if self.invalid_value(x) {
             return Ok(None);
         }
         let site = self.ty(x);
@@ -352,10 +370,15 @@ impl<'a> Ty<'a> {
             }
         }
         for (formal, arg) in formals.iter().zip(&actual) {
-            if formal.scope == Some(0) {
-                errors.extend(assign::check(self, arg, &owner.at(formal.x))?);
+            // Once inference succeeds, each argument is checked independently.
+            let result = if formal.scope == Some(0) {
+                assign::check(self, arg, &owner.at(formal.x))
             } else {
-                errors.extend(assign::check(self, arg, formal)?);
+                assign::check(self, arg, formal)
+            };
+            match result {
+                Ok(extra) => errors.extend(extra),
+                Err(error) => errors.push(error),
             }
         }
         if let Some(list) = list {

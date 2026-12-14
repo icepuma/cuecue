@@ -66,27 +66,6 @@ impl<'a> Body<'a> {
         Some(vals)
     }
 
-    pub(super) fn mismatch(c: &mut Context<'_>, n: usize, rhs: &[Expr], count: usize) {
-        if let Some(v) = rhs.first() {
-            let callee = match v.unparen() {
-                Expr::Call { fun, .. } if rhs.len() == 1 => {
-                    format!("{} returns ", c.file.operand_text(fun))
-                }
-                _ => String::new(),
-            };
-            let plural = |n| if n == 1 { "" } else { "s" };
-            c.error(
-                v.pos(),
-                format!(
-                    "assignment mismatch: {} variable{} but {callee}{count} value{}",
-                    n,
-                    plural(n),
-                    plural(count)
-                ),
-            );
-        }
-    }
-
     pub(super) fn assignment(
         &mut self,
         c: &mut Context<'a>,
@@ -211,7 +190,7 @@ impl<'a> Body<'a> {
             }
         } else {
             if tuple.is_some() || c.errors.len() == before {
-                Self::mismatch(c, lhs.len(), rhs, count);
+                c.assignment_mismatch(lhs.len(), rhs, count);
             }
             if !define && rhs.len() == 1 {
                 for x in lhs {

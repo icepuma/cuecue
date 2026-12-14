@@ -241,7 +241,7 @@ impl Actual<'_> {
         }
         let mode = match self.mode {
             Mode::Variable => "variable",
-            Mode::Value | Mode::OkValue | Mode::FunctionResult(_) => "value",
+            Mode::Value | Mode::NamedResult(_) | Mode::OkValue | Mode::FunctionResult(_) => "value",
             Mode::MapIndex => "map index expression",
             Mode::CommaOk => "comma, ok expression",
         };

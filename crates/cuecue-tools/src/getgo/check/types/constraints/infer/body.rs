@@ -152,7 +152,7 @@ impl<'a> Body<'a> {
                     }
                     tuple = Some(vals);
                 } else {
-                    Self::mismatch(c, names.len(), values, vals.len());
+                    c.assignment_mismatch(names.len(), values, vals.len());
                 }
             }
         } else {

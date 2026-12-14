@@ -148,6 +148,27 @@ fn mismatch(actual: &Ty<'_>, want: &Ty<'_>, source: &str) -> Option<String> {
 }
 
 impl Context<'_> {
+    pub(super) fn assignment_mismatch(&mut self, n: usize, rhs: &[Expr], count: usize) {
+        if let Some(v) = rhs.first() {
+            let callee = match v.unparen() {
+                Expr::Call { fun, .. } if rhs.len() == 1 => {
+                    format!("{} returns ", self.file.operand_text(fun))
+                }
+                _ => String::new(),
+            };
+            let plural = |n| if n == 1 { "" } else { "s" };
+            self.error(
+                v.pos(),
+                format!(
+                    "assignment mismatch: {} variable{} but {callee}{count} value{}",
+                    n,
+                    plural(n),
+                    plural(count)
+                ),
+            );
+        }
+    }
+
     pub(in super::super) fn init(
         &mut self,
         x: &Expr,
@@ -155,35 +176,27 @@ impl Context<'_> {
         tok: Token,
         count: usize,
     ) {
-        if self.has_invalid_operand(x) || typ.is_some_and(|t| self.has_invalid_operand(t)) {
+        if typ.is_some_and(|t| self.has_invalid_operand(t)) {
             return;
         }
         let site = self.ty(x);
-        let Some(vals) = site.assignment_values(x, &mut BTreeSet::new(), count == 2) else {
-            return;
-        };
-        let constant = tok == Token::Const;
         if count > 1 {
-            if let Expr::Call { fun, .. } = x.unparen()
-                && self.file.unsafe_member(fun).is_some()
-            {
-                let name = self.file.operand_text(fun);
+            if self.invalid_value(x) {
+                return;
+            }
+            let Some(vals) = site.assignment_values(x, &mut BTreeSet::new(), count == 2) else {
+                return;
+            };
+            if vals.is_empty() {
                 return self.error(
                     x.pos(),
-                    format!("assignment mismatch: {count} variables but {name} returns 1 value"),
+                    format!("{} (no value) used as value", self.file.operand_text(x)),
                 );
             }
-            if matches!(x.unparen(), Expr::Index { .. } | Expr::IndexList { .. })
-                && vals.len() != count
-            {
-                return self.error(
-                    x.pos(),
-                    format!("assignment mismatch: {count} variables but 1 value"),
-                );
+            if vals.len() != count {
+                return self.assignment_mismatch(count, std::slice::from_ref(x), vals.len());
             }
-            if let Some(t) = typ
-                && vals.len() == count
-            {
+            if let Some(t) = typ {
                 let target = site.at(t);
                 for arg in &vals {
                     match assign::check_value(&site, arg, &target, || "multiple assignment".into())
@@ -195,7 +208,12 @@ impl Context<'_> {
             }
             return;
         }
-        let [arg] = vals.as_slice() else { return };
+        let arg = match self.single_operand(x, "value") {
+            Ok(Some(arg)) => arg,
+            Ok(None) => return,
+            Err(error) => return self.errors.push(error),
+        };
+        let constant = tok == Token::Const;
         // Generic functions get their type arguments from the destination
         // signature in the preceding inference pass.
         if arg.mode != Mode::Variable && arg.ty.signature.is_some_and(|s| s.type_params.is_some()) {
@@ -228,7 +246,7 @@ impl Context<'_> {
         if target.invalid_type() || arg.ty.invalid_type() {
             return;
         }
-        match assign::check_value(&site, arg, &target, || {
+        match assign::check_value(&site, &arg, &target, || {
             if constant {
                 "constant declaration".into()
             } else {

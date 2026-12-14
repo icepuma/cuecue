@@ -302,6 +302,19 @@ impl<'a> Checker<'a, '_> {
         self.in_argument = outer;
     }
 
+    // A private member still has a type. Keep checking its use after
+    // reporting the access error, in the same order as go/types.
+    pub(super) fn unexported_member(&mut self, sel: &ast::Ident, pkg: &Package) {
+        let at = self
+            .file
+            .positions
+            .position(self.inherited.unwrap_or(sel.pos()));
+        self.defer(super::constraints::Check::Error(format!(
+            "{at}: name {} not exported by package {}",
+            sel.name, pkg.name
+        )));
+    }
+
     // Qualified names are resolved before checking the enclosing expression.
     pub(super) fn package_selector(&mut self, expr: &Expr) -> bool {
         let Expr::Selector { x, sel } = expr else {
@@ -322,11 +335,14 @@ impl<'a> Checker<'a, '_> {
             }
         } else if !dep.files.is_empty() && path != "C" {
             let mut hint = String::new();
-            for n in super::super::initializers::exports(dep) {
+            for n in super::super::initializers::members(dep) {
                 if n == sel.name {
+                    if !exported(n) {
+                        self.unexported_member(sel, dep);
+                    }
                     return true;
                 }
-                if cuecue_stdlib::text::equal_fold(n, &sel.name) {
+                if exported(n) && cuecue_stdlib::text::equal_fold(n, &sel.name) {
                     hint = format!(" (but have {n})");
                 }
             }
@@ -492,6 +508,7 @@ impl<'a> Checker<'a, '_> {
             );
             return;
         }
+        let start = self.delayed.len();
         self.typ(expr);
         // A failed instantiation has no type. A composite type with an
         // invalid component still denotes a type in go/types.
@@ -500,6 +517,7 @@ impl<'a> Checker<'a, '_> {
             && (before == self.errors.len()
                 || !matches!(base, Expr::Index { .. } | Expr::IndexList { .. }))
         {
+            let at = self.errors.len();
             self.error(
                 expr.pos(),
                 format!(
@@ -507,6 +525,10 @@ impl<'a> Checker<'a, '_> {
                     self.file.operand_text(expr)
                 ),
             );
+            // Name resolution and type checks precede the value diagnostic.
+            if self.delayed.len() > start {
+                self.defer_operand_errors(expr, at);
+            }
         }
     }
 }
