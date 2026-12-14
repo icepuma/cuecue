@@ -94,7 +94,10 @@ impl Runtime {
 
     /// Set arena and value size limits for subsequent evaluation.
     pub fn set_size_limits(&mut self, limits: crate::SizeLimits) {
-        self.eng.size_limits = limits;
+        if self.eng.size_limits != limits {
+            self.eng.invalidate_field_tracking();
+            self.eng.size_limits = limits;
+        }
     }
 
     /// The first exhausted budget or a cancellation request, if any.

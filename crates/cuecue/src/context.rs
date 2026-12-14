@@ -169,8 +169,6 @@ type Remap = (String, Vec<(u32, u32)>);
 /// share one hidden field namespace. Source positions also depend on the cwd.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct ImportKey {
-    // Import evaluation can consume an oversized value and return a small scalar.
-    size_limits: crate::SizeLimits,
     package: String,
     module: Option<String>,
     dir: String,
@@ -199,6 +197,7 @@ pub struct Context {
     parents: Vec<Value>,
     parent_ids: HashMap<Value, NonZeroU32>,
     pkgs: ImportCache,
+    limits_revision: u64,
     imported_lets: u32,
     pub(crate) ranges: HashMap<String, cuecue_syntax::Ast>,
     anon: u32,
@@ -280,7 +279,13 @@ impl Context {
     /// evaluation. A limit violation stops the current context. Use [`Self::fresh`]
     /// to start a new job with the same limits.
     pub fn set_size_limits(&mut self, limits: crate::SizeLimits) {
-        self.rt.set_size_limits(limits);
+        // Imports are lazy. A package compiled under these limits may have
+        // evaluated its intermediates while a different limit was in force.
+        if self.rt.size_limits() != limits {
+            self.pkgs = ImportCache::default();
+            self.limits_revision += 1;
+            self.rt.set_size_limits(limits);
+        }
     }
 
     /// Reserved capacity of the vertex and environment arenas in bytes.
@@ -420,6 +425,7 @@ impl Context {
             parents: Vec::new(),
             parent_ids: HashMap::new(),
             pkgs: ImportCache::default(),
+            limits_revision: 0,
             imported_lets: 0,
             ranges: HashMap::new(),
             anon: 0,
@@ -1808,7 +1814,6 @@ impl Context {
         hashes: &ImportFingerprints<'_>,
     ) -> Result<PkgId, Error> {
         let key = ImportKey {
-            size_limits: self.rt.size_limits(),
             package: dep.key(),
             module: dep
                 .module

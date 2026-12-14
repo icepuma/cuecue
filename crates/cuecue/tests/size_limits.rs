@@ -266,10 +266,12 @@ fn tighter_limits_recheck_intermediates_in_cached_imports() -> Result<(), Box<dy
     fs.insert("dep/dep.cue", "package dep\nN: len([1, 2, 3])");
     let mut source = |pad| -> Result<_, cuecue::LoadError> {
         fs.insert(
-            "main.cue",
+            "app/main.cue",
             format!("package p\nimport \"example.com/dep\"\nn: dep.N + 1\npad: {pad}"),
         );
-        Ok(cuecue::Loader::new(&fs, "").load(&[".".into()])?.remove(0))
+        Ok(cuecue::Loader::new(&fs, "")
+            .load(&["./app".into()])?
+            .remove(0))
     };
     let original = source(0)?;
     let edited = source(1)?;
@@ -291,6 +293,36 @@ fn tighter_limits_recheck_intermediates_in_cached_imports() -> Result<(), Box<dy
     ctx.set_size_limits(limits);
     let second = ctx.build(&edited)?;
     assert_eq!(ctx.export_json(second), Err(expected.clone()));
+
+    // An import compiled under a strict limit may first be evaluated
+    // under a relaxed limit. Restoring the original limit must recheck it.
+    let mut ctx = Context::new();
+    ctx.set_size_limits(limits);
+    let first = ctx.build(&original)?;
+    ctx.set_size_limits(SizeLimits::default());
+    assert_eq!(ctx.export_json(first)?, r#"{"n":4,"pad":0}"#);
+    ctx.set_size_limits(limits);
+    let second = ctx.build(&edited)?;
+    assert_eq!(ctx.export_json(second), Err(expected.clone()));
+
+    let mut ctx = Context::new();
+    let exact = SizeLimits {
+        max_list_len: 3,
+        ..Default::default()
+    };
+    ctx.set_size_limits(exact);
+    let first = ctx.build_incremental(&original, None)?;
+    ctx.set_size_limits(exact);
+    let second = ctx.build_incremental(&edited, Some(&first))?;
+    assert!(second.reused_fields().iter().any(|field| field == "n"));
+    assert_eq!(ctx.export_json(second.value())?, r#"{"n":4,"pad":1}"#);
+
+    // A prior build owns its import cache independently of the context.
+    ctx.set_size_limits(limits);
+    ctx.set_size_limits(exact);
+    let restored = ctx.build_incremental(&original, Some(&second))?;
+    assert_eq!(restored.reused_fields(), &[] as &[String]);
+    assert_eq!(ctx.export_json(restored.value())?, r#"{"n":4,"pad":0}"#);
 
     let mut ctx = Context::new();
     let first = ctx.build_incremental(&original, None)?;

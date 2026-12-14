@@ -1694,3 +1694,36 @@ fn field_reads_rebase_positions_in_failed_consumers() {
     assert_eq!(actual[0].err.pos, expected[0].err.pos);
     assert!(actual[0].err.pos.iter().all(|p| p.file == 1));
 }
+
+#[test]
+fn field_reads_track_the_limits_used_during_evaluation() {
+    for max_list_len in [1, 3] {
+        let limits = cuecue_eval::SizeLimits {
+            max_list_len,
+            ..Default::default()
+        };
+        let (mut rt, first) = compile("n: len([1, 2, 3])\npad: 0").unwrap();
+        rt.set_size_limits(limits);
+        rt.begin_field_tracking(first);
+        rt.set_size_limits(cuecue_eval::SizeLimits {
+            max_list_len: 3,
+            ..Default::default()
+        });
+        assert_eq!(rt.export_json(first).unwrap(), r#"{"n":3,"pad":0}"#);
+        let reads = rt.finish_field_tracking().unwrap();
+
+        rt.set_size_limits(limits);
+        let next = compile_generation(&mut rt, "n: len([1, 2, 3])\npad: 1", 1).unwrap();
+        let [n, pad] = ["n", "pad"].map(|s| rt.string_label(s));
+        rt.begin_field_tracking(next);
+        let reused = rt.reuse_fields(first, next, &reads, [pad]);
+        if max_list_len == 3 {
+            assert!(reused.contains(&n));
+            assert_eq!(rt.export_json(next).unwrap(), r#"{"n":3,"pad":1}"#);
+        } else {
+            assert!(!reused.contains(&n));
+            assert!(rt.export_json(next).is_err());
+            assert_eq!(rt.stop_reason(), Some("list length limit exceeded"));
+        }
+    }
+}

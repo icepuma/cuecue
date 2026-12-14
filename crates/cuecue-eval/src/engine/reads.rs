@@ -184,7 +184,11 @@ impl Runtime {
     fn can_reuse(&self, previous_root: VertexId, root: VertexId, previous: &FieldReads) -> bool {
         previous.recorded == Some(previous_root)
             && previous.size_limits == self.eng.size_limits
-            && self.eng.tracking.as_ref().is_some_and(|t| t.root == root)
+            && self
+                .eng
+                .tracking
+                .as_ref()
+                .is_some_and(|t| t.reads.recorded == Some(root))
             && self.eng.store.v(root).status == Status::Unprocessed
     }
 
@@ -254,6 +258,15 @@ impl Tracking {
 }
 
 impl Engine {
+    // A recording that spans two budgets cannot certify intermediate sizes
+    // under either one, even if the original budget is later restored.
+    pub(crate) fn invalidate_field_tracking(&mut self) {
+        if let Some(t) = &mut self.tracking {
+            t.reads.recorded = None;
+            t.tasks.clear();
+        }
+    }
+
     // A root producer, pattern or embedding can change fields other than
     // the one whose declaration changed.
     fn static_fields(&self, root: VertexId) -> bool {

@@ -11,6 +11,7 @@ pub struct IncrementalBuild {
     value: Value,
     reads: FieldReads,
     imports: super::ImportCache,
+    limits_revision: u64,
     imported_lets: u32,
     reused: Vec<String>,
 }
@@ -41,15 +42,14 @@ impl Context {
         previous: Option<&IncrementalBuild>,
     ) -> Result<IncrementalBuild, Error> {
         let prior = previous
-            .filter(|old| old.value.context_id() == self.id)
+            .filter(|old| {
+                old.value.context_id() == self.id && old.limits_revision == self.limits_revision
+            })
             .and_then(|old| {
                 let (id, _) = self.rt.root_package(old.value.vertex(self.id))?;
                 let input = self.sources().instances.get(&id)?;
-                (old.imports
-                    .keys()
-                    .all(|key| key.dir == self.dir && key.size_limits == self.rt.size_limits())
-                    && same_imports(input, instance))
-                .then(|| (old, std::sync::Arc::clone(input)))
+                (old.imports.keys().all(|key| key.dir == self.dir) && same_imports(input, instance))
+                    .then(|| (old, std::sync::Arc::clone(input)))
             });
         // A fresh configuration numbers let declarations in compilation order.
         // Reuse the import prefix only when that entire graph is unchanged.
@@ -84,6 +84,7 @@ impl Context {
             reads,
             imports,
             imported_lets: self.imported_lets,
+            limits_revision: self.limits_revision,
             reused,
         })
     }
