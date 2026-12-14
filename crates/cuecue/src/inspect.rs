@@ -220,7 +220,7 @@ impl Context {
         self.rt.list_info(v.0)
     }
 
-    /// Whether struct `v` is closed.
+    /// Whether a definition or an explicit close operation closed `v`.
     pub fn is_closed(&mut self, v: Value) -> bool {
         self.rt.is_closed(v.0)
     }
@@ -456,7 +456,16 @@ impl Context {
     /// Evaluates `v` fully, definitions included. With `concrete`, regular fields must be
     /// concrete too (like `cue vet -c`).
     pub fn validate(&mut self, v: Value, concrete: bool) -> Result<(), Error> {
-        self.validate_node(v, concrete).map_err(|mut err| {
+        self.validate_with(v, crate::ValidateOptions::concrete(concrete))
+    }
+
+    /// Validate with independent checks for required fields and cycles.
+    pub fn validate_with(
+        &mut self,
+        v: Value,
+        options: crate::ValidateOptions,
+    ) -> Result<(), Error> {
+        self.validate_node(v, options).map_err(|mut err| {
             // Go's Value.toErr gives a pathless error the path of the
             // validated value, even when it came from a nested field.
             if err.diagnostics.iter().any(|d| d.path.is_empty()) {
@@ -472,8 +481,12 @@ impl Context {
     }
 
     /// Syntax comments show the underlying node error before Value.toErr.
-    pub(crate) fn validate_node(&mut self, v: Value, concrete: bool) -> Result<(), Error> {
-        let errs = self.rt.validate(v.0, concrete);
+    pub(crate) fn validate_node(
+        &mut self,
+        v: Value,
+        options: crate::ValidateOptions,
+    ) -> Result<(), Error> {
+        let errs = self.rt.validate_with(v.0, options);
         if errs.is_empty() {
             Ok(())
         } else {

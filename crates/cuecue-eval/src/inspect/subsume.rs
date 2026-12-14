@@ -374,35 +374,9 @@ impl Runtime {
     /// vertex takes from its parent, as one evaluated in place of another does), unless it
     /// has `...`.
     fn closed_struct(&mut self, v: VertexId) -> bool {
-        if self.is_closed(v) {
-            return true;
-        }
         let w = self.resolved(v);
-        self.eng.closed_recursive(w) && !self.is_explicitly_open(w)
-    }
-
-    /// Whether struct `v` and everything below it is closed, as for a value reached through
-    /// a definition (Go's `IsClosedRecursively`): `v` itself is closed by a definition, not
-    /// only by `close()`.
-    pub fn is_closed_recursively(&mut self, v: VertexId) -> bool {
-        if !self.is_closed(v) {
-            return false;
-        }
-        // A definition closes recursively; `close()` and `#{}` only the outer struct. The
-        // value is reached through a definition if a definition label is on its path or it
-        // is declared by a reference to one.
-        let mut cur = Some(v);
-        while let Some(x) = cur {
-            if self.eng.store.v(x).label.is_def() {
-                return true;
-            }
-            cur = self.eng.store.v(x).parent;
-        }
-        self.reference(v).is_some_and(|r| {
-            r.path
-                .iter()
-                .any(|s| s.starts_with('#') || s.starts_with("_#"))
-        })
+        !self.eng.is_open_struct(w)
+            || (self.eng.closed_recursive(w) && !self.eng.explicitly_open(w))
     }
 }
 

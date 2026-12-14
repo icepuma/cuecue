@@ -176,6 +176,12 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 - [x] Check `Value.Subsume` results for 96 operand pairs under all eight
       combinations of Raw, Schema and Final. Include the OpenLists experiment.
       Check five recursive lists with and without default selection.
+- [x] Expose `ValidateOptions` and `Context::validate_with` for Go's
+      Concrete, Final and DisallowCycles options. Compare all eight
+      combinations on 20 values and verify nested diagnostic order.
+- [x] Track closing through aliases and embedded definitions. Compare
+      IsClosed, IsClosedRecursively and Allows on 84 values. Use field
+      admission for generated Rust structs with an ellipsis.
 - [x] Preserve zero values and the first operand's path in unification.
       Report rejected fields at the accepting schema. Compare chained
       and variadic unification, including closed definitions and defaults.

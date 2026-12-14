@@ -12,6 +12,27 @@ use crate::label::Label;
 use crate::store::VertexId;
 use crate::value::Value;
 
+/// Options for Go CUE's `Value.Validate`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ValidateOptions {
+    /// Require concrete data, including all required fields.
+    pub concrete: bool,
+    /// Require all required fields outside definitions, allowing constraints.
+    pub final_data: bool,
+    /// Reject cycles even in hidden fields and definitions.
+    pub disallow_cycles: bool,
+}
+
+impl ValidateOptions {
+    /// Select Go's `Concrete` option.
+    pub fn concrete(concrete: bool) -> Self {
+        Self {
+            concrete,
+            ..Self::default()
+        }
+    }
+}
+
 /// What is checked (Go's `ValidateConfig`).
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Config {

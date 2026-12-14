@@ -34,6 +34,7 @@ mod runtime;
 mod stats;
 mod store;
 mod validate;
+pub use validate::ValidateOptions;
 mod value;
 
 pub use compile::{CompileError, Injection, SourceFile};

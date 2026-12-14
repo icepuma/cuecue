@@ -3,7 +3,7 @@
 use std::cell::RefCell;
 use std::collections::HashSet;
 
-use cuecue::{Constraint, Context, Kind, Literal, Reference, Value};
+use cuecue::{Constraint, Context, Kind, Literal, Reference, Selector, Value};
 
 use super::value::{FieldInfo, SchemaValue, Shape, StructShape};
 
@@ -238,7 +238,8 @@ impl Ev<'_> {
             p => Shape::Struct(StructShape {
                 fields,
                 pattern: p.map(|p| self.at(p)),
-                open: !cx.is_closed(v),
+                // A definition with an ellipsis still permits new fields.
+                open: cx.allows(v, Selector::AnyString),
             }),
         }
     }

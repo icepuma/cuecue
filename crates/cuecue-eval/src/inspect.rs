@@ -15,6 +15,7 @@ pub use expr::Op;
 pub use subsume::SubsumeOptions;
 pub use syntax::{Clause, Decl, Elem, Expr, Hoisted, LinkTarget, PivotSession};
 
+use crate::engine::closedness::Closing;
 use crate::export::ExportError;
 use crate::ir::{ArcType, Ir};
 use crate::kind::{DefaultMode, Kind};
@@ -531,17 +532,7 @@ impl Runtime {
     /// merely not closed.
     pub fn is_explicitly_open(&mut self, v: VertexId) -> bool {
         let w = self.resolved(v);
-        let Some(x) = self.eng.store.v(w).extra.as_ref() else {
-            return false;
-        };
-        x.structs.iter().any(|s| {
-            self.eng
-                .prog
-                .strukt(s.sid)
-                .decls
-                .iter()
-                .any(|d| matches!(d, crate::ir::Decl::Ellipsis))
-        })
+        self.eng.explicitly_open(w)
     }
 
     /// Whether a selector is permitted, even if it is absent.
@@ -553,7 +544,8 @@ impl Runtime {
             Selector::AnyString => Feature::AnyString,
             _ => return true,
         };
-        let w = self.resolved(v);
+        self.eng.finalize(v);
+        let w = self.eng.store.deref(v);
         self.eng.accepts_feature(w, feature)
     }
 
@@ -649,12 +641,33 @@ impl Runtime {
         x.is_list.then_some(!crate::Engine::fixed_length_list(x))
     }
 
-    /// Whether struct `v` is closed (by a definition, `close()` or `#{}`).
+    /// Whether a definition or an explicit close operation closed this value.
     pub fn is_closed(&mut self, v: VertexId) -> bool {
-        let w = self.resolved(v);
-        let x = self.eng.store.v(w);
-        let a = x.allowed();
-        !a.is_empty() && a.iter().all(|g| !g.open)
+        self.closing(v) != Closing::No
+    }
+
+    /// Whether this value was closed recursively through a definition.
+    pub fn is_closed_recursively(&mut self, v: VertexId) -> bool {
+        self.closing(v) == Closing::Recursively
+    }
+
+    // Value.IsClosed inspects every vertex in the forwarding chain. An
+    // ellipsis can admit additional fields without removing the closing.
+    fn closing(&mut self, v: VertexId) -> Closing {
+        self.eng.expand(v);
+        let mut closing = Closing::No;
+        let mut current = Some(v);
+        while let Some(id) = current {
+            let node = self.eng.store.v(id);
+            if node.closed_recursive {
+                return Closing::Recursively;
+            }
+            for allowed in node.allowed() {
+                closing = closing.max(self.eng.groups.closing(allowed.group));
+            }
+            current = node.forward;
+        }
+        closing
     }
 
     /// If `v` is declared by exactly one reference (`x: #A`, `x: pkg.#B`), where it points.
@@ -803,9 +816,19 @@ impl Runtime {
     /// `Concrete(concrete)`, which is also final): with `concrete`, every value outside
     /// definitions must be concrete and every required field present.
     pub fn validate(&mut self, v: VertexId, concrete: bool) -> Vec<ExportError> {
+        self.validate_with(v, crate::ValidateOptions::concrete(concrete))
+    }
+
+    /// Check all validation conditions selected by the caller.
+    pub fn validate_with(
+        &mut self,
+        v: VertexId,
+        options: crate::ValidateOptions,
+    ) -> Vec<ExportError> {
         let cfg = crate::validate::Config {
-            concrete,
-            final_: concrete,
+            concrete: options.concrete,
+            final_: options.concrete || options.final_data,
+            disallow_cycles: options.disallow_cycles,
             ..crate::validate::Config::default()
         };
         self.eng.validate_all(v, cfg)

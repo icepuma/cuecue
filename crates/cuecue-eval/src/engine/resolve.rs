@@ -858,10 +858,36 @@ impl Engine {
         !self.is_open_struct(p) && !self.accepts(p, label)
     }
 
+    pub(crate) fn explicitly_open(&self, w: VertexId) -> bool {
+        let Some(x) = self.store.v(w).extra.as_ref() else {
+            return false;
+        };
+        x.structs.iter().any(|s| {
+            self.prog
+                .strukt(s.sid)
+                .decls
+                .iter()
+                .any(|d| matches!(d, crate::ir::Decl::Ellipsis))
+        })
+    }
+
     /// Go's `Vertex.IsOpenStruct`: open with an ellipsis, closed by closedness that applies.
     pub(crate) fn is_open_struct(&self, p: VertexId) -> bool {
         let x = self.store.v(p);
         let allowed = x.allowed();
+        if x.status == Status::Final {
+            // A bottom has no struct marker. Only close() still closes it.
+            if x.err.is_some() || self.finalized_fault(p).is_some() {
+                return !allowed
+                    .iter()
+                    .any(|a| !a.open && self.groups.closes_once(a.group));
+            }
+            // Selecting a field from an embedding can carry recursive
+            // closedness without copying its original closedness group.
+            if allowed.is_empty() && x.closed_recursive && x.is_struct {
+                return self.explicitly_open(p);
+            }
+        }
         // A lookup can see the field set before the struct marker is final.
         // Go's IsOpenStruct honors close() immediately, but recursive
         // closedness needs that marker (IsClosedStruct). OpContext.node

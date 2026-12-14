@@ -40,6 +40,7 @@ fn open_structs_only_capture_declared_patterns() {
         let src = format!("#Open: {{name: string, {fields}}}");
         let got = cuecue_codegen::generate_rust("open.cue", &src).unwrap();
         assert_eq!(got.contains("pub rest:"), capture, "{src}\n{got}");
+        assert!(!got.contains("deny_unknown_fields"), "{src}\n{got}");
     }
 }
 
