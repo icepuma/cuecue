@@ -515,25 +515,31 @@ impl<'a> Body<'a> {
     }
 
     fn stmt(&mut self, c: &mut Context<'a>, s: &'a Stmt, scope: Branches) {
-        let start = self.delayed.len();
+        let delayed = self.delayed.len();
+        let first = self.locals.len();
         // go/types.usage visits a block's variables before its child scopes.
         // Headers belong to implicit blocks, even when the body is empty.
         let parent = self.scope;
-        if matches!(
+        let header = matches!(
             s,
-            Stmt::If { .. }
-                | Stmt::For { .. }
-                | Stmt::Range { .. }
-                | Stmt::Switch { .. }
-                | Stmt::TypeSwitch { .. }
-                | Stmt::CommClause { .. }
-        ) {
+            Stmt::If { .. } | Stmt::For { .. } | Stmt::Switch { .. } | Stmt::TypeSwitch { .. }
+        );
+        let clause = matches!(s, Stmt::Range { .. } | Stmt::CommClause { .. });
+        if header || clause {
             self.next_scope += 1;
             self.scope = self.next_scope;
         }
         self.statement(c, s, scope);
+        // A range or receive expression precedes its new bindings. A
+        // condition, switch tag or case follows the header initializer.
+        if clause {
+            self.leave(first);
+        }
+        self.process_delayed(c, delayed);
+        if header {
+            self.leave(first);
+        }
         self.scope = parent;
-        self.process_delayed(c, start);
     }
 
     fn statement(&mut self, c: &mut Context<'a>, s: &'a Stmt, scope: Branches) {
@@ -551,10 +557,7 @@ impl<'a> Body<'a> {
             ..nested
         };
         match s {
-            Stmt::Labeled { stmt, .. } => {
-                self.stmt(c, stmt, scope);
-                return;
-            }
+            Stmt::Labeled { stmt, .. } => self.stmt(c, stmt, scope),
             Stmt::Branch {
                 tok, label: None, ..
             } => match tok {
@@ -606,17 +609,13 @@ impl<'a> Body<'a> {
                         }
                     }
                 }
-                return;
             }
             Stmt::Assign {
                 lhs,
                 rhs,
                 tok,
                 tok_pos,
-            } => {
-                self.assignment(c, lhs, rhs, *tok, *tok_pos, scope.start);
-                return;
-            }
+            } => self.assignment(c, lhs, rhs, *tok, *tok_pos, scope.start),
             Stmt::Return { ret, results } => self.returns(c, *ret, results),
             Stmt::IncDec { x, tok, .. } => {
                 if let Some(v) = self.standalone_expr(c, x) {
@@ -743,6 +742,5 @@ impl<'a> Body<'a> {
                 }
             }
         }
-        self.leave(start);
     }
 }
