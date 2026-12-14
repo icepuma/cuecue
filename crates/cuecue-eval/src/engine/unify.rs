@@ -720,12 +720,17 @@ impl Engine {
             {
                 self.store.vm(v).extra().pending_structural_cycle = true;
             } else {
+                // reportCycleError uses the source of the active evaluation.
+                // A builtin can be completing a field of an inline argument.
+                let source = if !self.sharing_source.is_none() {
+                    self.sharing_source
+                } else if !self.builtin_source.is_none() {
+                    self.builtin_source
+                } else {
+                    self.validator_src
+                };
                 let b = Bottom::new(ErrCode::StructuralCycle, "structural cycle")
-                    .at(if self.sharing_source.is_none() {
-                        self.validator_src
-                    } else {
-                        self.sharing_source
-                    })
+                    .at(source)
                     .primary_if_placed();
                 self.add_err(v, b.arc());
             }
@@ -2102,6 +2107,7 @@ impl Engine {
     /// (`hasDepthCycle`: a lower evaluation depth).
     fn has_ancestor(&self, v: VertexId, w: VertexId) -> bool {
         self.choice_depth_cycle(w)
+            || self.active_field_ancestor(w)
             || (self.is_ancestor(w, v) && !self.inline_between(w, v))
             || (w != v && self.store.v(self.store.deref(w)).status == Status::Finalizing)
     }

@@ -61,14 +61,38 @@ fn opened_or_satisfied_requirements_permit_the_field() -> Result<(), Error> {
     Ok(())
 }
 
-#[test]
-fn recursive_optional_schema_keeps_its_cycle_across_inline_lists() -> Result<(), Error> {
+fn bounded_context() -> Context {
     let mut ctx = Context::new();
     ctx.set_limits(cuecue::Limits {
         max_depth: 64,
         max_steps: 10_000,
         max_vertices: 1_000,
     });
+    ctx
+}
+
+#[test]
+fn list_comprehension_cannot_sum_its_own_result() -> Result<(), Error> {
+    let mut ctx = bounded_context();
+    let root = ctx.compile_str(
+        "sum.cue",
+        "import \"list\"\ns: {a:1, total: list.Sum([for _, v in s {v}])}",
+    )?;
+    let err = ctx.export_json(root).expect_err("recursive total");
+    assert_eq!(ctx.stop_reason(), None);
+    assert_eq!(err.diagnostics.len(), 1, "{err}");
+    assert_eq!(err.diagnostics[0].path, "s.total");
+    assert_eq!(
+        err.diagnostics[0].msg,
+        "error in call to list.Sum: error in call to list.Sum: structural cycle"
+    );
+    assert_eq!(err.diagnostics[0].positions, ["./sum.cue:2:17"]);
+    Ok(())
+}
+
+#[test]
+fn recursive_optional_schema_keeps_its_cycle_across_inline_lists() -> Result<(), Error> {
+    let mut ctx = bounded_context();
     let root = ctx.compile_str(
         "schema.cue",
         "#S: matchN(1, [{n?: #S & (int | {})}])\ns: #S & {n: n: _}",

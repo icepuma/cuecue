@@ -451,12 +451,22 @@ impl Engine {
             .is_some_and(|&(_, depth)| depth != 0 && depth < self.field_depth)
     }
 
+    /// A field can refer to an active task through an inline argument
+    /// without being its child in the declaration tree.
+    pub(super) fn active_field_ancestor(&self, arc: VertexId) -> bool {
+        self.store.v(arc).status == Status::Expanding
+            && self
+                .parked
+                .iter()
+                .take(self.field_start)
+                .any(|c| c.v == arc)
+    }
+
     /// Go's hasDepthCycle compares the active node with the task that
     /// started the current field. A choice keeps its owner active.
     fn has_depth_cycle(&self, arc: VertexId) -> bool {
-        self.store.v(arc).status == Status::Expanding
-            && (self.choice_depth_cycle(arc)
-                || self.parked[..self.field_start].iter().any(|c| c.v == arc))
+        self.active_field_ancestor(arc)
+            || (self.store.v(arc).status == Status::Expanding && self.choice_depth_cycle(arc))
     }
 
     /// Go's sharedTargetHasInProgressCycle. A ready resolver can lead
