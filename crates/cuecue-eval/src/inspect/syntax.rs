@@ -688,10 +688,9 @@ impl Runtime {
 
     /// Export incomplete expressions with optional range simplification.
     pub fn leaf_syntax_with(&mut self, v: VertexId, postfix_aliases: bool, raw: bool) -> Expr {
-        let leaves = self.leaf_conjuncts_sorted(v);
         let mut s = Syn::new(self, v, postfix_aliases);
         s.raw = raw;
-        s.leaf_join(leaves)
+        s.leaf_join(v)
     }
 
     /// The leaf conjuncts of `v`, conjunctions split, in Go's `cmpConjuncts` order.
@@ -911,7 +910,17 @@ impl<'r> Syn<'r> {
 
     /// Go's expression-mode fallback for an incomplete value: each leaf conjunct exported
     /// on its own, joined by `&`.
-    fn leaf_join(&mut self, leaves: Vec<Conjunct>) -> Expr {
+    fn leaf_join(&mut self, v: VertexId) -> Expr {
+        // A disjunction arm shares the enclosing expression's conjuncts.
+        // A cycle without a source belongs to the evaluated arm. Replaying
+        // those conjuncts would print the entire disjunction in its place.
+        if self.rt.eng.is_selected_default(v)
+            && let Some(err) = &self.rt.eng.store.v(v).err
+            && err.is_unplaced_cycle()
+        {
+            return self.value_syntax(v);
+        }
+        let leaves = self.rt.leaf_conjuncts_sorted(v);
         let s = self;
         let mut seen = Vec::new();
         let mut out = Vec::new();
@@ -1071,17 +1080,12 @@ impl Runtime {
         let (body, links) = if pivot || inline_imports {
             let piv = self.new_pivot(inline_imports, closed);
             let cs = self.eng.store.v(root).conjuncts.clone();
-            let lv = if leaves {
-                self.leaf_conjuncts_sorted(root)
-            } else {
-                Vec::new()
-            };
             let mut s = Syn::new(self, root, postfix_aliases);
             s.raw = raw;
             s.piv = Some(piv);
             s.link_dependencies(root);
             let body = if leaves {
-                s.leaf_join(lv)
+                s.leaf_join(root)
             } else {
                 s.merge(cs, Some(root), 0)
             };
@@ -1167,9 +1171,8 @@ impl Runtime {
 
     /// [`Runtime::leaf_syntax_for`] within the pivot `s`.
     pub fn leaf_syntax_in(&mut self, s: &mut PivotSession, v: VertexId) -> Expr {
-        let leaves = self.leaf_conjuncts_sorted(v);
         let mut syn = self.pivot_syn(s);
-        let e = syn.leaf_join(leaves);
+        let e = syn.leaf_join(v);
         s.piv = syn.piv.take();
         e
     }
