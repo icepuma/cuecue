@@ -1408,9 +1408,10 @@ impl Printer<'_> {
     fn bin(&mut self, op: &str, xs: &[&Expr], depth: usize, outer: u8) -> NodeId {
         let prec = precedence(op);
         let mut acc: Option<NodeId> = None;
-        for (i, x) in xs.iter().enumerate() {
-            // Right operands bind tighter so `a - (b - c)` keeps its parentheses.
-            let y = self.expr(x, depth, if i > 0 && prec > 2 { prec + 1 } else { prec });
+        for x in xs {
+            // The formatter needs the operand tree to detect adjacent
+            // operators before it adds parentheses for precedence.
+            let y = self.expr(x, depth, 0);
             acc = Some(match acc {
                 Some(a) => self.binary(op_token(op), a, y),
                 None => y,

@@ -7,7 +7,7 @@ use super::expr::ReadMode;
 use crate::builtin::ArgumentForm;
 use crate::engine::Engine;
 use crate::error::{Bottom, ErrCode};
-use crate::ir::{ArcType, BinOp, BoundOp, ExprId, Pos};
+use crate::ir::{ArcType, BinOp, ExprId, Pos};
 use crate::kind::Kind;
 use crate::label::Label;
 use crate::store::{EnvId, PostCheck, Status, VertexId};
@@ -267,6 +267,51 @@ impl Engine {
             let eq = self.values_equal(&a, &b);
             return Value::Bool(eq == (op == BinOp::Eq));
         }
+        // Go's BinOp converts both operands independently for subtraction
+        // and matching. An invalid left operand must not hide a bad pattern.
+        if matches!(op, BinOp::Sub | BinOp::Match | BinOp::NotMatch) {
+            let mut errors = Vec::new();
+            let kinds = if op == BinOp::Sub {
+                [Kind::NUMBER; 2]
+            } else {
+                [Kind::STRING, Kind::STRING | Kind::BYTES]
+            };
+            for (i, (v, raw)) in [(&a, xv), (&b, yv)].into_iter().enumerate() {
+                let kind = self.kind_of(v);
+                if kind.overlaps(kinds[i]) {
+                    continue;
+                }
+                let mut msg = format!(
+                    "cannot use {} (type {}) as type {}",
+                    self.fmt_value(v),
+                    kind.name(),
+                    kinds[i].name()
+                );
+                if op == BinOp::Sub || i == 0 {
+                    msg.push_str(" in ");
+                    msg.push_str(op.token());
+                }
+                let err = Bottom::eval(msg)
+                    .at(at.2)
+                    .primary()
+                    .at_all(&self.value_operand_positions(raw, at.0[i], at.1))
+                    .arc();
+                errors.push(err);
+            }
+            if op != BinOp::Sub && matches!(b, Value::Str(_) | Value::Bytes(_)) {
+                match self.regexp_operand(&b) {
+                    Ok(re) => {
+                        if let Value::Str(text) = &a {
+                            return Value::Bool(re.is_match(text) == (op == BinOp::Match));
+                        }
+                    }
+                    Err(msg) => errors.push(Bottom::eval(msg).at(at.2).primary().arc()),
+                }
+            }
+            if let Some(err) = errors.into_iter().reduce(crate::error::combine) {
+                return Value::Bottom(err);
+            }
+        }
         let r = match (op, &a, &b) {
             (BinOp::Add, Value::Num(x), Value::Num(y)) => return num(x.add(y)),
             (BinOp::Sub, Value::Num(x), Value::Num(y)) => return num(x.sub(y)),
@@ -354,34 +399,6 @@ impl Engine {
             }
             (BinOp::And, Value::Bool(x), Value::Bool(y)) => Some(Value::Bool(*x && *y)),
             (BinOp::Or, Value::Bool(x), Value::Bool(y)) => Some(Value::Bool(*x || *y)),
-            (BinOp::Match | BinOp::NotMatch, Value::Str(_), Value::Str(_)) => {
-                let bop = if op == BinOp::Match {
-                    BoundOp::Match
-                } else {
-                    BoundOp::NotMatch
-                };
-                return match self.bound_holds(bop, &a, &b) {
-                    Ok(m) => Value::Bool(m),
-                    Err(e) => Value::bottom(e),
-                };
-            }
-            // Go's `c.regexp(right)` and `c.stringValue(left, op)`: a type error for the
-            // operand that is not a pattern or a string.
-            (BinOp::Match | BinOp::NotMatch, _, _) => {
-                let (v, e, want, inop) = if matches!(b, Value::Str(_) | Value::Bytes(_)) {
-                    (&a, at.0[0], Kind::STRING, format!(" in {}", op.token()))
-                } else {
-                    (&b, at.0[1], Kind::STRING | Kind::BYTES, String::new())
-                };
-                let msg = format!(
-                    "cannot use {} (type {}) as type {}{inop}",
-                    self.fmt_value(v),
-                    self.kind_of(v).name(),
-                    want.name()
-                );
-                let ps = self.operand_positions(v, e, at.1);
-                return Value::bottom(Bottom::eval(msg).at(at.2).primary().at_all(&ps));
-            }
             _ => None,
         };
         if let Some(v) = r {
@@ -398,11 +415,25 @@ impl Engine {
                 kb.name()
             );
             let mut err = Bottom::eval(msg).at(at.2).primary();
-            for (v, e) in [(&a, at.0[0]), (&b, at.0[1])] {
-                let ps = self.operand_positions(v, e, at.1);
+            for (v, e) in [(xv, at.0[0]), (yv, at.0[1])] {
+                let ps = self.value_operand_positions(v, e, at.1);
                 err = err.at_all(&ps);
             }
             Value::bottom(err)
+        }
+    }
+
+    fn regexp_operand(&mut self, value: &Value) -> Result<&regex::Regex, String> {
+        match value {
+            Value::Str(pattern) => self.regex(pattern),
+            Value::Bytes(bytes) => {
+                let pattern = std::str::from_utf8(bytes).map_err(|e| {
+                    let bad = String::from_utf8_lossy(&bytes[e.valid_up_to()..]);
+                    format!("invalid regexp: error parsing regexp: invalid UTF-8: `{bad}`")
+                })?;
+                self.regex(&Arc::from(pattern))
+            }
+            _ => unreachable!("checked the pattern kind"),
         }
     }
 
@@ -452,22 +483,6 @@ impl Engine {
             return Some(err);
         }
         None
-    }
-
-    /// Go's `appendNodePositions` of an operand: those of the conjuncts of the vertex it is
-    /// or refers to, otherwise the operand expression's.
-    fn operand_positions(&mut self, v: &Value, e: ExprId, env: EnvId) -> Vec<Pos> {
-        let w = match v {
-            Value::Vertex(w) => Some(*w),
-            _ => self.resolve(e, env).ok().flatten(),
-        };
-        match w {
-            Some(w) => {
-                let w = self.store.deref(w);
-                self.conjunct_positions(w)
-            }
-            None => vec![self.prog.pos(e)],
-        }
     }
 
     /// Go's `concreteIsPossible`: an operand that is a non-concrete literal value (`int`,

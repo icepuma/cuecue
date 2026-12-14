@@ -122,6 +122,10 @@ fn eval_prints_self_references_in_selected_values() -> io::Result<()> {
 fn compare(source: &str, args: &[&str]) -> io::Result<()> {
     let go = stdin::run_with_experiment("cue", args, source, "")?;
     let rust = stdin::run_with_experiment(env!("CARGO_BIN_EXE_cuecue"), args, source, "")?;
+    assert!(
+        matches!(go.status.code(), Some(0 | 1)),
+        "{source} {args:?} {go:?}"
+    );
     assert_eq!(rust, go, "{source} {args:?}");
     Ok(())
 }
@@ -178,6 +182,108 @@ fn unary_operators_resolve_choices_before_checking_kind() -> io::Result<()> {
                 for args in [&["export", "-"][..], &["eval", "-c", "-"], &["def", "-"]] {
                     compare(&source, args)?;
                 }
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn numeric_expressions_match_go_across_commands() -> io::Result<()> {
+    let numbers = [
+        "0",
+        "-0",
+        "0.0",
+        "-0.0",
+        "1",
+        "1.00",
+        "10.05",
+        "1e-5",
+        "1e+20",
+        "1e30",
+        "1.02e-20",
+        "0xFF",
+        "0b110",
+        "0o35",
+        "1.5Ki",
+        "3K",
+        "1_000.0",
+        "123456789012345678901234567890123456",
+        "0.00000000000000000000100",
+        "0.5",
+        "9.99",
+        "3.14159",
+        "0.1",
+        "1e-10",
+        "2e-6",
+        "-0.01",
+        "12Mi",
+        "3.0e+5",
+        "0XAf",
+        "10_000",
+        "0o17",
+        "-1K",
+        "1.2e100",
+        "1e-30",
+        "1.2e-12",
+    ];
+    let ops = ["+", "-", "*", "/", "==", "!=", "<", ">=", "&", "|"];
+    let commands = ["export", "eval", "def"];
+    // Keep the sequence reproducible across platforms and Rust versions.
+    let mut seed = 824_113_u32;
+    let mut index = |len: usize| {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (seed >> 8) as usize % len
+    };
+    for _ in 0..1_600 {
+        let a = numbers[index(numbers.len())];
+        let b = numbers[index(numbers.len())];
+        let op = ops[index(ops.len())];
+        let x = format!("({a}) {op} ({b})");
+        let expr = match index(8) {
+            2 => format!("-({x})"),
+            3 => format!("[ {x}, {a} ]"),
+            4 => format!("*({x}) | {a}"),
+            5 => format!("({x}) & number"),
+            6 => format!("({x}) & int"),
+            7 => format!("({x}) & float"),
+            _ => x,
+        };
+        let command = commands[index(commands.len())];
+        compare(&format!("x: {expr}\n"), &[command, "-"])?;
+    }
+    Ok(())
+}
+
+#[test]
+fn binary_operators_check_each_operand_and_its_selected_source() -> io::Result<()> {
+    for source in [
+        r#"x: "a" - "a""#,
+        "x: true - false",
+        "x: [] - {}",
+        "x: null - 3",
+        "x: 4 - 'xyz'",
+        "a: *false | 1, x: a - 1",
+        "x: (*false | 1) - 1",
+        "x: (*1 | 2) >= {}",
+        "x: false + (*1 | 2)",
+        "x: 3 / (*1 | 2) & int",
+        "x: 3 - (-1 | 2) & int",
+        "x: 3 - (2 - (1 | 2))",
+    ] {
+        for command in ["def", "eval", "export"] {
+            compare(source, &[command, "-"])?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn matches_check_the_text_and_pattern_independently() -> io::Result<()> {
+    for text in ["1", "null", r#""a""#, "'a'", "(*1|2)"] {
+        for pattern in ["false", r#""a""#, "'a'", "'['", "(*1|2)"] {
+            for op in ["=~", "!~"] {
+                compare(&format!("x: {text} {op} {pattern}"), &["eval", "-"])?;
             }
         }
     }
