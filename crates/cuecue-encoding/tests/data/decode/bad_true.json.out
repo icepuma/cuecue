@@ -1,0 +1,3 @@
+exit 1
+invalid JSON: unexpected end of JSON input:
+    ./bad_true.json:1:3

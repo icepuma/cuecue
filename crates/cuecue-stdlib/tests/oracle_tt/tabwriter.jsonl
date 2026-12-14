@@ -1,0 +1,39 @@
+{"fn": "tabwriter.Write", "args": ["a\tb\tc\naaa\tbb\tvv"], "ok": "a   b  c\naaa bb vv"}
+{"fn": "tabwriter.Write", "args": [""], "ok": ""}
+{"fn": "tabwriter.Write", "args": ["no tabs"], "ok": "no tabs"}
+{"fn": "tabwriter.Write", "args": ["\t"], "ok": ""}
+{"fn": "tabwriter.Write", "args": ["a\t\tb\n\tc"], "ok": "a  b\n  c"}
+{"fn": "tabwriter.Write", "args": ["a\tb\n\nc\td"], "ok": "a b\n\nc d"}
+{"fn": "tabwriter.Write", "args": ["日本\tx\naa\ty"], "ok": "日本 x\naa y"}
+{"fn": "tabwriter.Write", "args": ["a\u000bb\tc\naa\u000bb\tcc"], "ok": "a  b c\naa b cc"}
+{"fn": "tabwriter.Write", "args": ["a\fb\tc\naa\tb"], "ok": "a\nb  c\naa b"}
+{"fn": "tabwriter.Write", "args": ["x\ty\n"], "ok": "x y\n"}
+{"fn": "tabwriter.Write", "args": ["x\ty\nlonger\tz\tq\n1\t2\t3\t4\n"], "ok": "x      y\nlonger z q\n1      2 3 4\n"}
+{"fn": "tabwriter.Write", "args": ["ÿ\txÿ\tyÿ\naaaa\tb"], "ok": "ÿ    xÿ yÿ\naaaa b"}
+{"fn": "tabwriter.Write", "args": ["ÿa\tbÿ\tc\naa\td"], "ok": "ÿa bÿ c\naa d"}
+{"fn": "tabwriter.Write", "args": ["a\tb\tc\td\te\n1\n1\t2"], "ok": "a b c d e\n1\n1 2"}
+{"fn": "tabwriter.Write", "args": ["trailing\t"], "ok": "trailing"}
+{"fn": "tabwriter.Write", "args": ["\t\t\t\n\t\t\n\t"], "ok": "   \n  \n"}
+{"fn": "tabwriter.Write", "args": ["a\r\tb\nc\td"], "ok": "a\r b\nc  d"}
+{"fn": "tabwriter.Write", "args": [{"$b": "61096209630a616161096262097676"}], "ok": "a   b  c\naaa bb vv"}
+{"fn": "tabwriter.Write", "args": [{"$b": ""}], "ok": ""}
+{"fn": "tabwriter.Write", "args": [{"$b": "6e6f2074616273"}], "ok": "no tabs"}
+{"fn": "tabwriter.Write", "args": [{"$b": "09"}], "ok": ""}
+{"fn": "tabwriter.Write", "args": [{"$b": "610909620a0963"}], "ok": "a  b\n  c"}
+{"fn": "tabwriter.Write", "args": [{"$b": "6109620a0a630964"}], "ok": "a b\n\nc d"}
+{"fn": "tabwriter.Write", "args": [{"$b": "e697a5e69cac09780a61610979"}], "ok": "日本 x\naa y"}
+{"fn": "tabwriter.Write", "args": [{"$b": "610b6209630a61610b62096363"}], "ok": "a  b c\naa b cc"}
+{"fn": "tabwriter.Write", "args": [{"$b": "610c6209630a61610962"}], "ok": "a\nb  c\naa b"}
+{"fn": "tabwriter.Write", "args": [{"$b": "7809790a"}], "ok": "x y\n"}
+{"fn": "tabwriter.Write", "args": [{"$b": "7809790a6c6f6e676572097a09710a310932093309340a"}], "ok": "x      y\nlonger z q\n1      2 3 4\n"}
+{"fn": "tabwriter.Write", "args": [{"$b": "ff0978ff0979ff0a616161610962"}], "ok": "�\tx� y�\naaaa\tb"}
+{"fn": "tabwriter.Write", "args": [{"$b": "ff610962ff09630a61610964"}], "ok": "�a\tb� c\naa  d"}
+{"fn": "tabwriter.Write", "args": [{"$b": "6109620963096409650a310a310932"}], "ok": "a b c d e\n1\n1 2"}
+{"fn": "tabwriter.Write", "args": [{"$b": "747261696c696e6709"}], "ok": "trailing"}
+{"fn": "tabwriter.Write", "args": [{"$b": "0909090a09090a09"}], "ok": "   \n  \n"}
+{"fn": "tabwriter.Write", "args": [{"$b": "610d09620a630964"}], "ok": "a\r b\nc  d"}
+{"fn": "tabwriter.Write", "args": [["a\tb\tc", "aaa\tbb\tvv"]], "ok": "a   b  c\naaa bb vv\n"}
+{"fn": "tabwriter.Write", "args": [[]], "ok": ""}
+{"fn": "tabwriter.Write", "args": [[""]], "ok": "\n"}
+{"fn": "tabwriter.Write", "args": [["x\ty", "", "zz\tw"]], "ok": "x y\n\nzz w\n"}
+{"fn": "tabwriter.Write", "args": [["a\tb\n", "c\td"]], "ok": "a b\n\nc d\n"}

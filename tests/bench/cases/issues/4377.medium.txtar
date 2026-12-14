@@ -1,0 +1,83 @@
+# source: https://github.com/cue-lang/cue/issues/4377
+# recursive disjunction per field, field groups; parameter = 16
+arg: in.cue
+-- in/cue.mod/module.cue --
+module: "example.com/repro"
+language: version: "v0.16.0"
+-- in/in.cue --
+out: {
+	for name, info in fields {
+		(name): (#fieldTransform & {#type: info.type}).out
+	}
+}
+
+#fieldTransform: F={
+	#type!: "string" | "bool"
+	out: {}
+} | {
+	#type!: ["list", _]
+	out: items: (#fieldTransform & {#type: F.#type[1]}).out
+} | {
+	#type!: ["a", _]
+	out: items: (#fieldTransform & {#type: F.#type[1]}).out
+} | {
+	#type!: ["b", _]
+	out: items: (#fieldTransform & {#type: F.#type[1]}).out
+} | {
+	#type!: ["c", _]
+	out: items: (#fieldTransform & {#type: F.#type[1]}).out
+} | {
+	#type!: ["d", _]
+	out: items: (#fieldTransform & {#type: F.#type[1]}).out
+}
+
+fields: {
+	s0: type: "string"
+	b0: type: "bool"
+	l0: type: ["list", "string"]
+	s1: type: "string"
+	b1: type: "bool"
+	l1: type: ["list", "string"]
+	s2: type: "string"
+	b2: type: "bool"
+	l2: type: ["list", "string"]
+	s3: type: "string"
+	b3: type: "bool"
+	l3: type: ["list", "string"]
+	s4: type: "string"
+	b4: type: "bool"
+	l4: type: ["list", "string"]
+	s5: type: "string"
+	b5: type: "bool"
+	l5: type: ["list", "string"]
+	s6: type: "string"
+	b6: type: "bool"
+	l6: type: ["list", "string"]
+	s7: type: "string"
+	b7: type: "bool"
+	l7: type: ["list", "string"]
+	s8: type: "string"
+	b8: type: "bool"
+	l8: type: ["list", "string"]
+	s9: type: "string"
+	b9: type: "bool"
+	l9: type: ["list", "string"]
+	s10: type: "string"
+	b10: type: "bool"
+	l10: type: ["list", "string"]
+	s11: type: "string"
+	b11: type: "bool"
+	l11: type: ["list", "string"]
+	s12: type: "string"
+	b12: type: "bool"
+	l12: type: ["list", "string"]
+	s13: type: "string"
+	b13: type: "bool"
+	l13: type: ["list", "string"]
+	s14: type: "string"
+	b14: type: "bool"
+	l14: type: ["list", "string"]
+	s15: type: "string"
+	b15: type: "bool"
+	l15: type: ["list", "string"]
+}

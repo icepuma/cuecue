@@ -1,0 +1,34 @@
+# source: cue-src/testdata/definitions/033_Issue_#153.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+Foo: {
+	listOfCloseds: [...#Closed]
+}
+
+#Closed: {
+	a: int | *0
+}
+
+Junk: {
+	b: 2 @test(eq, 2)
+}
+
+Foo & {
+	listOfCloseds: [{
+		for k, v in Junk {
+			"\(k)": v
+		}
+	}]
+}
+@test(eq, {
+	Foo: listOfCloseds: []
+	#Closed: a: int | *0
+	Junk: b: 2
+	listOfCloseds: _|_ @test(err, at=0.b, code=eval,
+		hint="considerably more positions could be useful",
+		contains="field not allowed", pos=[-4:4])
+})
+-- expect/error --
+listOfCloseds.0.b: field not allowed:
+    ./in.cue:16:4

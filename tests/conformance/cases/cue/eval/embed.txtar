@@ -1,0 +1,206 @@
+# source: cue-src/testdata/eval/embed.txtar
+cmd: export
+arg: in.cue
+arg: noclose.cue
+-- in/cue.mod/module.cue --
+module: "mod.test"
+language: version: "v0.17.0"
+-- in/in.cue --
+#A: {
+	Common
+	...
+}
+
+Common: {
+	a: int
+	b: int
+}
+
+x: #A
+x: {
+	c: int
+	@test(eq, {c: int, a: int, b: int})
+}
+
+#B: {
+	if true {
+		a: int
+	}
+	...
+}
+
+y: #B
+y: {
+	c: int
+	@test(eq, {c: int, a: int})
+}
+-- in/noclose.cue --
+double: {
+	a: b?: c: d: "c"
+	a: {{
+		b: {{
+				c: e: "member"
+		}}
+	}}
+	@test(eq, {a: {b: {c: {d: "c", e: "member"}}}})
+}
+doubleAsComprehension: {
+	a: b?: c: d: "c"
+	a: {
+		if true {
+			b: {
+				if true {
+					c: e: "member"
+				}
+			}
+		}
+	}
+	@test(eq, {a: {b: {c: {d: "c", e: "member"}}}})
+}
+fieldNotAllowed: {
+	// This was not correctly enforced in evalv2.
+	t1: {
+		#X: {
+			objs: {
+				extra: unused: "foo"
+				...
+			}
+			...
+		}
+		#Y: unused: {}
+		addTwo: #X & {
+			#Y
+			objs: name: "Two"
+		}
+		@test(err, at=addTwo.objs.extra, code=eval, contains="field not allowed", pos=[3:5])
+	}
+	t2: {
+		#AddObjsExtra: {
+			objs: [string]: {
+				extra: unused: "foo"
+				...
+			}
+			...
+		}
+		#EmbedUnused: unused: {}
+		#AddTwo: #AddObjsExtra & {
+			#EmbedUnused
+			objs: two: {
+				name: "Two"
+				labels: app: objs.one.name
+			}
+		}
+		out: #AddTwo & {
+			objs: one: {
+				name: "One"
+			}
+		}
+		@test(err, at=#AddTwo.objs.two.labels.app, code=incomplete, contains="undefined field: one", pos=[13:23, 2:4, 11:4])
+
+		@test(err, at=#AddTwo.objs.two.extra,        code=eval, contains="field not allowed", pos=[3:5])
+		@test(err, at=#AddTwo.objs.two.extra.unused, code=eval, contains="field not allowed", pos=[3:12])
+		@test(err, at=out.objs.one.extra.unused,     code=eval, contains="field not allowed", pos=[3:12])
+		@test(err, at=out.objs.one.extra,            code=eval, contains="field not allowed", pos=[3:5])
+		@test(err, at=out.objs.one.name,             code=eval, contains="field not allowed", pos=[18:5])
+		@test(err, at=out.objs.two.extra.unused,     code=eval, contains="field not allowed", pos=[3:12])
+
+		// This error is perculated up.
+		@test(err, code=eval,
+			hint="the error chosen here is somewhat arbitrary, okay to ignore as long as the others are good",
+			suberr=(code=eval, path=out.objs.one.name, contains="field not allowed", pos=[18:5]),
+			suberr=(code=eval, path=out.objs.one.extra, contains="field not allowed", pos=[3:5]))
+	}
+	t3: {
+		x: #X
+		#X: y: {
+			z: {
+				a: [string]: string
+				b: E: "1"
+			}
+			...
+		}
+
+		@test(shareID=YY, at=#Y)
+		@test(shareID=YY, at=x1.y)
+		x1: y: #Y
+		#Y: port?: string
+
+		x: y: {
+			z: b: E: string
+			port: z.b.E
+			z: a: c?: string
+		} @test(eq, {
+			z: {b: E: "1", a: c?: string}
+			port: "1"
+		})
+
+		if true {
+			w: x & {
+				y: x1.y
+			}
+		}
+		@test(err, at=w.y.z.b.E, code=eval, contains="field not allowed", pos=[5:8, 16:10])
+		@test(err, at=w.y.z.a,   code=eval, contains="field not allowed", pos=[4:5, 18:7])
+		@test(err, at=w.y.z.b,   code=eval, contains="field not allowed", pos=[5:5, 16:7])
+		@test(err, code=eval,
+			suberr=(code=eval, path=w.y.z.b, contains="field not allowed", pos=[5:5, 16:7]),
+			suberr=(code=eval, path=w.y.z.a, contains="field not allowed", pos=[4:5, 18:7]))
+	}
+}
+closednessInversion: {
+	base: #X
+	base: x: #Y
+	#X: x: {...}
+	#Y: y: string | *"default"
+	out: {
+		base.x
+		a: b: c: "d"
+	}
+	@test(eq, {
+		base: {x: {y: *"default" | string}}
+		#X: {x: {}}
+		#Y: {y: *"default" | string}
+		out: {
+			a: {b: {c: "d"}}
+			y: *"default" | string
+		}
+	})
+}
+-- expect/error --
+Common.a: incomplete value int:
+    ./in.cue:7:5
+Common.b: incomplete value int:
+    ./in.cue:8:5
+fieldNotAllowed.t1.addTwo.objs.extra: field not allowed:
+    ./noclose.cue:28:5
+fieldNotAllowed.t2.#AddTwo.objs.two.extra: field not allowed:
+    ./noclose.cue:43:5
+fieldNotAllowed.t2.out.objs.one: field not allowed:
+    ./noclose.cue:42:10
+    ./noclose.cue:57:10
+fieldNotAllowed.t2.out.objs.one.extra: field not allowed:
+    ./noclose.cue:43:5
+fieldNotAllowed.t2.out.objs.one.name: field not allowed:
+    ./noclose.cue:58:5
+fieldNotAllowed.t2.out.objs.two.extra: field not allowed:
+    ./noclose.cue:43:5
+fieldNotAllowed.t3.w.y.z: field not allowed:
+    ./noclose.cue:79:4
+    ./noclose.cue:92:4
+    ./noclose.cue:94:4
+fieldNotAllowed.t3.w.y.z.a: field not allowed:
+    ./noclose.cue:80:5
+    ./noclose.cue:94:7
+fieldNotAllowed.t3.w.y.z.b: field not allowed:
+    ./noclose.cue:81:5
+    ./noclose.cue:92:7
+x.a: incomplete value int:
+    ./in.cue:7:5
+x.b: incomplete value int:
+    ./in.cue:8:5
+x.c: incomplete value int:
+    ./in.cue:13:5
+y.a: incomplete value int:
+    ./in.cue:19:6
+y.c: incomplete value int:
+    ./in.cue:26:5

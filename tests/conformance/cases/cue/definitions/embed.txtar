@@ -1,0 +1,101 @@
+# source: cue-src/testdata/definitions/embed.txtar
+cmd: export
+arg: in.cue
+-- in/cue.mod/module.cue --
+module: "mod.test"
+language: version: "v0.17.0"
+-- in/in.cue --
+deployment: [string]: #Deployment
+
+deployment: foo: spec: replicas: 1
+
+@test(eq, {
+	[string]: spec: replicas: int
+	foo: spec: replicas: 1
+}, at=deployment)
+
+#Deployment: {
+	#TypeMeta
+
+	spec: #Spec
+}
+
+#Spec: replicas: int
+
+#TypeMeta: {}
+
+recloseSimple: {
+	#foo: {}
+	a: {#foo} & {b: int} @test(err, at=b, code=eval, contains="field not allowed", pos=[0:15])
+}
+
+// Reclosing
+reclose1: {
+	#D: {
+		x: int
+		y: int
+	}
+	#a: {
+		#D
+		b: {
+			c: int
+		}
+	}
+
+	z: #a.b
+	z: d: 3 @test(err, code=eval, contains="field not allowed", pos=[0:5])
+}
+
+reclose2: {
+	#D: {
+		x: int
+		y: int
+	}
+	a: {
+		#D
+		b: {// keep open
+			c: int
+		}
+	}
+
+	z: a.b @test(eq, { c: int, d: 3 })
+	z: d: 3
+}
+
+reclose3: {
+	#Step: {
+		(#A | #B)
+		#Common
+	}
+	#Common: {
+		Name: string
+	}
+	#A: {
+		#Common
+		Something: int
+	}
+	#B: {
+		#Common
+		Else: int
+	}
+	x: #Step
+	x: #A & {
+		Name:      "a"
+		Something: 4
+	} @test(eq, {Name: "a", Something: 4})
+}
+-- expect/error --
+reclose1.z.c: incomplete value int:
+    ./in.cue:34:7
+reclose1.z.d: field not allowed:
+    ./in.cue:39:5
+reclose2.a.b.c: incomplete value int:
+    ./in.cue:50:7
+reclose2.a.x: incomplete value int:
+    ./in.cue:44:6
+reclose2.a.y: incomplete value int:
+    ./in.cue:45:6
+reclose2.z.c: incomplete value int:
+    ./in.cue:50:7
+recloseSimple.a.b: field not allowed:
+    ./in.cue:22:15

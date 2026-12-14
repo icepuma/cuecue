@@ -1,0 +1,39 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/eval_import_bad.txtar
+cmd: export
+arg: named.cue
+-- in/named.cue --
+package p
+
+import "notinstd"
+import "list"
+
+list: 123
+-- in/named.stderr --
+builtin package "notinstd" undefined:
+    ./named.cue:3:8
+imported and not used: "notinstd":
+    ./named.cue:3:8
+list redeclared as imported package name
+	previous declaration at ./named.cue:6:1:
+    ./named.cue:4:8
+-- in/missing.cue --
+import "notinstd"
+import "list"
+
+list: 123
+-- in/missing.stderr --
+builtin package "notinstd" undefined:
+    ./missing.cue:1:8
+imported and not used: "notinstd":
+    ./missing.cue:1:8
+list redeclared as imported package name
+	previous declaration at ./missing.cue:4:1:
+    ./missing.cue:2:8
+-- expect/error --
+builtin package "notinstd" undefined:
+    ./named.cue:3:8
+imported and not used: "notinstd":
+    ./named.cue:3:8
+list redeclared as imported package name
+	previous declaration at ./named.cue:6:1:
+    ./named.cue:4:8

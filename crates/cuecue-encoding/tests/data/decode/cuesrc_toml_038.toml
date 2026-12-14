@@ -1,0 +1,12 @@
+
+			root = "root value"
+			[[foo]]
+			foo1 = "foo1 value"
+			foo2 = "foo2 value"
+			[[foo]]
+			foo3 = "foo3 value"
+			foo4 = "foo4 value"
+			[[foo]]
+			[[foo]]
+			single = "single"
+			

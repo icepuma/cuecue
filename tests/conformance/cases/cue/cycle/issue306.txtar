@@ -1,0 +1,10 @@
+# source: cue-src/testdata/cycle/issue306.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+a: 12 @test(eq, 12)
+#Controller: settings: {
+	controller: #Controller
+} @test(err, code=structural_cycle, path=controller, contains="structural cycle", pos=[])
+-- expect/error --
+#Controller.settings.controller: structural cycle

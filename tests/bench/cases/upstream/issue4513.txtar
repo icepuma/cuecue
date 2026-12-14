@@ -1,0 +1,93 @@
+# source: cue-src/testdata/benchmarks/issue4513.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+#Task: {
+	cmd?:    string
+	script?: string
+	({cmd!: string} | {script!: string, cmd?: _|_})
+	deps?: [...]
+}
+#Group: {group!: [...]}
+#Project: close({
+	pipelines?: [string]: close({tasks?: [...]})
+	tasks?: [string]: #Task | #Group
+})
+
+first: p: #Project
+first: p: {
+	pipelines: main: "tasks": [tasks.n4] @test(eq, [{
+		cmd: "x"
+		deps: [{
+			cmd: "x"
+			deps: [{
+				cmd: "x"
+				deps: [{
+					cmd: "x"
+					deps: [{cmd: "x", script?: string, deps?: []}]
+					script?: string
+				}]
+				script?: string
+			}]
+			script?: string
+		}]
+		script?: string
+	}]) @test(shareID=M4, at=0)
+	tasks: {
+		n0: {cmd: "x"}
+		n1: {cmd: "x", deps: [n0]}
+		n2: {cmd: "x", deps: [n1]}
+		n3: {cmd: "x", deps: [n2]}
+		n4: {cmd: "x", deps: [n3]} @test(shareID=M4)
+	}
+}
+
+last: p: #Project
+last: p: {
+	tasks: {
+		n0: {cmd: "x"}
+		n1: {cmd: "x", deps: [n0]}
+		n2: {cmd: "x", deps: [n1]}
+		n3: {cmd: "x", deps: [n2]}
+		n4: {cmd: "x", deps: [n3]} @test(shareID=N4)
+	}
+	pipelines: main: "tasks": [tasks.n4] @test(shareID=N4, at=0)
+}
+
+// A shared forward reference keeps the closedness of the task.
+closed: {
+	p: #Project
+	p: {
+		pipelines: main: "tasks": [tasks.n0]
+		tasks: n0: {cmd: "x"}
+	}
+	q: p.pipelines.main.tasks[0] @test(closed) @test(allows=false, extra)
+}
+
+// A forward reference into a struct embedded in the definition is shared too.
+embedded: {
+	Open: b: {x: 1}
+	#P: {a: {Open}, c: _}
+	p: #P
+	p: {
+		c: a.b @test(shareID=B)
+		a: b: _ @test(shareID=B)
+	}
+	q: p.c & {y: 2} @test(eq, {x: 1, y: 2})
+}
+
+// A forward reference to a field admitted by an ellipsis is not shared: the
+// target is open, and a definition field referring to it stays closed.
+open: {
+	#E: {
+		req: {...}
+		out: req.features
+	}
+	x: #E
+	x: {
+		out: req.features
+		req: features: devMode: true
+	}
+	f: x.req.features @test(closed=false) @test(allows, extra)
+	o: x.out @test(closed) @test(allows=false, extra)
+}

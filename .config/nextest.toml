@@ -1,0 +1,18 @@
+[profile.ci]
+fail-fast = false
+failure-output = "immediate-final"
+slow-timeout = { period = "60s", terminate-after = 5 }
+
+# The conformance corpus and CLI corpus runs are single tests over ~1000 cases each.
+[[profile.ci.overrides]]
+filter = "binary(corpus) | binary(export_corpus) | binary(script)"
+slow-timeout = { period = "60s", terminate-after = 10 }
+
+# Each of those runs its cases on every core and spawns processes with per-process time
+# limits; run one at a time so they don't starve each other on CI runners.
+[test-groups]
+corpora = { max-threads = 1 }
+
+[[profile.ci.overrides]]
+filter = "binary_id(cuecue-conformance::corpus) | (binary_id(cuecue-cli::export_corpus) & (test(=export_corpus) | test(=get_go_standard_library))) | binary_id(cuecue-cli::script)"
+test-group = "corpora"

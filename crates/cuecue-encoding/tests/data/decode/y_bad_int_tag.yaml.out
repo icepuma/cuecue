@@ -1,0 +1,2 @@
+exit 1
+y_bad_int_tag.yaml:1: cannot decode "1.5" as !!int: not a literal number

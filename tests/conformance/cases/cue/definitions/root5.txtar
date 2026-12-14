@@ -1,0 +1,53 @@
+# source: cue-src/testdata/definitions/root5.txtar
+cmd: export
+arg: in.cue
+-- in/cue.mod/module.cue --
+module: "mod.test"
+language: version: "v0.17.0"
+-- in/in.cue --
+_schema // embed schema through indirections
+_schema: #Schema @test(shareID=topSchema)
+#Schema: {
+	@test(shareID=topSchema)
+	a?: b?: string
+}
+a: b: "foo"
+c: "foo"
+
+
+x: {
+	_schema // embed schema through indirections
+	_schema: #Schema @test(shareID=xSchema)
+	#Schema: {
+		@test(shareID=xSchema)
+		a?: b?: string
+	}
+	a: b: "foo"
+	c: "foo"
+}
+
+@test(eq, {
+	a: b: "foo"
+	_schema: a?: b?: string
+	#Schema: a?: b?: string
+	c: "foo"
+	x: {
+		a: b: "foo"
+		_schema: a?: b?: string
+		#Schema: a?: b?: string
+		c: "foo"
+	}
+})
+-- expect/export.json --
+{
+    "a": {
+        "b": "foo"
+    },
+    "c": "foo",
+    "x": {
+        "a": {
+            "b": "foo"
+        },
+        "c": "foo"
+    }
+}

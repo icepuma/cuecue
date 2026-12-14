@@ -1,0 +1,22 @@
+error[E0277]: `External` has no CUE schema
+ --> tests/ui/missing_impl.rs:7:8
+  |
+7 |     a: External,
+  |        ^^^^^^^^ unsatisfied trait bound
+  |
+help: the trait `CueSchema` is not implemented for `External`
+ --> tests/ui/missing_impl.rs:3:1
+  |
+3 | struct External;
+  | ^^^^^^^^^^^^^^^
+  = note: derive `CueSchema` for it, or give the field `#[cue(type = "...")]`
+  = help: the following other types implement trait `CueSchema`:
+            &T
+            &mut T
+            ()
+            (A,)
+            (A, B)
+            (A, B, C)
+            (A, B, C, D)
+            (A, B, C, D, E)
+          and $N others

@@ -1,0 +1,3 @@
+exit 1
+cannot redeclare key "a" as a table array:
+    ./t_aot_redeclare3.toml:2:3

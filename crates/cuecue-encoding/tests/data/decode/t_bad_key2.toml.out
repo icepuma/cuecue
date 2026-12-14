@@ -1,0 +1,3 @@
+exit 1
+expected '=' after key:
+    ./t_bad_key2.toml:1:3

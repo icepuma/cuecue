@@ -1,0 +1,11 @@
+args: a.cue
+args: sub/b.cue
+-- a.cue --
+package k
+a: 1
+-- sub/b.cue --
+package k2
+b: 1
+-- expect --
+error:
+found packages "k" (a.cue) and "k2" (b.cue) in "."

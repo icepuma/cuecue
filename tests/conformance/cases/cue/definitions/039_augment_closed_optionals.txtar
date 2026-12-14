@@ -1,0 +1,33 @@
+# source: cue-src/testdata/definitions/039_augment_closed_optionals.txtar
+cmd: export
+arg: in.cue
+-- in/cue.mod/module.cue --
+module: "mod.test"
+language: version: "v0.17.0"
+-- in/in.cue --
+#A: {
+	[=~"^[a-s]*$"]: int
+}
+#B: {
+	[=~"^[m-z]*?"]: int
+}
+#C: {
+	#A & #B
+	{[=~"^Q*$"]: int}
+} @test(allows, moo) @test(allows, Qoo) @test(allows=false, string)
+// TODO: What should this be? @test(allows=false, zoo)
+c: #C & {QQ: 3} @test(eq, {QQ: 3})
+#D: {
+	#A
+	#B
+}
+d: #D & {aaa: 4} @test(eq, {aaa: 4})
+-- expect/export.json --
+{
+    "c": {
+        "QQ": 3
+    },
+    "d": {
+        "aaa": 4
+    }
+}

@@ -1,0 +1,47 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/eval_issue2944.txtar
+cmd: export
+arg: -e
+arg: result
+arg: in.cue
+-- in/in.cue --
+#Test: {
+	name:  string
+	tests: [...#Test]
+}
+
+#Resolver: {
+	parent?:     #Test
+	test~(self): #Test
+
+	resolved: {
+		if parent == _|_ {
+			name: test.name
+		}
+		if parent != _|_ {
+			name: "\(parent.name) / \(test.name)"
+		}
+
+		tests: [
+			for t in test.tests {
+				(#Resolver & {
+					parent: self
+					test:   t
+				}).resolved
+			},
+		]
+	}
+}
+
+let root = #Test & {
+	name:  "Smoke Tests"
+	tests: [{name: "Inner"}]
+}
+
+result: (#Resolver & {
+	parent: _
+	test:   root
+}).resolved
+-- expect/error --
+result.name: invalid interpolation: non-concrete value string (type string):
+    ./in.cue:15:10
+    ./in.cue:2:9

@@ -1,0 +1,3 @@
+exit 1
+decimal point must be followed by a digit:
+    ./t_bad_number3.toml:1:7

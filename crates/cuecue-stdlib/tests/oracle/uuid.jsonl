@@ -1,0 +1,198 @@
+{"fn": "uuid.Valid", "args": ["6ba7b810-9dad-11d1-80b4-00c04fd430c8"], "ok": "6ba7b810-9dad-11d1-80b4-00c04fd430c8"}
+{"fn": "uuid.Parse", "args": ["6ba7b810-9dad-11d1-80b4-00c04fd430c8"], "ok": "6ba7b810-9dad-11d1-80b4-00c04fd430c8"}
+{"fn": "uuid.URN", "args": ["6ba7b810-9dad-11d1-80b4-00c04fd430c8"], "ok": "urn:uuid:6ba7b810-9dad-11d1-80b4-00c04fd430c8"}
+{"fn": "uuid.ToInt", "args": ["6ba7b810-9dad-11d1-80b4-00c04fd430c8"], "ok": 143098242404177361603877621312831893704}
+{"fn": "uuid.Variant", "args": ["6ba7b810-9dad-11d1-80b4-00c04fd430c8"], "ok": 1}
+{"fn": "uuid.Version", "args": ["6ba7b810-9dad-11d1-80b4-00c04fd430c8"], "ok": 1}
+{"fn": "uuid.Valid", "args": ["6BA7B810-9DAD-11D1-80B4-00C04FD430C8"], "ok": "6BA7B810-9DAD-11D1-80B4-00C04FD430C8"}
+{"fn": "uuid.Parse", "args": ["6BA7B810-9DAD-11D1-80B4-00C04FD430C8"], "ok": "6ba7b810-9dad-11d1-80b4-00c04fd430c8"}
+{"fn": "uuid.URN", "args": ["6BA7B810-9DAD-11D1-80B4-00C04FD430C8"], "ok": "urn:uuid:6ba7b810-9dad-11d1-80b4-00c04fd430c8"}
+{"fn": "uuid.ToInt", "args": ["6BA7B810-9DAD-11D1-80B4-00C04FD430C8"], "ok": 143098242404177361603877621312831893704}
+{"fn": "uuid.Variant", "args": ["6BA7B810-9DAD-11D1-80B4-00C04FD430C8"], "ok": 1}
+{"fn": "uuid.Version", "args": ["6BA7B810-9DAD-11D1-80B4-00C04FD430C8"], "ok": 1}
+{"fn": "uuid.Valid", "args": ["00000000-0000-0000-0000-000000000000"], "ok": "00000000-0000-0000-0000-000000000000"}
+{"fn": "uuid.Parse", "args": ["00000000-0000-0000-0000-000000000000"], "ok": "00000000-0000-0000-0000-000000000000"}
+{"fn": "uuid.URN", "args": ["00000000-0000-0000-0000-000000000000"], "ok": "urn:uuid:00000000-0000-0000-0000-000000000000"}
+{"fn": "uuid.ToInt", "args": ["00000000-0000-0000-0000-000000000000"], "ok": 0}
+{"fn": "uuid.Variant", "args": ["00000000-0000-0000-0000-000000000000"], "ok": 2}
+{"fn": "uuid.Version", "args": ["00000000-0000-0000-0000-000000000000"], "ok": 0}
+{"fn": "uuid.Valid", "args": ["urn:uuid:6ba7b810-9dad-11d1-80b4-00c04fd430c8"], "ok": "urn:uuid:6ba7b810-9dad-11d1-80b4-00c04fd430c8"}
+{"fn": "uuid.Parse", "args": ["urn:uuid:6ba7b810-9dad-11d1-80b4-00c04fd430c8"], "ok": "6ba7b810-9dad-11d1-80b4-00c04fd430c8"}
+{"fn": "uuid.URN", "args": ["urn:uuid:6ba7b810-9dad-11d1-80b4-00c04fd430c8"], "ok": "urn:uuid:6ba7b810-9dad-11d1-80b4-00c04fd430c8"}
+{"fn": "uuid.ToInt", "args": ["urn:uuid:6ba7b810-9dad-11d1-80b4-00c04fd430c8"], "ok": 143098242404177361603877621312831893704}
+{"fn": "uuid.Variant", "args": ["urn:uuid:6ba7b810-9dad-11d1-80b4-00c04fd430c8"], "ok": 1}
+{"fn": "uuid.Version", "args": ["urn:uuid:6ba7b810-9dad-11d1-80b4-00c04fd430c8"], "ok": 1}
+{"fn": "uuid.Valid", "args": ["URN:UUID:6ba7b810-9dad-11d1-80b4-00c04fd430c8"], "ok": "URN:UUID:6ba7b810-9dad-11d1-80b4-00c04fd430c8"}
+{"fn": "uuid.Parse", "args": ["URN:UUID:6ba7b810-9dad-11d1-80b4-00c04fd430c8"], "ok": "6ba7b810-9dad-11d1-80b4-00c04fd430c8"}
+{"fn": "uuid.URN", "args": ["URN:UUID:6ba7b810-9dad-11d1-80b4-00c04fd430c8"], "ok": "urn:uuid:6ba7b810-9dad-11d1-80b4-00c04fd430c8"}
+{"fn": "uuid.ToInt", "args": ["URN:UUID:6ba7b810-9dad-11d1-80b4-00c04fd430c8"], "ok": 143098242404177361603877621312831893704}
+{"fn": "uuid.Variant", "args": ["URN:UUID:6ba7b810-9dad-11d1-80b4-00c04fd430c8"], "ok": 1}
+{"fn": "uuid.Version", "args": ["URN:UUID:6ba7b810-9dad-11d1-80b4-00c04fd430c8"], "ok": 1}
+{"fn": "uuid.Valid", "args": ["urx:uuid:6ba7b810-9dad-11d1-80b4-00c04fd430c8"], "err": "invalid urn prefix: \"urx:uuid:\""}
+{"fn": "uuid.Parse", "args": ["urx:uuid:6ba7b810-9dad-11d1-80b4-00c04fd430c8"], "err": "invalid urn prefix: \"urx:uuid:\""}
+{"fn": "uuid.URN", "args": ["urx:uuid:6ba7b810-9dad-11d1-80b4-00c04fd430c8"], "err": "invalid urn prefix: \"urx:uuid:\""}
+{"fn": "uuid.ToInt", "args": ["urx:uuid:6ba7b810-9dad-11d1-80b4-00c04fd430c8"], "err": "invalid urn prefix: \"urx:uuid:\""}
+{"fn": "uuid.Variant", "args": ["urx:uuid:6ba7b810-9dad-11d1-80b4-00c04fd430c8"], "err": "invalid urn prefix: \"urx:uuid:\""}
+{"fn": "uuid.Version", "args": ["urx:uuid:6ba7b810-9dad-11d1-80b4-00c04fd430c8"], "err": "invalid urn prefix: \"urx:uuid:\""}
+{"fn": "uuid.Valid", "args": ["{6ba7b810-9dad-11d1-80b4-00c04fd430c8}"], "ok": "{6ba7b810-9dad-11d1-80b4-00c04fd430c8}"}
+{"fn": "uuid.Parse", "args": ["{6ba7b810-9dad-11d1-80b4-00c04fd430c8}"], "ok": "6ba7b810-9dad-11d1-80b4-00c04fd430c8"}
+{"fn": "uuid.URN", "args": ["{6ba7b810-9dad-11d1-80b4-00c04fd430c8}"], "ok": "urn:uuid:6ba7b810-9dad-11d1-80b4-00c04fd430c8"}
+{"fn": "uuid.ToInt", "args": ["{6ba7b810-9dad-11d1-80b4-00c04fd430c8}"], "ok": 143098242404177361603877621312831893704}
+{"fn": "uuid.Variant", "args": ["{6ba7b810-9dad-11d1-80b4-00c04fd430c8}"], "ok": 1}
+{"fn": "uuid.Version", "args": ["{6ba7b810-9dad-11d1-80b4-00c04fd430c8}"], "ok": 1}
+{"fn": "uuid.Valid", "args": ["(6ba7b810-9dad-11d1-80b4-00c04fd430c8)"], "err": "invalid bracketed UUID format"}
+{"fn": "uuid.Parse", "args": ["(6ba7b810-9dad-11d1-80b4-00c04fd430c8)"], "ok": "6ba7b810-9dad-11d1-80b4-00c04fd430c8"}
+{"fn": "uuid.URN", "args": ["(6ba7b810-9dad-11d1-80b4-00c04fd430c8)"], "ok": "urn:uuid:6ba7b810-9dad-11d1-80b4-00c04fd430c8"}
+{"fn": "uuid.ToInt", "args": ["(6ba7b810-9dad-11d1-80b4-00c04fd430c8)"], "ok": 143098242404177361603877621312831893704}
+{"fn": "uuid.Variant", "args": ["(6ba7b810-9dad-11d1-80b4-00c04fd430c8)"], "ok": 1}
+{"fn": "uuid.Version", "args": ["(6ba7b810-9dad-11d1-80b4-00c04fd430c8)"], "ok": 1}
+{"fn": "uuid.Valid", "args": ["6ba7b8109dad11d180b400c04fd430c8"], "ok": "6ba7b8109dad11d180b400c04fd430c8"}
+{"fn": "uuid.Parse", "args": ["6ba7b8109dad11d180b400c04fd430c8"], "ok": "6ba7b810-9dad-11d1-80b4-00c04fd430c8"}
+{"fn": "uuid.URN", "args": ["6ba7b8109dad11d180b400c04fd430c8"], "ok": "urn:uuid:6ba7b810-9dad-11d1-80b4-00c04fd430c8"}
+{"fn": "uuid.ToInt", "args": ["6ba7b8109dad11d180b400c04fd430c8"], "ok": 143098242404177361603877621312831893704}
+{"fn": "uuid.Variant", "args": ["6ba7b8109dad11d180b400c04fd430c8"], "ok": 1}
+{"fn": "uuid.Version", "args": ["6ba7b8109dad11d180b400c04fd430c8"], "ok": 1}
+{"fn": "uuid.Valid", "args": ["6ba7b8109dad11d180b400c04fd430cg"], "err": "invalid UUID format"}
+{"fn": "uuid.Parse", "args": ["6ba7b8109dad11d180b400c04fd430cg"], "err": "invalid UUID format"}
+{"fn": "uuid.URN", "args": ["6ba7b8109dad11d180b400c04fd430cg"], "err": "invalid UUID format"}
+{"fn": "uuid.ToInt", "args": ["6ba7b8109dad11d180b400c04fd430cg"], "err": "invalid UUID format"}
+{"fn": "uuid.Variant", "args": ["6ba7b8109dad11d180b400c04fd430cg"], "err": "invalid UUID format"}
+{"fn": "uuid.Version", "args": ["6ba7b8109dad11d180b400c04fd430cg"], "err": "invalid UUID format"}
+{"fn": "uuid.Valid", "args": ["6ba7b810-9dad-11d1-80b4-00c04fd430c"], "err": "invalid UUID length: 35"}
+{"fn": "uuid.Parse", "args": ["6ba7b810-9dad-11d1-80b4-00c04fd430c"], "err": "invalid UUID length: 35"}
+{"fn": "uuid.URN", "args": ["6ba7b810-9dad-11d1-80b4-00c04fd430c"], "err": "invalid UUID length: 35"}
+{"fn": "uuid.ToInt", "args": ["6ba7b810-9dad-11d1-80b4-00c04fd430c"], "err": "invalid UUID length: 35"}
+{"fn": "uuid.Variant", "args": ["6ba7b810-9dad-11d1-80b4-00c04fd430c"], "err": "invalid UUID length: 35"}
+{"fn": "uuid.Version", "args": ["6ba7b810-9dad-11d1-80b4-00c04fd430c"], "err": "invalid UUID length: 35"}
+{"fn": "uuid.Valid", "args": ["6ba7b810-9dad-11d1-80b4-00c04fd430c88"], "err": "invalid UUID length: 37"}
+{"fn": "uuid.Parse", "args": ["6ba7b810-9dad-11d1-80b4-00c04fd430c88"], "err": "invalid UUID length: 37"}
+{"fn": "uuid.URN", "args": ["6ba7b810-9dad-11d1-80b4-00c04fd430c88"], "err": "invalid UUID length: 37"}
+{"fn": "uuid.ToInt", "args": ["6ba7b810-9dad-11d1-80b4-00c04fd430c88"], "err": "invalid UUID length: 37"}
+{"fn": "uuid.Variant", "args": ["6ba7b810-9dad-11d1-80b4-00c04fd430c88"], "err": "invalid UUID length: 37"}
+{"fn": "uuid.Version", "args": ["6ba7b810-9dad-11d1-80b4-00c04fd430c88"], "err": "invalid UUID length: 37"}
+{"fn": "uuid.Valid", "args": ["6ba7b810x9dad-11d1-80b4-00c04fd430c8"], "err": "invalid UUID format"}
+{"fn": "uuid.Parse", "args": ["6ba7b810x9dad-11d1-80b4-00c04fd430c8"], "err": "invalid UUID format"}
+{"fn": "uuid.URN", "args": ["6ba7b810x9dad-11d1-80b4-00c04fd430c8"], "err": "invalid UUID format"}
+{"fn": "uuid.ToInt", "args": ["6ba7b810x9dad-11d1-80b4-00c04fd430c8"], "err": "invalid UUID format"}
+{"fn": "uuid.Variant", "args": ["6ba7b810x9dad-11d1-80b4-00c04fd430c8"], "err": "invalid UUID format"}
+{"fn": "uuid.Version", "args": ["6ba7b810x9dad-11d1-80b4-00c04fd430c8"], "err": "invalid UUID format"}
+{"fn": "uuid.Valid", "args": ["6ba7b810-9dad-11d1-80b4-00c04fd430cz"], "err": "invalid UUID format"}
+{"fn": "uuid.Parse", "args": ["6ba7b810-9dad-11d1-80b4-00c04fd430cz"], "err": "invalid UUID format"}
+{"fn": "uuid.URN", "args": ["6ba7b810-9dad-11d1-80b4-00c04fd430cz"], "err": "invalid UUID format"}
+{"fn": "uuid.ToInt", "args": ["6ba7b810-9dad-11d1-80b4-00c04fd430cz"], "err": "invalid UUID format"}
+{"fn": "uuid.Variant", "args": ["6ba7b810-9dad-11d1-80b4-00c04fd430cz"], "err": "invalid UUID format"}
+{"fn": "uuid.Version", "args": ["6ba7b810-9dad-11d1-80b4-00c04fd430cz"], "err": "invalid UUID format"}
+{"fn": "uuid.Valid", "args": [""], "err": "invalid UUID length: 0"}
+{"fn": "uuid.Parse", "args": [""], "err": "invalid UUID length: 0"}
+{"fn": "uuid.URN", "args": [""], "err": "invalid UUID length: 0"}
+{"fn": "uuid.ToInt", "args": [""], "err": "invalid UUID length: 0"}
+{"fn": "uuid.Variant", "args": [""], "err": "invalid UUID length: 0"}
+{"fn": "uuid.Version", "args": [""], "err": "invalid UUID length: 0"}
+{"fn": "uuid.Valid", "args": ["x"], "err": "invalid UUID length: 1"}
+{"fn": "uuid.Parse", "args": ["x"], "err": "invalid UUID length: 1"}
+{"fn": "uuid.URN", "args": ["x"], "err": "invalid UUID length: 1"}
+{"fn": "uuid.ToInt", "args": ["x"], "err": "invalid UUID length: 1"}
+{"fn": "uuid.Variant", "args": ["x"], "err": "invalid UUID length: 1"}
+{"fn": "uuid.Version", "args": ["x"], "err": "invalid UUID length: 1"}
+{"fn": "uuid.Valid", "args": ["gggggggggggggggggggggggggggggggg"], "err": "invalid UUID format"}
+{"fn": "uuid.Parse", "args": ["gggggggggggggggggggggggggggggggg"], "err": "invalid UUID format"}
+{"fn": "uuid.URN", "args": ["gggggggggggggggggggggggggggggggg"], "err": "invalid UUID format"}
+{"fn": "uuid.ToInt", "args": ["gggggggggggggggggggggggggggggggg"], "err": "invalid UUID format"}
+{"fn": "uuid.Variant", "args": ["gggggggggggggggggggggggggggggggg"], "err": "invalid UUID format"}
+{"fn": "uuid.Version", "args": ["gggggggggggggggggggggggggggggggg"], "err": "invalid UUID format"}
+{"fn": "uuid.Valid", "args": ["ffffffff-ffff-ffff-ffff-ffffffffffff"], "ok": "ffffffff-ffff-ffff-ffff-ffffffffffff"}
+{"fn": "uuid.Parse", "args": ["ffffffff-ffff-ffff-ffff-ffffffffffff"], "ok": "ffffffff-ffff-ffff-ffff-ffffffffffff"}
+{"fn": "uuid.URN", "args": ["ffffffff-ffff-ffff-ffff-ffffffffffff"], "ok": "urn:uuid:ffffffff-ffff-ffff-ffff-ffffffffffff"}
+{"fn": "uuid.ToInt", "args": ["ffffffff-ffff-ffff-ffff-ffffffffffff"], "ok": 340282366920938463463374607431768211455}
+{"fn": "uuid.Variant", "args": ["ffffffff-ffff-ffff-ffff-ffffffffffff"], "ok": 4}
+{"fn": "uuid.Version", "args": ["ffffffff-ffff-ffff-ffff-ffffffffffff"], "ok": 15}
+{"fn": "uuid.Valid", "args": ["123e4567-e89b-12d3-a456-426614174000"], "ok": "123e4567-e89b-12d3-a456-426614174000"}
+{"fn": "uuid.Parse", "args": ["123e4567-e89b-12d3-a456-426614174000"], "ok": "123e4567-e89b-12d3-a456-426614174000"}
+{"fn": "uuid.URN", "args": ["123e4567-e89b-12d3-a456-426614174000"], "ok": "urn:uuid:123e4567-e89b-12d3-a456-426614174000"}
+{"fn": "uuid.ToInt", "args": ["123e4567-e89b-12d3-a456-426614174000"], "ok": 24249434048109030647017182301789831168}
+{"fn": "uuid.Variant", "args": ["123e4567-e89b-12d3-a456-426614174000"], "ok": 1}
+{"fn": "uuid.Version", "args": ["123e4567-e89b-12d3-a456-426614174000"], "ok": 1}
+{"fn": "uuid.Valid", "args": ["123e4567-e89b-42d3-c456-426614174000"], "ok": "123e4567-e89b-42d3-c456-426614174000"}
+{"fn": "uuid.Parse", "args": ["123e4567-e89b-42d3-c456-426614174000"], "ok": "123e4567-e89b-42d3-c456-426614174000"}
+{"fn": "uuid.URN", "args": ["123e4567-e89b-42d3-c456-426614174000"], "ok": "urn:uuid:123e4567-e89b-42d3-c456-426614174000"}
+{"fn": "uuid.ToInt", "args": ["123e4567-e89b-42d3-c456-426614174000"], "ok": 24249434048109257322914203053973782528}
+{"fn": "uuid.Variant", "args": ["123e4567-e89b-42d3-c456-426614174000"], "ok": 3}
+{"fn": "uuid.Version", "args": ["123e4567-e89b-42d3-c456-426614174000"], "ok": 4}
+{"fn": "uuid.Valid", "args": ["123e4567-e89b-52d3-e456-426614174000"], "ok": "123e4567-e89b-52d3-e456-426614174000"}
+{"fn": "uuid.Parse", "args": ["123e4567-e89b-52d3-e456-426614174000"], "ok": "123e4567-e89b-52d3-e456-426614174000"}
+{"fn": "uuid.URN", "args": ["123e4567-e89b-52d3-e456-426614174000"], "ok": "urn:uuid:123e4567-e89b-52d3-e456-426614174000"}
+{"fn": "uuid.ToInt", "args": ["123e4567-e89b-52d3-e456-426614174000"], "ok": 24249434048109332883083771977510895616}
+{"fn": "uuid.Variant", "args": ["123e4567-e89b-52d3-e456-426614174000"], "ok": 4}
+{"fn": "uuid.Version", "args": ["123e4567-e89b-52d3-e456-426614174000"], "ok": 5}
+{"fn": "uuid.Valid", "args": ["123e4567-e89b-32d3-0456-426614174000"], "ok": "123e4567-e89b-32d3-0456-426614174000"}
+{"fn": "uuid.Parse", "args": ["123e4567-e89b-32d3-0456-426614174000"], "ok": "123e4567-e89b-32d3-0456-426614174000"}
+{"fn": "uuid.URN", "args": ["123e4567-e89b-32d3-0456-426614174000"], "ok": "urn:uuid:123e4567-e89b-32d3-0456-426614174000"}
+{"fn": "uuid.ToInt", "args": ["123e4567-e89b-32d3-0456-426614174000"], "ok": 24249434048109181751215419084368199680}
+{"fn": "uuid.Variant", "args": ["123e4567-e89b-32d3-0456-426614174000"], "ok": 2}
+{"fn": "uuid.Version", "args": ["123e4567-e89b-32d3-0456-426614174000"], "ok": 3}
+{"fn": "uuid.Valid", "args": ["123e4567-e89b-f2d3-d456-426614174000"], "ok": "123e4567-e89b-f2d3-d456-426614174000"}
+{"fn": "uuid.Parse", "args": ["123e4567-e89b-f2d3-d456-426614174000"], "ok": "123e4567-e89b-f2d3-d456-426614174000"}
+{"fn": "uuid.URN", "args": ["123e4567-e89b-f2d3-d456-426614174000"], "ok": "urn:uuid:123e4567-e89b-f2d3-d456-426614174000"}
+{"fn": "uuid.ToInt", "args": ["123e4567-e89b-f2d3-d456-426614174000"], "ok": 24249434048110088460568109616138240000}
+{"fn": "uuid.Variant", "args": ["123e4567-e89b-f2d3-d456-426614174000"], "ok": 3}
+{"fn": "uuid.Version", "args": ["123e4567-e89b-f2d3-d456-426614174000"], "ok": 15}
+{"fn": "uuid.Valid", "args": ["ééé:uuid:6ba7b810-9dad-11d1-80b4-00c04fd4"], "err": "invalid UUID length: 44"}
+{"fn": "uuid.Parse", "args": ["ééé:uuid:6ba7b810-9dad-11d1-80b4-00c04fd4"], "err": "invalid UUID length: 44"}
+{"fn": "uuid.URN", "args": ["ééé:uuid:6ba7b810-9dad-11d1-80b4-00c04fd4"], "err": "invalid UUID length: 44"}
+{"fn": "uuid.ToInt", "args": ["ééé:uuid:6ba7b810-9dad-11d1-80b4-00c04fd4"], "err": "invalid UUID length: 44"}
+{"fn": "uuid.Variant", "args": ["ééé:uuid:6ba7b810-9dad-11d1-80b4-00c04fd4"], "err": "invalid UUID length: 44"}
+{"fn": "uuid.Version", "args": ["ééé:uuid:6ba7b810-9dad-11d1-80b4-00c04fd4"], "err": "invalid UUID length: 44"}
+{"fn": "uuid.Valid", "args": ["{6ba7b810-9dad-11d1-80b4-00c04fd430c8"], "err": "invalid UUID length: 37"}
+{"fn": "uuid.Parse", "args": ["{6ba7b810-9dad-11d1-80b4-00c04fd430c8"], "err": "invalid UUID length: 37"}
+{"fn": "uuid.URN", "args": ["{6ba7b810-9dad-11d1-80b4-00c04fd430c8"], "err": "invalid UUID length: 37"}
+{"fn": "uuid.ToInt", "args": ["{6ba7b810-9dad-11d1-80b4-00c04fd430c8"], "err": "invalid UUID length: 37"}
+{"fn": "uuid.Variant", "args": ["{6ba7b810-9dad-11d1-80b4-00c04fd430c8"], "err": "invalid UUID length: 37"}
+{"fn": "uuid.Version", "args": ["{6ba7b810-9dad-11d1-80b4-00c04fd430c8"], "err": "invalid UUID length: 37"}
+{"fn": "uuid.Valid", "args": ["6ba7b810-9dad-11d1-80b4+00c04fd430c8"], "err": "invalid UUID format"}
+{"fn": "uuid.Parse", "args": ["6ba7b810-9dad-11d1-80b4+00c04fd430c8"], "err": "invalid UUID format"}
+{"fn": "uuid.URN", "args": ["6ba7b810-9dad-11d1-80b4+00c04fd430c8"], "err": "invalid UUID format"}
+{"fn": "uuid.ToInt", "args": ["6ba7b810-9dad-11d1-80b4+00c04fd430c8"], "err": "invalid UUID format"}
+{"fn": "uuid.Variant", "args": ["6ba7b810-9dad-11d1-80b4+00c04fd430c8"], "err": "invalid UUID format"}
+{"fn": "uuid.Version", "args": ["6ba7b810-9dad-11d1-80b4+00c04fd430c8"], "err": "invalid UUID format"}
+{"fn": "uuid.FromInt", "args": [0], "ok": "00000000-0000-0000-0000-000000000000"}
+{"fn": "uuid.FromInt", "args": [1], "ok": "00000000-0000-0000-0000-000000000001"}
+{"fn": "uuid.FromInt", "args": [255], "ok": "00000000-0000-0000-0000-0000000000ff"}
+{"fn": "uuid.FromInt", "args": [18446744073709551616], "ok": "00000000-0000-0001-0000-000000000000"}
+{"fn": "uuid.FromInt", "args": [340282366920938463463374607431768211455], "ok": "ffffffff-ffff-ffff-ffff-ffffffffffff"}
+{"fn": "uuid.FromInt", "args": [340282366920938463463374607431768211456], "err": "invalid UUID (got 17 bytes)"}
+{"fn": "uuid.FromInt", "args": [-1], "ok": "00000000-0000-0000-0000-000000000001"}
+{"fn": "uuid.FromInt", "args": [-1267650600228229401496703205376], "ok": "00000010-0000-0000-0000-000000000000"}
+{"fn": "uuid.FromInt", "args": [1606938044258990275541962092341162602522202993782792835301376], "err": "invalid UUID (got 26 bytes)"}
+{"fn": "uuid.FromInt", "args": [143098242404177361603877621312831893704], "ok": "6ba7b810-9dad-11d1-80b4-00c04fd430c8"}
+{"fn": "uuid.SHA1", "args": ["6ba7b810-9dad-11d1-80b4-00c04fd430c8", ""], "ok": "4ebd0208-8328-5d69-8c44-ec50939c0967"}
+{"fn": "uuid.MD5", "args": ["6ba7b810-9dad-11d1-80b4-00c04fd430c8", ""], "ok": "c87ee674-4ddc-3efe-a74e-dfe25da5d7b3"}
+{"fn": "uuid.SHA1", "args": ["6ba7b810-9dad-11d1-80b4-00c04fd430c8", "example.com"], "ok": "cfbff0d1-9375-5685-968c-48ce8b15ae17"}
+{"fn": "uuid.MD5", "args": ["6ba7b810-9dad-11d1-80b4-00c04fd430c8", "example.com"], "ok": "9073926b-929f-31c2-abc9-fad77ae3e8eb"}
+{"fn": "uuid.SHA1", "args": ["6ba7b810-9dad-11d1-80b4-00c04fd430c8", "https://cuelang.org"], "ok": "a02b8663-7154-50c0-98e4-d527e2c7ad16"}
+{"fn": "uuid.MD5", "args": ["6ba7b810-9dad-11d1-80b4-00c04fd430c8", "https://cuelang.org"], "ok": "b48eed6d-6895-3ee1-96b8-9bb6edd35611"}
+{"fn": "uuid.SHA1", "args": ["6ba7b810-9dad-11d1-80b4-00c04fd430c8", {"b": "00ff"}], "ok": "60a672d1-c0f5-5b9a-8795-b99dde1da593"}
+{"fn": "uuid.MD5", "args": ["6ba7b810-9dad-11d1-80b4-00c04fd430c8", {"b": "00ff"}], "ok": "d2ad51c7-9e25-3417-99bf-3c75ee5a2b96"}
+{"fn": "uuid.SHA1", "args": ["6ba7b811-9dad-11d1-80b4-00c04fd430c8", ""], "ok": "1b4db7eb-4057-5ddf-91e0-36dec72071f5"}
+{"fn": "uuid.MD5", "args": ["6ba7b811-9dad-11d1-80b4-00c04fd430c8", ""], "ok": "14cdb9b4-de01-3faa-aff5-65bc2f771745"}
+{"fn": "uuid.SHA1", "args": ["6ba7b811-9dad-11d1-80b4-00c04fd430c8", "example.com"], "ok": "a5cf6e8e-4cfa-5f31-a804-6de6d1245e26"}
+{"fn": "uuid.MD5", "args": ["6ba7b811-9dad-11d1-80b4-00c04fd430c8", "example.com"], "ok": "a0473a67-27a1-3c05-a2d1-5c134639347f"}
+{"fn": "uuid.SHA1", "args": ["6ba7b811-9dad-11d1-80b4-00c04fd430c8", "https://cuelang.org"], "ok": "bed43c15-c4a3-5a0f-81f2-a79470d6c06f"}
+{"fn": "uuid.MD5", "args": ["6ba7b811-9dad-11d1-80b4-00c04fd430c8", "https://cuelang.org"], "ok": "d891d69e-ae5c-39e0-9ead-164abd207f1f"}
+{"fn": "uuid.SHA1", "args": ["6ba7b811-9dad-11d1-80b4-00c04fd430c8", {"b": "00ff"}], "ok": "03a18d0a-2b81-5994-a756-e57c58a62951"}
+{"fn": "uuid.MD5", "args": ["6ba7b811-9dad-11d1-80b4-00c04fd430c8", {"b": "00ff"}], "ok": "013f5dce-d47b-32cb-9ef8-e6e50dc6b84a"}
+{"fn": "uuid.SHA1", "args": ["bad", ""], "err": "invalid UUID length: 3"}
+{"fn": "uuid.MD5", "args": ["bad", ""], "err": "invalid UUID length: 3"}
+{"fn": "uuid.SHA1", "args": ["bad", "example.com"], "err": "invalid UUID length: 3"}
+{"fn": "uuid.MD5", "args": ["bad", "example.com"], "err": "invalid UUID length: 3"}
+{"fn": "uuid.SHA1", "args": ["bad", "https://cuelang.org"], "err": "invalid UUID length: 3"}
+{"fn": "uuid.MD5", "args": ["bad", "https://cuelang.org"], "err": "invalid UUID length: 3"}
+{"fn": "uuid.SHA1", "args": ["bad", {"b": "00ff"}], "err": "invalid UUID length: 3"}
+{"fn": "uuid.MD5", "args": ["bad", {"b": "00ff"}], "err": "invalid UUID length: 3"}
+{"fn": "uuid.SHA1", "args": ["00000000-0000-0000-0000-000000000000", ""], "ok": "e129f27c-5103-5c5c-844b-cdf0a15e160d"}
+{"fn": "uuid.MD5", "args": ["00000000-0000-0000-0000-000000000000", ""], "ok": "4ae71336-e44b-39bf-b9d2-752e234818a5"}
+{"fn": "uuid.SHA1", "args": ["00000000-0000-0000-0000-000000000000", "example.com"], "ok": "5e7c9a9e-d31d-5f7a-8599-b72f466a0cae"}
+{"fn": "uuid.MD5", "args": ["00000000-0000-0000-0000-000000000000", "example.com"], "ok": "dfff2161-94de-3de8-a5d7-5d517fd724d6"}
+{"fn": "uuid.SHA1", "args": ["00000000-0000-0000-0000-000000000000", "https://cuelang.org"], "ok": "5b28d800-690a-5b7a-8110-83f62571a180"}
+{"fn": "uuid.MD5", "args": ["00000000-0000-0000-0000-000000000000", "https://cuelang.org"], "ok": "fe0789a5-cf5b-3348-aaca-1c5d045a8fc4"}
+{"fn": "uuid.SHA1", "args": ["00000000-0000-0000-0000-000000000000", {"b": "00ff"}], "ok": "e48224e8-5e10-5a67-8d1d-ed255d342705"}
+{"fn": "uuid.MD5", "args": ["00000000-0000-0000-0000-000000000000", {"b": "00ff"}], "ok": "127c00b8-f382-39e0-a589-ba2362b49b09"}

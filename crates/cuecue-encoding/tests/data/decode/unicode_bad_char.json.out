@@ -1,0 +1,3 @@
+exit 1
+invalid JSON: invalid character 'é' looking for beginning of value:
+    ./unicode_bad_char.json:1:3

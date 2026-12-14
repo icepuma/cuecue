@@ -1,0 +1,6 @@
+
+			[[foo]]
+			[foo.subtable]
+			name = "bar"
+			[foo.subtable]
+			

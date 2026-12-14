@@ -1,0 +1,9 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/export_defaulterr.txtar
+cmd: export
+arg: x.cue
+-- in/x.cue --
+toto: value: *_|_ | (*"toto" | string)
+
+-- expect/error --
+toto.value: incomplete value "toto" | string:
+    ./x.cue:1:14

@@ -1,0 +1,6 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/eval_loaderr.txtar
+cmd: export
+arg: nonexisting
+arg: .
+-- expect/error --
+standard library import path "nonexisting" cannot be imported as a CUE package

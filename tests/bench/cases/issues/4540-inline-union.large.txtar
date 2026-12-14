@@ -1,0 +1,26 @@
+# source: https://github.com/cue-lang/cue/issues/4540
+# inline-union chain, depth in edges; parameter = 14
+arg: in.cue
+-- in/in.cue --
+#Task: {cmd: string, deps?: [...#Node]}
+#Group: {type: "group"}
+#Node: #Task | #Group
+
+tasks: [string]: (#Task | #Group)
+tasks: {
+	n0: {cmd: "x"}
+	n1: {cmd: "x", deps: [n0]}
+	n2: {cmd: "x", deps: [n1]}
+	n3: {cmd: "x", deps: [n2]}
+	n4: {cmd: "x", deps: [n3]}
+	n5: {cmd: "x", deps: [n4]}
+	n6: {cmd: "x", deps: [n5]}
+	n7: {cmd: "x", deps: [n6]}
+	n8: {cmd: "x", deps: [n7]}
+	n9: {cmd: "x", deps: [n8]}
+	n10: {cmd: "x", deps: [n9]}
+	n11: {cmd: "x", deps: [n10]}
+	n12: {cmd: "x", deps: [n11]}
+	n13: {cmd: "x", deps: [n12]}
+	n14: {cmd: "x", deps: [n13]}
+}

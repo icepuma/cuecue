@@ -1,0 +1,24 @@
+# source: https://github.com/cue-lang/cue/issues/4422
+# reduced repro from the comments; an error is the right answer
+arg: in.cue
+-- in/in.cue --
+@experiment(aliasv2)
+
+out: {
+	settings: domain: {
+		let _zero = 0
+		x: _zero
+	}
+	components: {
+		[_]: clusters: [for _ in [1, 2] { self.settings.missing }]
+		comp1: {}
+		comp2: {}
+	}
+
+	for _, cv in components
+	for host in cv.clusters {
+		hosts: (host): *settings.domain | 123
+	}
+
+	for host, _ in self.hosts {}
+}

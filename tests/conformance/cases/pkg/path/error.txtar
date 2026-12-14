@@ -1,0 +1,11 @@
+# source: cue-src/pkg/path/testdata/error.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+import "path"
+
+joinOK:  path.Join(["a", "b"], "aix")
+joinErr: path.Join(["a", "b"], "foo")
+-- expect/error --
+joinErr: cannot use "foo" as *"unix" | "windows" | "plan9" | "aix" | "android" | "darwin" | "dragonfly" | "freebsd" | "hurd" | "illumos" | "ios" | "js" | "linux" | "nacl" | "netbsd" | "openbsd" | "solaris" | "zos" in argument 2 to path.Join:
+    ./in.cue:4:32

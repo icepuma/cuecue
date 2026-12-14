@@ -1,0 +1,14 @@
+# source: cue-src/testdata/export/028.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+{
+	#FindInMap: {
+		#: "Fn::FindInMap": [string | #FindInMap]
+	}
+	a: [...string]
+}
+-- expect/export.json --
+{
+    "a": []
+}

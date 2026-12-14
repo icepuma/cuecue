@@ -1,0 +1,4 @@
+exit 1
+a: conflicting values 1 and 1.0 (mismatched types int and float):
+    ./dup_int_float.json:1:7
+    ./dup_int_float.json:1:15

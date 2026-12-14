@@ -1,0 +1,44 @@
+# source: cue-src/testdata/resolve/018_slice.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+a:  [2][0:0]   @test(eq, [])
+b:  [0][1:1]   @test(eq, [])
+e1: [][1:1]    @test(err, code=eval, contains="index 1 out of range", pos=[0:5])
+e2: [0][-1:0]  @test(err, code=eval, contains="cannot convert negative number", pos=[0:5])
+e3: [0][1:0]   @test(err, code=eval, contains="invalid slice index", pos=[0:5])
+e4: [0][1:2]   @test(err, code=eval, contains="index 2 out of range", pos=[0:5])
+e5: 4[1:2]     @test(err, code=eval, contains="cannot slice 4", pos=[0:5])
+e6: [2]["":] @test(err, code=eval, contains="cannot use \"\"", pos=[0:5, 0:9])
+e7: [2][:"9"]  @test(err, code=eval, contains="cannot use \"9\"", pos=[0:5, 0:10])
+
+// Slice indices must be integers, like list indices.
+f1: [1, 2, 3][0.5:2.7] @test(err, code=eval, contains="cannot use 0.5 (type float) as type int in slice index")
+f2: [1, 2, 3][:2.0]    @test(err, code=eval, contains="cannot use 2.0 (type float) as type int in slice index")
+f3: 'abcd'[1.5:]       @test(err, code=eval, contains="cannot use 1.5 (type float) as type int in slice index")
+-- expect/error --
+e1: index 1 out of range:
+    ./in.cue:3:5
+e2: cannot convert negative number to uint64:
+    ./in.cue:4:5
+e3: invalid slice index: 1 > 0:
+    ./in.cue:5:5
+e4: index 2 out of range:
+    ./in.cue:6:5
+e5: cannot slice 4 (type int):
+    ./in.cue:7:5
+e6: cannot use "" (type string) as type int in slice index:
+    ./in.cue:8:5
+    ./in.cue:8:9
+e7: cannot use "9" (type string) as type int in slice index:
+    ./in.cue:9:5
+    ./in.cue:9:10
+f1: cannot use 0.5 (type float) as type int in slice index:
+    ./in.cue:12:5
+    ./in.cue:12:15
+f2: cannot use 2.0 (type float) as type int in slice index:
+    ./in.cue:13:5
+    ./in.cue:13:16
+f3: cannot use 1.5 (type float) as type int in slice index:
+    ./in.cue:14:5
+    ./in.cue:14:12

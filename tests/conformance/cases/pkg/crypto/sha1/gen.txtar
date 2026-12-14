@@ -1,0 +1,11 @@
+# source: cue-src/pkg/crypto/sha1/testdata/gen.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+import "crypto/sha1"
+
+t1: len(sha1.Sum("hash me"))
+-- expect/export.json --
+{
+    "t1": 20
+}

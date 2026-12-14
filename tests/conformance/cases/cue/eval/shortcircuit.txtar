@@ -1,0 +1,37 @@
+# source: cue-src/testdata/eval/shortcircuit.txtar
+cmd: export
+arg: in.cue
+-- in/cue.mod/module.cue --
+module: "test.com"
+language: version: "v0.17.0"
+-- in/in.cue --
+@experiment(shortcircuit)
+
+// Incomplete fields used as right operands in short-circuit tests.
+incompleteInt:  int
+incompleteBool: bool
+
+// Short-circuit && : false && anything = false.
+// Right operand not evaluated; errors/incomplete values suppressed.
+andFalseBottom:     false && _|_           @test(eq, false)
+andFalseIncomplete: false && incompleteInt  @test(eq, false)
+andFalseTrue:       false && true           @test(eq, false)
+
+// No short-circuit: && falls through when left is true.
+andTrueTrue:  true && true  @test(eq, true)
+andTrueFalse: true && false @test(eq, false)
+
+// Short-circuit || : true || anything = true.
+// Right operand not evaluated; errors/incomplete values suppressed.
+orTrueBottom:     true || _|_            @test(eq, true)
+orTrueIncomplete: true || incompleteBool  @test(eq, true)
+orTrueTrue:       true || true            @test(eq, true)
+
+// No short-circuit: || falls through when left is false.
+orFalseFalse: false || false @test(eq, false)
+orFalseTrue:  false || true  @test(eq, true)
+-- expect/error --
+incompleteBool: incomplete value bool:
+    ./in.cue:5:17
+incompleteInt: incomplete value int:
+    ./in.cue:4:17

@@ -1,0 +1,60 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/encoding_xml_koala.txtar
+cmd: export
+arg: export.xml
+-- in/encode-xml.stderr --
+unsupported encoding "xml"
+-- in/encode-xml-koala.stderr --
+unsupported encoding "xml"
+-- in/decode-xml.stderr --
+xml requires a variant, such as: xml+koala
+-- in/export.xml --
+<root>
+    <message>Hello World!</message>
+    <nested>
+        <a1>one level</a1>
+        <a2>
+            <b>two levels</b>
+        </a2>
+    </nested>
+</root>
+-- in/export.json --
+{
+    "root": {
+        "message": {
+            "$$": "Hello World!"
+        },
+        "nested": {
+            "a1": {
+                "$$": "one level"
+            },
+            "a2": {
+                "b": {
+                    "$$": "two levels"
+                }
+            }
+        }
+    }
+}
+-- in/import.cue --
+root: {
+	message: $$: "Hello World!"
+	nested: {
+		a1: $$: "one level"
+		a2: b: $$: "two levels"
+	}
+}
+-- in/data.cue --
+package hello
+
+_who: "World"
+-- in/hello.cue --
+package hello
+
+root: {
+    message: "Hello \(_who)!" // who declared in data.cue
+
+    nested: a1: "one level"
+    nested: a2: b: "two levels"
+}
+-- expect/error --
+xml requires a variant, such as: xml+koala

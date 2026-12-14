@@ -1,0 +1,3 @@
+exit 1
+duplicate key: foo:
+    ./cuesrc_toml_011.toml:3:4

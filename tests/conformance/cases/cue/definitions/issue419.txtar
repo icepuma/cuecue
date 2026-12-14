@@ -1,0 +1,34 @@
+# source: cue-src/testdata/definitions/issue419.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+#A: {
+	a: string
+}
+
+#B: {
+	b: string
+}
+
+#X: #A | #B
+
+l: [...#X]
+
+l: [
+	{b: "bar"},
+]
+
+@test(eq, {
+	#A: {a: string}
+	#B: {b: string}
+	#X: {a: string} | {b: string}
+	l: [{ b: "bar" }]
+})
+-- expect/export.json --
+{
+    "l": [
+        {
+            "b": "bar"
+        }
+    ]
+}

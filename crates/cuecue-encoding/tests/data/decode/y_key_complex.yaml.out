@@ -1,0 +1,2 @@
+exit 1
+y_key_complex.yaml:1: invalid map key: !!seq

@@ -1,0 +1,19 @@
+# source: cue-src/testdata/benchmarks/issue572.txtar
+cmd: export
+-- in/in.cue --
+package p
+
+import "list"
+
+_entries: [for i in list.Range(1, 1500, 1) {i}]
+unified: {
+	for entry in _entries {
+		"\(entry)": true
+	}
+}
+
+@test(eq, at=_entries$p.0,    1)
+@test(eq, at=_entries$p.1498, 1499)
+@test(eq, at=unified."1",    true)
+@test(eq, at=unified."1499", true)
+

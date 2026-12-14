@@ -1,0 +1,143 @@
+# source: cue-src/testdata/cycle/issue4228.txtar
+cmd: export
+-- in/in.cue --
+package main
+
+_objectBase: {
+	let this = self
+	name: string
+	k8s: metadata: name: this.name
+}
+
+_namespacedResource: {
+	let this = self
+	_objectBase
+	namespace: string
+	k8s: metadata: namespace: this.namespace
+}
+
+// Key validation pattern with error() and self
+_allValuesAreValidStructs: [_]: {
+	let this = self
+	*{} | error("<- invalid \(this)")
+}
+
+_setTypeMeta: {
+	let this = self
+	#apiVersion!: string
+	#kind!:       string
+	#template: k8s: {
+		apiVersion: this.#apiVersion
+		kind:       this.#kind
+	}
+}
+
+// Resource kinds pattern
+_resourceKindsBase: {
+	_base!: _
+
+	[string]: {
+		_allValuesAreValidStructs
+		_setTypeMeta
+		#resourceSchema: _
+		#template: {
+			_base
+			k8s: #resourceSchema
+		}
+		[_]: #template
+	}
+}
+
+_namespacedResourceKinds: {
+	_resourceKindsBase
+	_base: _namespacedResource
+	[string]: [string]: namespace: string
+
+	app: {
+		#apiVersion: "argoproj.io/v1alpha1"
+		#kind:       "Application"
+		#resourceSchema: {
+			spec?: revisionHistoryLimit?: int
+		}
+
+		#template: {
+			let this = self
+			revisionHistoryLimit: *3 | int
+			k8s: spec: revisionHistoryLimit: this.revisionHistoryLimit
+		}
+	}
+}
+
+// Usage
+argocd: _namespacedResourceKinds & {
+	app: apps: {}
+} @test(err, code=eval)
+
+-- in/export.cue --
+@experiment(aliasv2)
+
+package main
+
+import "encoding/yaml"
+
+let _globalScope = self
+
+#export: {
+	#entries: [...]
+	manifests: [
+		for _entry in #entries
+		for _ns in _entry
+		for _kind, _objs in _ns
+		for _name, _obj in _objs {
+			_obj.k8s
+		}]
+	yamlStream: yaml.MarshalStream(manifests)
+}
+
+#manifests: {#export, #entries: [_globalScope]}.yamlStream
+
+@test(err, code=eval)
+-- expect/error --
+_namespacedResourceKinds.app.#template.k8s.apiVersion: field not allowed:
+    ./in.cue:27:3
+_namespacedResourceKinds.app.#template.k8s.kind: field not allowed:
+    ./in.cue:28:3
+_namespacedResourceKinds.app.#template.k8s.metadata: field not allowed:
+    ./in.cue:6:7
+    ./in.cue:13:7
+argocd.app.#template.k8s.apiVersion: field not allowed:
+    ./in.cue:27:3
+argocd.app.#template.k8s.kind: field not allowed:
+    ./in.cue:28:3
+argocd.app.#template.k8s.metadata: field not allowed:
+    ./in.cue:6:7
+    ./in.cue:13:7
+argocd.app.apps: 4 errors in empty disjunction:
+argocd.app.apps.k8s.apiVersion: field not allowed:
+    ./in.cue:27:3
+argocd.app.apps.k8s.kind: field not allowed:
+    ./in.cue:28:3
+argocd.app.apps.k8s.metadata: field not allowed:
+    ./in.cue:6:7
+    ./in.cue:13:7
+#manifests: error in call to encoding/yaml.MarshalStream: 4 errors in empty disjunction::
+    ./export.cue:18:14
+    ./export.cue:16:4
+#manifests: error in call to encoding/yaml.MarshalStream: <- invalid {namespace:string,let this#4=_|_(#entries.0.argocd.app.apps.this: structural cycle),let this#6=_|_(#entries.0.argocd.app.apps.this: structural cycle),revisionHistoryLimit:*3 | int,k8s:_|_,let this#3=_|_(cycle error),let this#2=_|_(cycle error),name:_|_(cycle error)}:
+    ./export.cue:18:14
+    ./in.cue:17:33
+    ./in.cue:19:8
+    ./in.cue:44:8
+    ./in.cue:51:22
+    ./in.cue:70:13
+#manifests: error in call to encoding/yaml.MarshalStream: field not allowed:
+    ./export.cue:18:14
+    ./export.cue:16:4
+    ./in.cue:6:7
+    ./in.cue:13:7
+argocd.app.apps: <- invalid {namespace:string,let this#4=_|_(argocd.app.apps.this: structural cycle),let this#6=_|_(argocd.app.apps.this: structural cycle),revisionHistoryLimit:*3 | int,k8s:_|_(argocd.app.apps.k8s.apiVersion: field not allowed (and 2 more errors)),let this#3=_|_(cycle error),let this#2=_|_(cycle error),name:string}:
+    ./in.cue:19:8
+    ./in.cue:17:33
+    ./in.cue:44:8
+    ./in.cue:51:22
+    ./in.cue:70:13

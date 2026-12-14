@@ -1,0 +1,108 @@
+# Fields referenced only from inside a function literal (a parameter constraint or default,
+# the result type, the body, and literals and comprehensions in it) survive trimming
+# (Go's tools/trim testdata functions.txtar).
+exec cue trim -o - in.cue
+cmp stdout want.cue
+
+-- in.cue --
+@experiment(functions)
+
+retref: {
+	x: int
+	f: func() -> x
+}
+retref: x: 5
+
+bodyref: {
+	x: int
+	f: func() -> int: x
+}
+bodyref: x: 5
+
+paramref: {
+	T: int
+	f: func(a: T) -> T: a
+}
+paramref: T: 7
+
+defaultref: {
+	x: int
+	f: func(a: int = x) -> int: a
+}
+defaultref: x: 5
+
+inlinecall: {
+	x: int
+	y: (func(a: int) -> int: a + x)(1)
+}
+inlinecall: x: 5
+
+structbody: {
+	x: int
+	f: func() -> {out: int}: {out: x}
+	y: f().out
+}
+structbody: x: 5
+
+listbody: {
+	x: int
+	f: func() -> [...int]: [x]
+}
+listbody: x: 5
+
+comprbody: {
+	x: int
+	f: func() -> {...}: {if x > 0 {out: x}}
+}
+comprbody: x: 5
+-- want.cue --
+@experiment(functions)
+
+retref: {
+	x: int
+	f: func() -> x
+}
+retref: x: 5
+
+bodyref: {
+	x: int
+	f: func() -> int: x
+}
+bodyref: x: 5
+
+paramref: {
+	T: int
+	f: func(a: T) -> T: a
+}
+paramref: T: 7
+
+defaultref: {
+	x: int
+	f: func(a: int = x) -> int: a
+}
+defaultref: x: 5
+
+inlinecall: {
+	x: int
+	y: (func(a: int) -> int: a + x)(1)
+}
+inlinecall: x: 5
+
+structbody: {
+	x: int
+	f: func() -> {out: int}: {out: x}
+	y: f().out
+}
+structbody: x: 5
+
+listbody: {
+	x: int
+	f: func() -> [...int]: [x]
+}
+listbody: x: 5
+
+comprbody: {
+	x: int
+	f: func() -> {...}: {if x > 0 {out: x}}
+}
+comprbody: x: 5

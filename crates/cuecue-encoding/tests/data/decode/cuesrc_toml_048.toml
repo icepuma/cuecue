@@ -1,0 +1,8 @@
+
+			[[foo.foo2]]
+			bar = "bar value"
+			[middle]
+			middle = "to ensure we don't rely on the last key"
+			[foo]
+			foo2 = "redeclaring"
+			

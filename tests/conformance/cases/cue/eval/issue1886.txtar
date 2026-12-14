@@ -1,0 +1,59 @@
+# source: cue-src/testdata/eval/issue1886.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+cycle: {
+	x: 200             @test(eq, 200)
+	x: y + 100
+	y: x - 100         @test(eq, 100)
+
+	a: b + 100  @test(err, code=cycle,
+		suberr=(pos=[0:5], args=[b]),
+		suberr=(pos=[4:5], args=[a]),
+	)
+	b: a - 100  @test(err, code=cycle,
+		suberr=(pos=[-4:5], args=[b]),
+		suberr=(pos=[0:5], args=[a]),
+	)
+}
+
+incompleteOne: {
+	@test(err, code=incomplete, at=r, contains="invalid interpolation: invalid interpolation: non-concrete value string", pos=[10:5, 3:7, 4:3])
+	_t: {
+		#p: string
+		"""
+			hello \(#p)
+			"""
+		@test(err, code=incomplete, contains="invalid interpolation: non-concrete value string", pos=[2:3, 1:7])
+	}
+
+	r: """
+		\(_t)
+		"""
+}
+
+incompleteTwo: {
+	r: """
+		\(_t)
+		""" @test(err, code=incomplete)
+
+	_t: {
+		#p: string
+		"""
+			hello \(#p)
+			"""
+	}
+}
+-- expect/error --
+cycle.a: cycle with field: b:
+    ./in.cue:6:5
+cycle.b: cycle with field: a:
+    ./in.cue:10:5
+incompleteOne._t: invalid interpolation: invalid interpolation: non-concrete value string (type string):
+    ./in.cue:26:5
+    ./in.cue:19:7
+    ./in.cue:20:3
+incompleteTwo._t: invalid interpolation: invalid interpolation: non-concrete value string (type string):
+    ./in.cue:32:5
+    ./in.cue:37:7
+    ./in.cue:38:3

@@ -1,0 +1,21 @@
+# source: cue-src/testdata/functions/recursive_types_stats.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+@experiment(functions)
+
+#F: func(a: #F, b: #F, c: #F) -> #F
+#G: func(a: #G, b: #G, c: #G) -> #G
+
+admitted: #F & (func(a: #G, b: #G, c: #G) -> #G: a)
+
+cb:    #G & (func(a: #G, b: #G, c: #G) -> #G: a)
+use:   func(g: #F) -> int: 1
+bound: use(cb)
+
+#H: {n: int, m: n + 1, t: func(p1: (#H & {n: m}).t, p2: (#H & {n: m}).t, p3: (#H & {n: m}).t) -> int}
+#K: {n: int, m: n + 1, t: func(p1: (#K & {n: m}).t, p2: (#K & {n: m}).t, p3: (#K & {n: m}).t) -> int}
+instances: (func(f: #H.t) -> int) & (func(f: #K.t) -> int: 1)
+-- expect/error --
+admitted: cannot convert value "func(a: 〈0;#G〉, b: 〈0;#G〉, c: 〈0;#G〉) -> 〈0;#G〉: 〈0;a〉 & func(a: 〈0;#F〉, b: 〈0;#F〉, c: 〈0;#F〉) -> 〈0;#F〉" of type *adt.FuncValue to JSON:
+    ./in.cue:6:17

@@ -1,0 +1,81 @@
+# source: cue-src/testdata/comprehensions/issue2481.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+// Mixing struct fields and embedded scalars should error. Using comprehensions
+// this follows a different path which may miss the error.
+out: {
+	for k in keys {
+		if values[k] != _|_  {
+			val: k
+			if val != _|_ {
+				k
+			}
+		}
+	}
+	@test(err, code=eval, hint="string with struct")
+}
+
+// multiple lets are mapped to the same location and will conflict. This is
+// fine, though, as lets do not represent a single data field. This should
+// therefore not error.
+multiLets: {
+	for k in keys {
+		if values[k] != _|_  {
+			let val = k
+			if val != _|_ {
+				k
+			}
+		}
+	}
+	@test(eq, "b")
+}
+
+keys: [
+	// order matters
+	"a",
+	"b",
+] @test(eq, ["a", "b"])
+
+values: {
+	// order does not matter
+	"b": "member"
+	"c": "foo"
+	@test(eq, {b: "member", c: "foo"})
+}
+
+full: {
+	out: {
+
+		// changing this to a list of the keys "fixes" things, i.e. this comprehension is required
+		for k, _ in #github_team_membership {
+
+			// Remove this comprehension to trigger a different type of cycle error
+			if ( values[k] != _|_ ) {
+
+				// This let is also required
+				let val = values[k]
+
+				if val != null && ((val & string) != _|_) {
+					(k): val
+				}
+			}
+		}
+	}
+
+	#github_team_membership: {
+		team_id: string
+		role:    string
+	}
+
+	values: {
+		"role":     "member"
+		"username": "foo"
+	}
+	@test(eq, {out: {role: "member"}, #github_team_membership: {team_id: string, role: string}, values: {role: "member", username: "foo"}})
+}
+-- expect/error --
+out: conflicting values {val:k,if (val != _|_(explicit error (_|_ literal) in source)) {k}} and "b" (mismatched types struct and string):
+    ./in.cue:5:24
+    ./in.cue:8:5
+    ./in.cue:33:2

@@ -1,0 +1,30 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/cyclecomp.txtar
+cmd: export
+arg: ./use
+-- in/cue.mod/module.cue --
+module: "example.com/r"
+language: version: "v0.8.0"
+-- in/kit/app.cue --
+package kit
+
+#S: {}
+
+#A: X={
+    t: #S
+    if X.t != null {
+        out: 1
+    }
+}
+-- in/use/main.cue --
+package use
+
+import "example.com/r/kit"
+
+x: kit.#A & {}
+-- expect/export.json --
+{
+    "x": {
+        "out": 1,
+        "t": {}
+    }
+}

@@ -1,0 +1,8 @@
+args: a_test.cue
+args: b.cue
+-- a_test.cue --
+a: 1
+-- b.cue --
+b: 1
+-- expect --
+b

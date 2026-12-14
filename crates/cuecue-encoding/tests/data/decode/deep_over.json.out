@@ -1,0 +1,3 @@
+exit 1
+invalid JSON: exceeded max depth:
+    ./deep_over.json:1:10001

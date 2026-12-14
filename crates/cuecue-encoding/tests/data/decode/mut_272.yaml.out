@@ -1,0 +1,9 @@
+exit 0
+{
+    "a": "yes",
+    "b": "No",
+    "c": "on",
+    "d---": true,
+    "e": false,
+    "f": "y"
+}

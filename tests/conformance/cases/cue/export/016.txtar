@@ -1,0 +1,39 @@
+# source: cue-src/testdata/export/016.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+{
+	u16:  int & >=0 & <=65535
+	u32:  uint32
+	u64:  uint64
+	u128: uint128
+	u8:   uint8
+	ua:   uint16 & >0
+	us:   >=0 & <10_000 & int
+	i16:  >=-32768 & int & <=32767
+	i32:  int32 & >0
+	i64:  int64
+	i128: int128
+	f64:  float64
+	fi:   float64 & int
+}
+-- expect/error --
+f64: incomplete value float64
+fi: incomplete value >=-1.797693134862315708145274237317043567981E+308 & <=1.797693134862315708145274237317043567981E+308 & int:
+    ./in.cue:14:8
+i128: incomplete value int128
+i16: incomplete value int16:
+    ./in.cue:9:8
+i32: incomplete value >0 & <=2147483647 & int:
+    ./in.cue:10:8
+i64: incomplete value int64
+u128: incomplete value uint128
+u16: incomplete value uint16:
+    ./in.cue:2:8
+u32: incomplete value uint32
+u64: incomplete value uint64
+u8: incomplete value uint8
+ua: incomplete value >0 & <=65535 & int:
+    ./in.cue:7:8
+us: incomplete value >=0 & <10000 & int:
+    ./in.cue:8:8

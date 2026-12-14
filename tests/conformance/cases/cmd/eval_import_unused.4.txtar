@@ -1,0 +1,40 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/eval_import_unused.txtar
+cmd: export
+arg: underscore.cue
+-- in/named.cue --
+package p
+
+import "list"
+
+out: 123
+-- in/named.stderr --
+imported and not used: "list":
+    ./named.cue:3:8
+-- in/renamed.cue --
+package p
+
+import x "list"
+
+out: 123
+-- in/renamed.stderr --
+imported and not used: "list" as x:
+    ./renamed.cue:3:8
+-- in/missing.cue --
+import "list"
+
+out: 123
+-- in/missing.stderr --
+imported and not used: "list":
+    ./missing.cue:1:8
+-- in/underscore.cue --
+package _
+
+import "list"
+
+out: 123
+-- in/underscore.stderr --
+imported and not used: "list":
+    ./underscore.cue:3:8
+-- expect/error --
+imported and not used: "list":
+    ./underscore.cue:3:8

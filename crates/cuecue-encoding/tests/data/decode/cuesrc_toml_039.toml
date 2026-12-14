@@ -1,0 +1,8 @@
+
+			root = "root value"
+			[[foo]]
+			foo1 = "foo1 value"
+			[[bar]]
+			bar1 = "bar1 value"
+			[[baz]]
+			

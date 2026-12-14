@@ -1,0 +1,79 @@
+# source: cue-src/testdata/cycle/issue2627.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+import (
+	"list"
+	"math"
+	"encoding/json"
+)
+
+mutualArith: {
+	x: y + 1
+	y: x - 1
+	x: 5
+	@test(eq, {x: 5, y: 4})
+}
+
+selfArith: {
+	x: x + 1 - 1
+	x: 5
+	@test(eq, {x: 5})
+}
+
+selfMathRound: {
+	x: math.Round(x)
+	x: 5
+	@test(eq, {x: 5})
+}
+
+selfListFlattenN: {
+	x: list.FlattenN(x, -1)
+	x: [1, 2, 3]
+	@test(eq, {x: [1, 2, 3]})
+}
+
+selfJSONMarshalUnmarshalScalar: {
+	x: json.Marshal(json.Unmarshal(x))
+	x: "5"
+	@test(eq, {x: "5"})
+}
+
+selfJSONMarshalUnmarshalObject: {
+	x: json.Marshal(json.Unmarshal(x))
+	x: #"{"a":5}"#
+	@test(eq, {x: #"{"a":5}"#})
+}
+
+selfJSONUnmarshalMarshal: {
+	x: json.Unmarshal(json.Marshal(x))
+	x: a: 5
+	@test(eq, {x: {a: 5}})
+}
+
+mutualJSON: {
+	x: json.Unmarshal(y)
+	y: json.Marshal(x)
+	y: #"{"a":5}"#
+	x: a: 5
+	@test(eq, {x: {a: 5}, y: #"{"a":5}"#})
+}
+
+toJSON: {
+	x: a: 5
+	y: json.Marshal(x)
+	x: json.Unmarshal(y)
+	@test(eq:todo, {x: {a: 5}, y: #"{"a":5}"#})
+}
+
+fromJSON: {
+	x: json.Unmarshal(y)
+	y: json.Marshal(x)
+	y: #"{"a":5}"#
+	@test(eq, {x: {a: 5}, y: #"{"a":5}"#})
+}
+-- expect/error --
+toJSON.y: incomplete value _:
+    ./in.cue:60:5
+toJSON.x: error in call to encoding/json.Unmarshal: non-concrete value _:
+    ./in.cue:61:5

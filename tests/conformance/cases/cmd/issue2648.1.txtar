@@ -1,0 +1,373 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/issue2648.txtar
+cmd: export
+arg: .
+-- in/def.stdout --
+package p
+
+let L_1 = true
+let L_2 = false
+crossfile_alias: "referenced from sibling file"
+"non ident"~(A): true
+if A {
+	alias1_used: true
+}
+
+"another non ident"~(A_1): false
+crossfile_alias_ref:       crossfile_alias
+alias2_mark_used:          A_1
+
+"third non ident"~(A_2):    3
+"fourth non ident"~(A_1_1): 4
+alias3_mark_used:           [A_2, A_1_1]
+
+"let non ident"~(L):                    "alias"
+"field non ident"~(crossfile_simple_1): "alias"
+alias4_mark_used:                       [L, crossfile_simple_1]
+crossfile_let:                          "referenced from sibling file"
+if L_1 {
+	let1_used: true
+}
+crossfile_simple: true
+if crossfile_simple {
+	simple1_used: true
+}
+crossfile_let_ref:    crossfile_let
+crossfile_simple_ref: crossfile_simple
+let2_mark_used:       L_2
+-- in/export.stdout --
+{
+    "another non ident": false,
+    "crossfile_alias": "referenced from sibling file",
+    "crossfile_alias_ref": "referenced from sibling file",
+    "alias2_mark_used": false,
+    "crossfile_let": "referenced from sibling file",
+    "crossfile_let_ref": "referenced from sibling file",
+    "crossfile_simple": true,
+    "crossfile_simple_ref": true,
+    "let non ident": "alias",
+    "field non ident": "alias",
+    "alias4_mark_used": [
+        "alias",
+        "alias"
+    ],
+    "let1_used": true,
+    "let2_mark_used": false,
+    "non ident": true,
+    "alias1_used": true,
+    "simple1_used": true,
+    "third non ident": 3,
+    "fourth non ident": 4,
+    "alias3_mark_used": [
+        3,
+        4
+    ]
+}
+-- in/def-export.stdout --
+{
+    "alias1_used": true,
+    "let1_used": true,
+    "simple1_used": true,
+    "crossfile_alias": "referenced from sibling file",
+    "non ident": true,
+    "another non ident": false,
+    "crossfile_alias_ref": "referenced from sibling file",
+    "alias2_mark_used": false,
+    "third non ident": 3,
+    "fourth non ident": 4,
+    "alias3_mark_used": [
+        3,
+        4
+    ],
+    "let non ident": "alias",
+    "field non ident": "alias",
+    "alias4_mark_used": [
+        "alias",
+        "alias"
+    ],
+    "crossfile_let": "referenced from sibling file",
+    "crossfile_simple": true,
+    "crossfile_let_ref": "referenced from sibling file",
+    "crossfile_simple_ref": true,
+    "let2_mark_used": false
+}
+-- in/simple_1.cue --
+package p
+
+crossfile_simple: true
+if crossfile_simple {
+    simple1_used: true
+}
+-- in/simple_2.cue --
+package p
+
+crossfile_simple_ref: crossfile_simple
+-- in/alias_1.cue --
+package p
+
+crossfile_alias: "referenced from sibling file"
+"non ident"~(A): true
+if A {
+	alias1_used: true
+}
+-- in/alias_2.cue --
+package p
+
+"another non ident"~(A): false
+crossfile_alias_ref:     crossfile_alias
+alias2_mark_used:        A
+-- in/alias_3.cue --
+package p
+
+"third non ident"~(A):    3
+"fourth non ident"~(A_1): 4
+alias3_mark_used:         [A, A_1]
+-- in/alias_4.cue --
+package p
+
+"let non ident"~(L):                  "alias"
+"field non ident"~(crossfile_simple): "alias"
+alias4_mark_used: [L, crossfile_simple]
+-- in/let_1.cue --
+package p
+
+crossfile_let: "referenced from sibling file"
+let L = true
+if L {
+    let1_used: true
+}
+-- in/let_2.cue --
+package p
+
+crossfile_let_ref: crossfile_let
+let L = false
+let2_mark_used: L
+-- in/nested-export.stdout --
+{
+    "B": "b",
+    "alias a": 1,
+    "alias b": 2,
+    "alias c": 3,
+    "alias_refs": [
+        1,
+        2,
+        3
+    ],
+    "field": "top",
+    "field_comprehension": true,
+    "nested_alias": {
+        "alias field": "nested",
+        "ref": "nested"
+    },
+    "nested_field": {
+        "A": "a"
+    },
+    "for_var": [
+        1
+    ]
+}
+-- in/nested-def.stdout --
+package nested
+
+"alias a"~(A_1): 1
+"alias b"~(B_1): 2
+"alias c"~(C_1): 3
+alias_refs:      [A_1, B_1, C_1]
+field:           "top"
+if true {
+	field_comprehension: true
+}
+nested_field: A: "a"
+if true {
+	B: "b"
+}
+for_var: [for C in [1] {
+	C
+}]
+nested_alias: {
+	"alias field"~(field_1): "nested"
+	ref:                     field_1
+}
+-- in/nested-def-export.stdout --
+{
+    "field_comprehension": true,
+    "B": "b",
+    "alias a": 1,
+    "alias b": 2,
+    "alias c": 3,
+    "alias_refs": [
+        1,
+        2,
+        3
+    ],
+    "field": "top",
+    "nested_field": {
+        "A": "a"
+    },
+    "for_var": [
+        1
+    ],
+    "nested_alias": {
+        "alias field": "nested",
+        "ref": "nested"
+    }
+}
+-- in/shadow-def.stdout --
+package shadow
+
+shadowed~(shadowed_1): "top"
+if true {
+	comprehension: true
+}
+outer: {
+	shadowed: "nested"
+	ref:      shadowed_1
+}
+-- in/shadow-def-export.stdout --
+{
+    "comprehension": true,
+    "shadowed": "top",
+    "outer": {
+        "shadowed": "nested",
+        "ref": "top"
+    }
+}
+-- in/quoted-def-export.stdout --
+{
+    "alias a": 1,
+    "ref": 1,
+    "A": "quoted"
+}
+-- in/predeclared-def.stdout --
+package predeclared
+
+int: _
+if true {
+	comprehension: true
+}
+ref: __int
+-- in/hidden-def.stdout --
+package hidden
+
+alias~(_A_1): "alias"
+alias_ref:    _A_1
+_A:           "field"
+if true {
+	comprehension: true
+}
+field_ref: _A
+-- in/hidden-def-export.stdout --
+{
+    "comprehension": true,
+    "alias": "alias",
+    "alias_ref": "alias",
+    "field_ref": "field"
+}
+-- in/nested/alias.cue --
+package nested
+
+"alias a"~(A): 1
+"alias b"~(B): 2
+"alias c"~(C): 3
+alias_refs: [A, B, C]
+-- in/nested/names.cue --
+package nested
+
+nested_field: A: "a"
+if true {
+	B: "b"
+}
+for_var: [for C in [1] {C}]
+-- in/nested/field.cue --
+package nested
+
+field: "top"
+if true {
+	field_comprehension: true
+}
+-- in/nested/nested_alias.cue --
+package nested
+
+nested_alias: {
+	"alias field"~(field): "nested"
+	ref: field
+}
+-- in/shadow/field.cue --
+package shadow
+
+shadowed: "top"
+if true {
+	comprehension: true
+}
+-- in/shadow/ref.cue --
+package shadow
+
+outer: ref: shadowed
+-- in/shadow/nested.cue --
+package shadow
+
+outer: shadowed: "nested"
+-- in/quoted/alias.cue --
+package quoted
+
+"alias a"~(A): 1
+ref: A
+-- in/quoted/quoted.cue --
+package quoted
+
+"A": "quoted"
+-- in/predeclared/field.cue --
+package predeclared
+
+int: _
+if true {
+	comprehension: true
+}
+-- in/predeclared/ref.cue --
+package predeclared
+
+ref: __int
+-- in/predeclared-check/check.cue --
+package predeclared
+
+ref: "not an int"
+-- in/hidden/field.cue --
+package hidden
+
+_A: "field"
+if true {
+	comprehension: true
+}
+field_ref: _A
+-- in/hidden/alias.cue --
+package hidden
+
+"alias"~(_A): "alias"
+alias_ref: _A
+-- expect/export.json --
+{
+    "another non ident": false,
+    "crossfile_alias": "referenced from sibling file",
+    "crossfile_alias_ref": "referenced from sibling file",
+    "alias2_mark_used": false,
+    "crossfile_let": "referenced from sibling file",
+    "crossfile_let_ref": "referenced from sibling file",
+    "crossfile_simple": true,
+    "crossfile_simple_ref": true,
+    "let non ident": "alias",
+    "field non ident": "alias",
+    "alias4_mark_used": [
+        "alias",
+        "alias"
+    ],
+    "let1_used": true,
+    "let2_mark_used": false,
+    "non ident": true,
+    "alias1_used": true,
+    "simple1_used": true,
+    "third non ident": 3,
+    "fourth non ident": 4,
+    "alias3_mark_used": [
+        3,
+        4
+    ]
+}

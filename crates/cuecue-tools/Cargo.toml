@@ -1,0 +1,27 @@
+[package]
+name = "cuecue-tools"
+description = "Source rewrites of CUE files: ports of Go's cue/ast/astutil and tools/fix"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+cuecue = { path = "../cuecue" }
+cuecue-encoding = { path = "../cuecue-encoding" }
+cuecue-eval = { path = "../cuecue-eval" }
+cuecue-format = { path = "../cuecue-format" }
+cuecue-load = { path = "../cuecue-load" }
+cuecue-pkg = { path = "../cuecue-pkg" }
+cuecue-syntax = { path = "../cuecue-syntax" }
+stacker = { workspace = true }
+cuecue-num = { path = "../cuecue-num" }
+dashu-int.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+cuecue-stdlib = { path = "../cuecue-stdlib" }
+
+[lints]
+workspace = true

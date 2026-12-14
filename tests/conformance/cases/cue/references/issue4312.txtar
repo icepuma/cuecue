@@ -1,0 +1,20 @@
+# source: cue-src/testdata/references/issue4312.txtar
+cmd: export
+-- in/one.cue --
+package p
+
+foo~(A): "foo value"
+
+one_alias: A   @test(eq, "foo value")
+one_field: foo @test(eq, "foo value")
+-- in/two.cue --
+package p
+
+two_field: foo @test(eq, "foo value")
+-- expect/export.json --
+{
+    "foo": "foo value",
+    "one_alias": "foo value",
+    "one_field": "foo value",
+    "two_field": "foo value"
+}

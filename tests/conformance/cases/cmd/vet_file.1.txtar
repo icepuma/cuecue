@@ -1,0 +1,43 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/vet_file.txtar
+cmd: export
+arg: ./vet.cue
+arg: ./data.yaml
+-- in/vet.cue --
+package foo
+
+translations: [string]: lang: string
+
+#File: {
+	translations: {...}
+}
+-- in/data.yaml --
+# translated messages
+translations:
+  hello:
+    lang: gsw
+    text: Grüetzi
+---
+translations:
+  hello:
+    text: Hoi
+---
+translations:
+  hello:
+    lang: false
+    text: Hallo
+---
+translations:
+  hello:
+    lang: nl
+    text: Hallo
+skip: true
+-- expect/error --
+translations.hello.lang: conflicting values "gsw" and false (mismatched types string and bool):
+    ./data.yaml:4:11
+    ./data.yaml:13:11
+translations.hello.text: conflicting values "Hallo" and "Grüetzi":
+    ./data.yaml:5:11
+    ./data.yaml:14:11
+translations.hello.text: conflicting values "Hoi" and "Grüetzi":
+    ./data.yaml:5:11
+    ./data.yaml:9:11

@@ -1,0 +1,3 @@
+exit 1
+parse error: illegal number start "Inf":
+    ./goyaml_node_021.yaml:1:1

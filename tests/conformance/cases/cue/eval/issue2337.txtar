@@ -1,0 +1,56 @@
+# source: cue-src/testdata/eval/issue2337.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+// evalv2 failed with the confusing error "x: was already used"
+// rather than a friendlier "conflicting values" error.
+simple: {
+	x:   "x" @test(err, code=eval,
+			contains="conflicting values",
+			args=["foo", "x"],
+			pos=[0:7, 5:7])
+
+	(x): "foo"
+}
+// Worked on CUE v0.5.0, broke on v0.6.0 with "was already used".
+// Should succeed, as the comprehension does not change env2.
+issue2473: one: {
+	c: {
+		env:  "prod"
+		env:  "dev" | "prod"
+		env2: env
+	}
+
+	if c.env2 == "prod" {
+		{
+			c: env2: string
+			example: c.env2
+		}
+	}
+	@test(eq, {
+		c: {env: "prod", env2: "prod"},
+		example: "prod"}
+	)
+}
+// A variant of the above which failed on v0.5.0 as well.
+issue2473: two: {
+	env:  "prod"
+	env:  "dev" | "prod"
+	env2: env
+
+	if env2 == "prod" {
+		{
+			env2:    string
+			example: env2
+		}
+	}
+	@test(eq, {
+		env:     "prod"
+		env2:    "prod"
+		example: "prod"
+	})
+}
+-- expect/error --
+simple.x: conflicting values "foo" and "x":
+    ./in.cue:4:7
+    ./in.cue:9:7

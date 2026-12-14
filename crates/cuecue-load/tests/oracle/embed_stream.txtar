@@ -1,0 +1,16 @@
+args: .
+-- cue.mod/module.cue --
+module: "mod.com"
+language: version: "v0.18.0"
+-- a.cue --
+@extern(embed)
+package a
+g: _ @embed(file="a.yaml")
+-- a.yaml --
+a: 1
+---
+b: 2
+-- expect --
+error:
+@embed: streaming not implemented: found more than one value in file:
+    ./a.cue:3:6

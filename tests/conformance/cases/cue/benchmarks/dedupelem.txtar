@@ -1,0 +1,22 @@
+# source: cue-src/testdata/benchmarks/dedupelem.txtar
+cmd: export
+-- in/in.cue --
+package lpcorpus
+
+#Value:   {type: "int"} | {type: "float"} | {type: "string"}
+@test(eq, {type: "int"} | {type: "float"} | {type: "string"}, at=#Value)
+
+foo: [{type: "float"}] & [...#Value] @test(err, code=eval, path=foo.0.type, pos=[0:14, 5:14])
+foo: [{type: "float"}] & [...#Value]
+foo: [{type: "float"}] & [...#Value]
+foo: [{type: "float"}] & [...#Value]
+foo: [{type: "float"}] & [...#Value]
+foo: [{type: "string"}] & [...#Value]
+foo: [{type: "string"}] & [...#Value]
+foo: [{type: "string"}] & [...#Value]
+foo: [{type: "float"}] & [...#Value]
+foo: [{type: "float"}] & [...#Value]
+-- expect/error --
+foo.0.type: conflicting values "string" and "float":
+    ./in.cue:6:14
+    ./in.cue:11:14

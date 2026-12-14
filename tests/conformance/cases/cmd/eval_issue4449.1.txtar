@@ -1,0 +1,18 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/eval_issue4449.txtar
+cmd: export
+arg: -e
+arg: export.objects.p
+arg: in.cue
+-- in/in.cue --
+export: objects: ({
+	in: _
+	out: p: {
+		for x in in.deployment {}
+	}
+} & {in: export.objects}).out
+export: objects: [string]: _
+-- expect/error --
+export.objects.p: undefined field: deployment:
+    ./in.cue:4:15
+    ./in.cue:2:2
+    ./in.cue:6:6

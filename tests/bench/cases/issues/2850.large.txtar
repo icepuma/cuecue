@@ -1,0 +1,29 @@
+# source: https://github.com/cue-lang/cue/issues/2850
+# closedness x disjunction, disjunct lines; parameter = 20
+arg: in.cue
+-- in/in.cue --
+#def: {
+	{} | {c: string}
+	{} | {c: string}
+	{} | {c: string}
+	{} | {c: string}
+	{} | {c: string}
+	{} | {c: string}
+	{} | {c: string}
+	{} | {c: string}
+	{} | {c: string}
+	{} | {c: string}
+	{} | {c: string}
+	{} | {c: string}
+	{} | {c: string}
+	{} | {c: string}
+	{} | {c: string}
+	{} | {c: string}
+	{} | {c: string}
+	{} | {c: string}
+	{} | {c: string}
+	{} | {c: string}
+	{} | {a: string}
+}
+x: #def
+x: c: "foo"

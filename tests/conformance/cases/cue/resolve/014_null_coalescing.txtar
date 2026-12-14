@@ -1,0 +1,13 @@
+# source: cue-src/testdata/resolve/014_null_coalescing.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+a: null         @test(eq, null)
+b: a.x | "b"    @test(eq, "b")
+c: a["x"] | "c" @test(eq, "c")
+-- expect/export.json --
+{
+    "a": null,
+    "b": "b",
+    "c": "c"
+}

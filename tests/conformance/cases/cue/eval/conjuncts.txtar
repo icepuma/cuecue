@@ -1,0 +1,100 @@
+# source: cue-src/testdata/eval/conjuncts.txtar
+cmd: export
+arg: in.cue
+arg: issue2351.cue
+arg: issue2355.cue
+-- in/in.cue --
+
+conjunct: t1: ({
+	#early: *"X" | string
+	#early
+} & {
+	#early: *"X" | string
+	string
+}) @test(eq, *{"X", #early: *"X" | string} | {string, #early: *"X" | string})
+
+conjunct: t2: {
+	#early: *"X" | string
+	#early
+}
+conjunct: t2: {
+	#early: *"X" | string
+	string
+} @test(eq, *{"X", #early: *"X" | string} | {string, #early: *"X" | string})
+
+conjunct: t3: (conjunct.t1 & conjunct.t2) @test(eq, *{"X", #early: *"X" | string} | {string, #early: *"X" | string})
+
+handleComprehensions: {
+	if false {
+		subs: #sub2 & 2
+	}
+	#sub2: 2
+	@test(eq, {#sub2: 2})
+}
+
+-- in/issue2351.cue --
+// Regression between v0.4.3 and v0.5.0: "undefined field" error when embedding
+// a for comprehension, caused by incorrect error reporting for let/hidden fields.
+// https://cuelang.org/issue/2351
+issue2351: let: {
+	let _param = "foo"
+	({
+		param: _param & [{}]
+		gen: [for p in param {p}]
+	}).gen
+	@test(err, code=eval, contains="conflicting values", pos=[1:15, 3:10, 3:19],
+		hint="the two struct literal positions dropped out at v0.18.0: an embedded struct is no longer split into a node of its own, so its literal contributes no position of its own")
+}
+
+issue2351: hidden: {
+	_in1: ["foo"]
+	{
+		in2: _in1
+		out: [for x in in2 {x}]
+	}.out
+	@test(eq, {_in1: ["foo"], ["foo"]})
+}
+
+-- in/issue2355.cue --
+// Regression v0.4.3→v0.5.0: cycle error when using let fields within nested
+// struct embeddings, breaking previously working code.
+// https://cuelang.org/issue/2355
+issue2355: {
+	#GetF1: {
+		in:  _
+		out: in.f1 @test(err, code=incomplete, contains="%s undefined as %s is incomplete (type %s)", args=[in.f1, in, _], pos=[0:8])
+	}
+
+	#PutOut1: {
+		in: _
+		out: out1: "\(in)" @test(err, code=incomplete, contains="invalid interpolation", pos=[0:14])
+	}
+
+	export: {
+		let data = {f1: "foo"}
+		(#PutOut1 & {
+			in: (#GetF1 & {
+				in: data
+			}).out
+		}).out
+	}
+	@test(eq, {
+		#GetF1: {
+			in: _
+			out: _|_
+		}
+		#PutOut1: {
+			in: _
+			out: {
+				out1: _|_
+			}
+		}
+		export: {out1: "foo"}
+	})
+}
+
+-- expect/error --
+param: conflicting values [{}] and "foo" (mismatched types list and string):
+    ./issue2351.cue:5:15
+    ./issue2351.cue:7:10
+    ./issue2351.cue:7:19

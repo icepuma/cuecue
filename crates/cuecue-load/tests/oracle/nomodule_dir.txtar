@@ -1,0 +1,9 @@
+args: ./x
+-- root.cue --
+package x
+root: 1
+-- x/x.cue --
+package x
+x: 1
+-- expect --
+x

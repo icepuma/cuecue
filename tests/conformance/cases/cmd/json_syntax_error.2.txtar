@@ -1,0 +1,30 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/json_syntax_error.txtar
+cmd: export
+arg: x2.json
+-- in/x1.json --
+{
+  "foo": true,
+  "bar": 2
+  "baz": false
+}
+
+-- in/x2.json --
+"baz": false
+
+-- in/x3.json --
+baz: false
+
+-- in/x4.json --
+-- in/x5.jsonl --
+{
+"foo": true
+}
+{
+"bar": false
+}
+{
+"invalid": ]
+}
+-- expect/error --
+invalid JSON: invalid character ':' after top-level value:
+    ./x2.json:1:6

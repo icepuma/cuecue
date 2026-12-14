@@ -1,0 +1,34 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/vet_disjunction.txtar
+cmd: export
+arg: x.cue
+arg: justa.cue
+arg: a.json
+-- in/a.json --
+{
+	"a": "test"
+}
+-- in/b.json --
+{
+	"b": 42
+}
+-- in/both.cue --
+package x
+
+#A | #B
+-- in/justa.cue --
+package x
+
+#A
+-- in/justb.cue --
+package x
+
+#B
+-- in/x.cue --
+package x
+
+#A: {a: string}
+#B: {b: int}
+-- expect/export.json --
+{
+    "a": "test"
+}

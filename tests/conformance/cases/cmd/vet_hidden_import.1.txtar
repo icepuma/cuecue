@@ -1,0 +1,31 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/vet_hidden_import.txtar
+cmd: export
+arg: .
+-- in/cue.mod/module.cue --
+module: "test.example"
+language: version: "v0.17.0"
+-- in/p.cue --
+package p
+
+import "test.example/sub"
+
+_v: sub
+-- in/sub/sub.cue --
+package sub
+
+a: 1 & 2
+b: 3 & 4
+-- in/vet-stderr --
+a: conflicting values 2 and 1:
+    ./sub/sub.cue:3:4
+    ./sub/sub.cue:3:8
+b: conflicting values 4 and 3:
+    ./sub/sub.cue:4:4
+    ./sub/sub.cue:4:8
+-- expect/error --
+a: conflicting values 2 and 1:
+    ./sub/sub.cue:3:4
+    ./sub/sub.cue:3:8
+b: conflicting values 4 and 3:
+    ./sub/sub.cue:4:4
+    ./sub/sub.cue:4:8

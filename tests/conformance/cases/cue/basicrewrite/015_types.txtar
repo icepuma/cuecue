@@ -1,0 +1,30 @@
+# source: cue-src/testdata/basicrewrite/015_types.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+i:  int          @test(eq, int)
+j:  int & 3      @test(eq, 3)
+s:  string       @test(eq, string)
+t:  "s" & string @test(eq, "s")
+e:  int & string @test(err, code=eval, contains="conflicting values")
+e2: 1 & string   @test(err, code=eval, contains="conflicting values")
+b:  !int         @test(err, code=eval, pos=[0:6], contains="invalid operand")
+p:  +true        @test(err, code=eval, pos=[0:5], contains="invalid operation")
+m:  -false       @test(err, code=eval, pos=[0:5], contains="invalid operation")
+-- expect/error --
+b: invalid operand int ('!' requires concrete value):
+    ./in.cue:7:6
+e: conflicting values int and string (mismatched types int and string):
+    ./in.cue:5:5
+    ./in.cue:5:11
+e2: conflicting values 1 and string (mismatched types int and string):
+    ./in.cue:6:5
+    ./in.cue:6:9
+i: incomplete value int:
+    ./in.cue:1:5
+s: incomplete value string:
+    ./in.cue:3:5
+p: invalid operation +true (+ bool):
+    ./in.cue:8:5
+m: invalid operation -false (- bool):
+    ./in.cue:9:5

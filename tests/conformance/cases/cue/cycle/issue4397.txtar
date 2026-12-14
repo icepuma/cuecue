@@ -1,0 +1,57 @@
+# source: cue-src/testdata/cycle/issue4397.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+cue: {
+	[or(tags.cue.modules)]: y: {}
+}
+
+tags: "cue": [_]: [...or([for command, _ in cue {command}])]
+tags: cue: modules: ["login", "mod"]
+
+cue: close({
+	login: _
+	mod:   _
+})
+
+result: {"cue": cue, "tags": tags} @test(eq, {
+	cue: {login: {y: {}}, mod: {y: {}}}
+	tags: {cue: {modules: ["login", "mod"]}}
+})
+-- expect/export.json --
+{
+    "cue": {
+        "login": {
+            "y": {}
+        },
+        "mod": {
+            "y": {}
+        }
+    },
+    "tags": {
+        "cue": {
+            "modules": [
+                "login",
+                "mod"
+            ]
+        }
+    },
+    "result": {
+        "cue": {
+            "login": {
+                "y": {}
+            },
+            "mod": {
+                "y": {}
+            }
+        },
+        "tags": {
+            "cue": {
+                "modules": [
+                    "login",
+                    "mod"
+                ]
+            }
+        }
+    }
+}

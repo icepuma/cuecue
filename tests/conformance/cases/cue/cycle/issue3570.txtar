@@ -1,0 +1,18 @@
+# source: cue-src/testdata/cycle/issue3570.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+foo: foo: 25 | 44
+foo
+foo: foo @test(eq, {foo: _})
+-- expect/error --
+conflicting values {foo:{foo:(25|44)},foo,foo:foo} and 25 (mismatched types struct and int):
+    ./in.cue:1:1
+    ./in.cue:1:11
+    ./in.cue:2:1
+conflicting values {foo:{foo:(25|44)},foo,foo:foo} and 44 (mismatched types struct and int):
+    ./in.cue:1:1
+    ./in.cue:1:16
+    ./in.cue:2:1
+2 errors in empty disjunction::
+    ./in.cue:3:6

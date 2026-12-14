@@ -1,0 +1,65 @@
+# source: cue-src/testdata/cycle/issue3571.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+// These tests should NOT have structural cycles.
+simplified: {
+	#T
+	in: _
+	x: #T
+	x: x: #T
+
+	#T: {
+		in: x
+		x: _
+	}
+
+	@test(eq, {
+		in: {x: {in: _, x: _}, in: {in: _, x: _}}
+		x: {x: {in: _, x: _}, in: {in: _, x: _}}
+		#T: {in: _, x: _}
+	})
+}
+
+issue3571: {
+	a: #T
+	a: in: f: true
+	a: #in: {
+		g: #T
+		g: #in: f: #T
+		g: #in: f: #in: x: true
+		f?: _
+	}
+
+	#T: {
+		in:  #in
+		#in: _
+	}
+
+	@test(eq, {
+		a: {
+			in: {
+				f: true
+				g: {
+					#in: {f: {#in: {x: true}, in: {x: true}}}
+					in: {f: {#in: {x: true}, in: {x: true}}}
+				}
+			}
+			#in: {
+				g: {
+					#in: {f: {#in: {x: true}, in: {x: true}}}
+					in: {f: {#in: {x: true}, in: {x: true}}}
+				}
+				f?: _
+			}
+		}
+		#T: {in: _, #in: _}
+	})
+}
+-- expect/error --
+simplified.in.x.in: incomplete value _:
+    ./in.cue:9:7
+    ./in.cue:10:6
+simplified.in.x.x: incomplete value _:
+    ./in.cue:9:7
+    ./in.cue:10:6

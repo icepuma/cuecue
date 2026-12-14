@@ -1,0 +1,3 @@
+exit 1
+invalid JSON: invalid character 'x' looking for beginning of value:
+    ./stream_num_x.jsonl:1:3

@@ -1,0 +1,3 @@
+exit 1
+expected digit but got U+002D '-':
+    ./t_bad_number5.toml:1:6

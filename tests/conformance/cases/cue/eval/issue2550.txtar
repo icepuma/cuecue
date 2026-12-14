@@ -1,0 +1,16 @@
+# source: cue-src/testdata/eval/issue2550.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+foo: string    @test(eq, string)
+bar: close({}) @test(eq, {}) @test(closed)
+
+if bar.missing == "x" {
+	let _bar = bar
+	foo: _bar
+}
+@test(err, code=eval, contains="undefined field", args=[missing], pos=[in.cue:4:8, in.cue:2:1])
+-- expect/error --
+undefined field: missing:
+    ./in.cue:4:8
+    ./in.cue:2:1

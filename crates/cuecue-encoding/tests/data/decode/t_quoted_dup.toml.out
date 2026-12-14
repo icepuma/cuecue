@@ -1,0 +1,3 @@
+exit 1
+duplicate key: "a b":
+    ./t_quoted_dup.toml:2:1

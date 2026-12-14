@@ -1,0 +1,3 @@
+exit 1
+expected ',' or ']' after array value:
+    ./t_array_missing_comma.toml:1:8

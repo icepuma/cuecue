@@ -1,0 +1,97 @@
+# source: cue-src/testdata/comprehensions/fields.txtar
+cmd: export
+arg: in.cue
+-- in/cue.mod/module.cue --
+module: "mod.test"
+language: version: "v0.9.0"
+-- in/in.cue --
+import "strings"
+
+dynamic: {
+	for _, s in ["foo"] {
+		(s):       1
+		"\(s)bar": 2
+	}
+	@test(eq, {foo: 1, foobar: 2})
+}
+
+ignoreOptional: {
+	#x: {
+		a?: string
+		b?: string
+		c:  string
+	}
+
+	y: {
+		for k,v in #x {
+			(k): "exists"
+		}
+	}
+	@test(eq, {
+		#x: {a?: string, b?: string, c: string}
+		y: {c: "exists"}
+	})
+}
+
+missingRequiredError:  {
+	// Issue #2369
+	#x: {
+		a!: string
+		b?: string
+		c:  string
+	}
+
+	y: {
+		for k,v in #x {
+			(k): "exists"
+		}
+	}
+	@test(err, code=incomplete, at=y, contains="missing required field", pos=[9:3, 3:3, 9:14])
+}
+
+// issue560: Tests that for comprehensions over definitions with interpolated
+// field names correctly produce all expected output fields.
+// https://cuelang.org/issue/560
+issue560: {
+	#User: {
+		tags_str: string
+		tags_map: {
+			for k, v in strings.Split(tags_str, " ") {
+				"\(v)": string
+			}
+			"{a}": string
+		} @test(err, code=incomplete,
+			contains="error in call to %s", args=[strings.Split],
+			pos=[1:16, -1:13])
+	}
+
+	user: {
+		#User
+		tags_str: "b {c}"
+	}
+	@test(eq, {
+		#User: {
+			tags_str: string
+			tags_map: {"{a}": string}
+		}
+		user: {
+			tags_str: "b {c}"
+			tags_map: {
+				"{a}": string
+				b: string
+				"{c}": string
+			}
+		}
+	})
+}
+-- expect/error --
+issue560.user.tags_map."{a}": incomplete value string:
+    ./in.cue:55:11
+issue560.user.tags_map."{c}": incomplete value string:
+    ./in.cue:53:13
+issue560.user.tags_map.b: incomplete value string:
+    ./in.cue:53:13
+missingRequiredError.y: missing required field in for comprehension: a:
+    ./in.cue:38:3
+    ./in.cue:32:3
+    ./in.cue:38:14

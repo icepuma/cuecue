@@ -1,0 +1,4 @@
+
+			escapes = "foo \"bar\" \n\t\\ baz"
+			unicode = "foo \u00E9"
+			

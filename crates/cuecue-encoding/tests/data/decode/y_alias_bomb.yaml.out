@@ -1,0 +1,2 @@
+exit 1
+y_alias_bomb.yaml:1: aliases expand to more than 50000 nodes

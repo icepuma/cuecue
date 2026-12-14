@@ -1,0 +1,20 @@
+# source: cue-src/testdata/eval/issue4392.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+import "encoding/json"
+
+#W: {
+	let _obj = {
+		if true {
+			list: [1, 2]
+		}
+	}
+	out: json.Marshal(_obj)
+}
+
+result: (#W & {}).out @test(eq, "{\"list\":[1,2]}")
+-- expect/export.json --
+{
+    "result": "{\"list\":[1,2]}"
+}

@@ -1,0 +1,21 @@
+# source: cue-src/testdata/eval/issue3709.txtar
+cmd: export
+-- in/cue.mod/module.cue --
+module: "foo.test/bar"
+language: version: "v0.11.0"
+-- in/input.cue --
+package p
+
+import "foo.test/bar/imported"
+
+out: [string]: imported.#Foo
+@test(eq, { out: [string]: {bar?: foo?: _ @test(ignore)} })
+-- in/imported/imported.cue --
+package imported
+
+#Foo: bar?: #Bar
+#Bar: foo?: #Foo
+-- expect/export.json --
+{
+    "out": {}
+}

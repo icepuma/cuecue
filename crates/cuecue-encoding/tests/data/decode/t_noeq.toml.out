@@ -1,0 +1,3 @@
+exit 1
+expected '=' after key:
+    ./t_noeq.toml:1:2

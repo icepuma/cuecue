@@ -1,0 +1,27 @@
+# source: https://github.com/cue-lang/cue/issues/1044
+# second repro from the comments
+arg: in.cue
+-- in/in.cue --
+#m1: {
+	#f1: [...]
+	f2: #f1
+}
+
+#m2: {
+	#m1
+	#f1: *[] | [...]
+}
+
+#s1: #m1
+#s2: #m1
+#s3: #m2
+#s4: #m2
+#s5: #m2
+
+x: {
+	#s1
+	#s2
+	#s3
+	#s4
+	#s5
+}

@@ -1,0 +1,37 @@
+exit 0
+{
+    "foo": [
+        {
+            "foo1": "foo1 value",
+            "nested1": [
+                {
+                    "foo1_n1": "foo1_n1 value",
+                    "not_duplicate": "not a duplicate"
+                }
+            ],
+            "nested2": {
+                "deeper": [
+                    {
+                        "foo1_n2": "foo1_n2 value"
+                    }
+                ]
+            }
+        },
+        {
+            "foo2": "foo2 value",
+            "nested1": [
+                {
+                    "foo2_n1": "foo2_n1 value",
+                    "not_duplicate": "not a duplicate"
+                }
+            ],
+            "nested2": {
+                "deeper": [
+                    {
+                        "foo2_n2": "foo2_n2 value"
+                    }
+                ]
+            }
+        }
+    ]
+}

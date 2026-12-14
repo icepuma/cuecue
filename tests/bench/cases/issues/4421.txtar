@@ -1,0 +1,17 @@
+# source: https://github.com/cue-lang/cue/issues/4421
+# reduced repro from the comments; hangs on Go master
+arg: in.cue
+-- in/in.cue --
+@experiment(try)
+@experiment(aliasv2)
+
+_Foo: {
+	let _self = self
+	optBool?: bool
+	container?: args: _
+	try {
+		container: args: ["\(_self.optBool?)"]
+	}
+}
+
+out: (_Foo & {}).missing

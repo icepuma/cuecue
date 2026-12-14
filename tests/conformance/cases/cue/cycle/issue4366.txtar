@@ -1,0 +1,52 @@
+# source: cue-src/testdata/cycle/issue4366.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+import "encoding/json"
+
+schema: {
+	$val: prefix: string | *""
+	$val: prefix: "redis-"
+
+	#Name: {
+		let this = self
+		name: $val.prefix + (#shortHash & {in: json.Marshal(this)}).out
+	}
+	#shortHash: {in: string, out: ""}
+
+	_in: #Name
+
+	export: [
+		_in,
+		if _in.name != _|_ {_in},
+	]
+}
+
+result: ({} & schema).export @test(eq, [
+	{name: "redis-"},
+	{name: "redis-"},
+])
+-- expect/export.json --
+{
+    "schema": {
+        "$val": {
+            "prefix": "redis-"
+        },
+        "export": [
+            {
+                "name": "redis-"
+            },
+            {
+                "name": "redis-"
+            }
+        ]
+    },
+    "result": [
+        {
+            "name": "redis-"
+        },
+        {
+            "name": "redis-"
+        }
+    ]
+}

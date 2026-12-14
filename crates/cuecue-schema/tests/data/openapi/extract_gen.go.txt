@@ -1,0 +1,84 @@
+// Prints Go's openapi.Extract result for each OpenAPI document in the given txtar/json/yaml files.
+package main
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"cuelang.org/go/cue/ast"
+	"cuelang.org/go/cue/cuecontext"
+	"cuelang.org/go/cue/format"
+	cuejson "cuelang.org/go/encoding/json"
+	"cuelang.org/go/encoding/openapi"
+	"cuelang.org/go/encoding/yaml"
+	"cuelang.org/go/internal"
+	"golang.org/x/tools/txtar"
+)
+
+type out struct {
+	Name  string `json:"name"`
+	Input string `json:"input"`
+	Pkg   string `json:"pkg"`
+	Cue   string `json:"cue,omitempty"`
+	Error string `json:"error,omitempty"`
+}
+
+func main() {
+	ctx := cuecontext.New()
+	enc := json.NewEncoder(os.Stdout)
+	run := func(name string, data []byte) {
+		if !strings.Contains(string(data), "openapi") {
+			return
+		}
+		var f *ast.File
+		var err error
+		if strings.HasSuffix(name, ".yaml") {
+			f, err = yaml.Extract(name, data)
+		} else {
+			var e ast.Expr
+			e, err = cuejson.Extract(name, data)
+			if err == nil {
+				f = internal.ToFile(e, false)
+			}
+		}
+		if err != nil {
+			return
+		}
+		v := ctx.BuildFile(f)
+		if v.Err() != nil {
+			return
+		}
+		for _, pkg := range []string{"foo", ""} {
+			o := out{Name: name, Input: string(data), Pkg: pkg}
+			fa, err := openapi.Extract(v, &openapi.Config{PkgName: pkg})
+			if err != nil {
+				o.Error = err.Error()
+			} else {
+				b, err := format.Node(fa)
+				if err != nil {
+					panic(err)
+				}
+				o.Cue = string(b)
+			}
+			enc.Encode(o)
+		}
+	}
+	for _, p := range os.Args[1:] {
+		if strings.HasSuffix(p, ".txtar") {
+			a, err := txtar.ParseFile(p)
+			if err != nil {
+				panic(err)
+			}
+			for _, f := range a.Files {
+				if strings.HasSuffix(f.Name, ".json") || strings.HasSuffix(f.Name, ".yaml") {
+					run(filepath.Base(p)+"/"+f.Name, f.Data)
+				}
+			}
+		} else {
+			b, _ := os.ReadFile(p)
+			run(filepath.Base(p), b)
+		}
+	}
+}

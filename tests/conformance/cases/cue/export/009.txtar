@@ -1,0 +1,20 @@
+# source: cue-src/testdata/export/009.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+import "list"
+
+{
+	a: list.Repeat([int], 5)
+	a: [1, 2, ...]
+	e: [...int]
+	e: [1, 2, ...]
+	f: [1, 2, ...]
+}
+-- expect/error --
+a.2: incomplete value int:
+    ./in.cue:4:18
+a.3: incomplete value int:
+    ./in.cue:4:18
+a.4: incomplete value int:
+    ./in.cue:4:18

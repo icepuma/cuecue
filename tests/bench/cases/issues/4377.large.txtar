@@ -1,0 +1,227 @@
+# source: https://github.com/cue-lang/cue/issues/4377
+# recursive disjunction per field, field groups; parameter = 64
+arg: in.cue
+-- in/cue.mod/module.cue --
+module: "example.com/repro"
+language: version: "v0.16.0"
+-- in/in.cue --
+out: {
+	for name, info in fields {
+		(name): (#fieldTransform & {#type: info.type}).out
+	}
+}
+
+#fieldTransform: F={
+	#type!: "string" | "bool"
+	out: {}
+} | {
+	#type!: ["list", _]
+	out: items: (#fieldTransform & {#type: F.#type[1]}).out
+} | {
+	#type!: ["a", _]
+	out: items: (#fieldTransform & {#type: F.#type[1]}).out
+} | {
+	#type!: ["b", _]
+	out: items: (#fieldTransform & {#type: F.#type[1]}).out
+} | {
+	#type!: ["c", _]
+	out: items: (#fieldTransform & {#type: F.#type[1]}).out
+} | {
+	#type!: ["d", _]
+	out: items: (#fieldTransform & {#type: F.#type[1]}).out
+}
+
+fields: {
+	s0: type: "string"
+	b0: type: "bool"
+	l0: type: ["list", "string"]
+	s1: type: "string"
+	b1: type: "bool"
+	l1: type: ["list", "string"]
+	s2: type: "string"
+	b2: type: "bool"
+	l2: type: ["list", "string"]
+	s3: type: "string"
+	b3: type: "bool"
+	l3: type: ["list", "string"]
+	s4: type: "string"
+	b4: type: "bool"
+	l4: type: ["list", "string"]
+	s5: type: "string"
+	b5: type: "bool"
+	l5: type: ["list", "string"]
+	s6: type: "string"
+	b6: type: "bool"
+	l6: type: ["list", "string"]
+	s7: type: "string"
+	b7: type: "bool"
+	l7: type: ["list", "string"]
+	s8: type: "string"
+	b8: type: "bool"
+	l8: type: ["list", "string"]
+	s9: type: "string"
+	b9: type: "bool"
+	l9: type: ["list", "string"]
+	s10: type: "string"
+	b10: type: "bool"
+	l10: type: ["list", "string"]
+	s11: type: "string"
+	b11: type: "bool"
+	l11: type: ["list", "string"]
+	s12: type: "string"
+	b12: type: "bool"
+	l12: type: ["list", "string"]
+	s13: type: "string"
+	b13: type: "bool"
+	l13: type: ["list", "string"]
+	s14: type: "string"
+	b14: type: "bool"
+	l14: type: ["list", "string"]
+	s15: type: "string"
+	b15: type: "bool"
+	l15: type: ["list", "string"]
+	s16: type: "string"
+	b16: type: "bool"
+	l16: type: ["list", "string"]
+	s17: type: "string"
+	b17: type: "bool"
+	l17: type: ["list", "string"]
+	s18: type: "string"
+	b18: type: "bool"
+	l18: type: ["list", "string"]
+	s19: type: "string"
+	b19: type: "bool"
+	l19: type: ["list", "string"]
+	s20: type: "string"
+	b20: type: "bool"
+	l20: type: ["list", "string"]
+	s21: type: "string"
+	b21: type: "bool"
+	l21: type: ["list", "string"]
+	s22: type: "string"
+	b22: type: "bool"
+	l22: type: ["list", "string"]
+	s23: type: "string"
+	b23: type: "bool"
+	l23: type: ["list", "string"]
+	s24: type: "string"
+	b24: type: "bool"
+	l24: type: ["list", "string"]
+	s25: type: "string"
+	b25: type: "bool"
+	l25: type: ["list", "string"]
+	s26: type: "string"
+	b26: type: "bool"
+	l26: type: ["list", "string"]
+	s27: type: "string"
+	b27: type: "bool"
+	l27: type: ["list", "string"]
+	s28: type: "string"
+	b28: type: "bool"
+	l28: type: ["list", "string"]
+	s29: type: "string"
+	b29: type: "bool"
+	l29: type: ["list", "string"]
+	s30: type: "string"
+	b30: type: "bool"
+	l30: type: ["list", "string"]
+	s31: type: "string"
+	b31: type: "bool"
+	l31: type: ["list", "string"]
+	s32: type: "string"
+	b32: type: "bool"
+	l32: type: ["list", "string"]
+	s33: type: "string"
+	b33: type: "bool"
+	l33: type: ["list", "string"]
+	s34: type: "string"
+	b34: type: "bool"
+	l34: type: ["list", "string"]
+	s35: type: "string"
+	b35: type: "bool"
+	l35: type: ["list", "string"]
+	s36: type: "string"
+	b36: type: "bool"
+	l36: type: ["list", "string"]
+	s37: type: "string"
+	b37: type: "bool"
+	l37: type: ["list", "string"]
+	s38: type: "string"
+	b38: type: "bool"
+	l38: type: ["list", "string"]
+	s39: type: "string"
+	b39: type: "bool"
+	l39: type: ["list", "string"]
+	s40: type: "string"
+	b40: type: "bool"
+	l40: type: ["list", "string"]
+	s41: type: "string"
+	b41: type: "bool"
+	l41: type: ["list", "string"]
+	s42: type: "string"
+	b42: type: "bool"
+	l42: type: ["list", "string"]
+	s43: type: "string"
+	b43: type: "bool"
+	l43: type: ["list", "string"]
+	s44: type: "string"
+	b44: type: "bool"
+	l44: type: ["list", "string"]
+	s45: type: "string"
+	b45: type: "bool"
+	l45: type: ["list", "string"]
+	s46: type: "string"
+	b46: type: "bool"
+	l46: type: ["list", "string"]
+	s47: type: "string"
+	b47: type: "bool"
+	l47: type: ["list", "string"]
+	s48: type: "string"
+	b48: type: "bool"
+	l48: type: ["list", "string"]
+	s49: type: "string"
+	b49: type: "bool"
+	l49: type: ["list", "string"]
+	s50: type: "string"
+	b50: type: "bool"
+	l50: type: ["list", "string"]
+	s51: type: "string"
+	b51: type: "bool"
+	l51: type: ["list", "string"]
+	s52: type: "string"
+	b52: type: "bool"
+	l52: type: ["list", "string"]
+	s53: type: "string"
+	b53: type: "bool"
+	l53: type: ["list", "string"]
+	s54: type: "string"
+	b54: type: "bool"
+	l54: type: ["list", "string"]
+	s55: type: "string"
+	b55: type: "bool"
+	l55: type: ["list", "string"]
+	s56: type: "string"
+	b56: type: "bool"
+	l56: type: ["list", "string"]
+	s57: type: "string"
+	b57: type: "bool"
+	l57: type: ["list", "string"]
+	s58: type: "string"
+	b58: type: "bool"
+	l58: type: ["list", "string"]
+	s59: type: "string"
+	b59: type: "bool"
+	l59: type: ["list", "string"]
+	s60: type: "string"
+	b60: type: "bool"
+	l60: type: ["list", "string"]
+	s61: type: "string"
+	b61: type: "bool"
+	l61: type: ["list", "string"]
+	s62: type: "string"
+	b62: type: "bool"
+	l62: type: ["list", "string"]
+	s63: type: "string"
+	b63: type: "bool"
+	l63: type: ["list", "string"]
+}

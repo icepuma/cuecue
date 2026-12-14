@@ -1,0 +1,15 @@
+a: |
+  line1
+  line	}2
+b: |-
+  x
+
+
+c: |+
+  y
+
+d: >
+ + folded
+  text
+
+  para

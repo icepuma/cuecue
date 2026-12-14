@@ -1,0 +1,367 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/encoding_ini.txtar
+cmd: export
+arg: ini:
+arg: plain.conf
+-- in/nested.cue --
+name: "app"
+remote: origin: url: "https://example.com/project.git"
+-- in/nested.stderr --
+cannot write section at remote.origin: nested sections need a nesting option; set Config.QuotedSubsections or Config.DottedSections to true to allow it:
+    ./nested.cue:2:9
+-- in/export-git.cue --
+core: autoCRLF: true
+remote: origin: {
+	url: "https://example.com/project.git"
+	fetch: ["+refs/heads/*:refs/remotes/origin/*", "+refs/tags/*:refs/tags/*"]
+}
+user: signature: "first line\nsecond line"
+-- in/export-git.ini --
+[core]
+autoCRLF = true
+
+[remote "origin"]
+url = https://example.com/project.git
+fetch = +refs/heads/*:refs/remotes/origin/*
+fetch = +refs/tags/*:refs/tags/*
+
+[user]
+signature = first line\nsecond line
+-- in/export-git.json --
+{
+    "core": {
+        "autocrlf": "true"
+    },
+    "remote": {
+        "origin": {
+            "url": "https://example.com/project.git",
+            "fetch": [
+                "+refs/heads/*:refs/remotes/origin/*",
+                "+refs/tags/*:refs/tags/*"
+            ]
+        }
+    },
+    "user": {
+        "signature": "first line\nsecond line"
+    }
+}
+-- in/export-python.cue --
+metadata: Name: "mypkg"
+options: install_requires: "\nrequests\nclick"
+-- in/export-python.ini --
+[metadata]
+Name = mypkg
+
+[options]
+install_requires =
+	requests
+	click
+-- in/export-python.json --
+{
+    "metadata": {
+        "name": "mypkg"
+    },
+    "options": {
+        "install_requires": "\nrequests\nclick"
+    }
+}
+-- in/export-systemd.cue --
+Service: {
+	Environment: ["A=1", "B=2"]
+	ExecStart: "/bin/true"
+}
+-- in/export-systemd.ini --
+[Service]
+Environment = A=1
+Environment = B=2
+ExecStart = /bin/true
+-- in/export-systemd.json --
+{
+    "Service": {
+        "Environment": [
+            "A=1",
+            "B=2"
+        ],
+        "ExecStart": "/bin/true"
+    }
+}
+-- in/export-windows.cue --
+Settings: {
+	WindowTitle: "  My Application  "
+	InstallDir:  "C:\\Program Files\\MyApp"
+}
+-- in/export-windows.ini --
+[Settings]
+WindowTitle = "  My Application  "
+InstallDir = C:\Program Files\MyApp
+-- in/export-windows.json --
+{
+    "Settings": {
+        "WindowTitle": "  My Application  ",
+        "InstallDir": "C:\\Program Files\\MyApp"
+    }
+}
+-- in/grafana.cue --
+app_mode:      "production"
+instance_name: "grafana.example.com"
+server: {
+	protocol:  "https"
+	http_port: 3000
+	domain:    "example.com"
+}
+database: {
+	type:          "postgres"
+	host:          "db:5432"
+	ssl_mode:      "require"
+	max_open_conn: 10
+}
+-- in/grafana.ini --
+app_mode = production
+instance_name = grafana.example.com
+
+[server]
+protocol = https
+http_port = 3000
+domain = example.com
+
+[database]
+type = postgres
+host = db:5432
+ssl_mode = require
+max_open_conn = 10
+-- in/grafana.json --
+{
+    "app_mode": "production",
+    "instance_name": "grafana.example.com",
+    "server": {
+        "protocol": "https",
+        "http_port": "3000",
+        "domain": "example.com"
+    },
+    "database": {
+        "type": "postgres",
+        "host": "db:5432",
+        "ssl_mode": "require",
+        "max_open_conn": "10"
+    }
+}
+-- in/svc.ini --
+[Service]
+ExecStart=/bin/echo one ; /bin/echo two
+flags = -a #b
+-- in/git.ini --
+; Sample git configuration, modelled on a .git/config file read by
+; git-config.
+[remote "origin"]
+	url = https://example.com/project.git
+	fetch = +refs/heads/*:refs/remotes/origin/*
+	fetch = +refs/tags/*:refs/tags/*
+[Core]
+	IgnoreCase = true
+	sparseCheckout
+	excludesFile = ~/.gitignore ; the user-wide ignore list
+[alias]
+	lg = log --graph \
+		--oneline
+[user]
+	name = "Jane \"JD\" Doe"
+	signature = "first line\nsecond line"
+[url "https://example.com/"]
+	insteadOf = ex:
+[alias]
+	ci = commit --verbose
+-- in/setup.cfg --
+# Sample setup.cfg, modelled on a Python packaging configuration read by
+# configparser with its default settings.
+[metadata]
+Name = mypkg
+version = 1.2.3
+summary = A sample package
+long_description = The first line of the description
+    the second line
+    the third line
+license = Apache-2.0
+
+[options]
+python_requires: >=3.9
+zip_safe: False
+include_package_data: True
+
+[DEFAULT]
+verbose = 1
+-- in/unit.service --
+# Sample systemd service unit, modelled on a .service file read per
+# systemd.syntax(7).
+[Unit]
+Description=Example service
+; Comments may also start with a semicolon.
+After=network.target
+
+[Service]
+Environment=FIRST=1
+Environment=SECOND=2
+Environment=THIRD=3
+ExecStart=/bin/sh -c 'echo one ; echo two'
+ExecReload=/bin/kill -HUP $MAINPID \
+# A comment block between the backslash and its continuation is skipped.
+; So is this one.
+	--timeout 5
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+-- in/app.ini --
+; Sample Windows profile, modelled on a file read with
+; GetPrivateProfileString.
+[Settings]
+WindowTitle="My Application"
+StatusText='Ready'
+
+[Paths]
+InstallDir=C:\Program Files\MyApp
+DataDir="C:\ProgramData\My App"
+
+[Network]
+Timeout=30
+; A lookup finds the first occurrence of a key.
+Timeout=60
+-- in/plain.conf --
+key = value
+-- in/schema.cue --
+core: sparsecheckout: bool
+-- in/cue.mod/module.cue --
+module: "mod.example"
+language: version: "v0.14.0"
+-- in/pkg/x.cue --
+package pkg
+
+extra: true
+-- in/pkg/data.ini --
+[server]
+host = localhost
+-- in/svc.json --
+{
+    "Service": {
+        "ExecStart": "/bin/echo one ; /bin/echo two",
+        "flags": "-a #b"
+    }
+}
+-- in/git.json --
+{
+    "remote": {
+        "origin": {
+            "url": "https://example.com/project.git",
+            "fetch": [
+                "+refs/heads/*:refs/remotes/origin/*",
+                "+refs/tags/*:refs/tags/*"
+            ]
+        }
+    },
+    "core": {
+        "ignorecase": "true",
+        "sparsecheckout": true,
+        "excludesfile": "~/.gitignore"
+    },
+    "alias": {
+        "lg": "log --graph \t\t--oneline",
+        "ci": "commit --verbose"
+    },
+    "user": {
+        "name": "Jane \"JD\" Doe",
+        "signature": "first line\nsecond line"
+    },
+    "url": {
+        "https://example.com/": {
+            "insteadof": "ex:"
+        }
+    }
+}
+-- in/python.json --
+{
+    "metadata": {
+        "name": "mypkg",
+        "version": "1.2.3",
+        "summary": "A sample package",
+        "long_description": "The first line of the description\nthe second line\nthe third line",
+        "license": "Apache-2.0"
+    },
+    "options": {
+        "python_requires": ">=3.9",
+        "zip_safe": "False",
+        "include_package_data": "True"
+    },
+    "DEFAULT": {
+        "verbose": "1"
+    }
+}
+-- in/systemd.json --
+{
+    "Unit": {
+        "Description": "Example service",
+        "After": "network.target"
+    },
+    "Service": {
+        "Environment": [
+            "FIRST=1",
+            "SECOND=2",
+            "THIRD=3"
+        ],
+        "ExecStart": "/bin/sh -c 'echo one ; echo two'",
+        "ExecReload": "/bin/kill -HUP $MAINPID  \t--timeout 5",
+        "Restart": "on-failure"
+    },
+    "Install": {
+        "WantedBy": "multi-user.target"
+    }
+}
+-- in/windows.json --
+{
+    "Settings": {
+        "WindowTitle": "My Application",
+        "StatusText": "Ready"
+    },
+    "Paths": {
+        "InstallDir": "C:\\Program Files\\MyApp",
+        "DataDir": "C:\\ProgramData\\My App"
+    },
+    "Network": {
+        "Timeout": "30"
+    }
+}
+-- in/plain.json --
+{
+    "key": "value"
+}
+-- in/git-import.cue --
+remote: origin: {
+	url:   "https://example.com/project.git"
+	fetch: ["+refs/heads/*:refs/remotes/origin/*", "+refs/tags/*:refs/tags/*"]
+}
+core: {
+	ignorecase:     "true"
+	sparsecheckout: true
+	excludesfile:   "~/.gitignore"
+}
+alias: {
+	lg: "log --graph \t\t--oneline"
+	ci: "commit --verbose"
+}
+user: {
+	name:      "Jane \"JD\" Doe"
+	signature: "first line\nsecond line"
+}
+url: "https://example.com/": insteadof: "ex:"
+-- in/pkg/data.json --
+{
+    "extra": true,
+    "server": {
+        "host": "localhost"
+    }
+}
+-- in/bogus.stderr --
+invalid value "bogus" for tag "flavor"; must be one of: git, python, systemd, windows
+-- in/two-flavors.stderr --
+conflicting values for tag "flavor": "git" and "systemd"
+-- expect/export.json --
+{
+    "key": "value"
+}

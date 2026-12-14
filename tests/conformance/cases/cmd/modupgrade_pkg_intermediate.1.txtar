@@ -1,0 +1,64 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/modupgrade_pkg_intermediate.txtar
+cmd: export
+arg: .
+-- in/cue.mod/module.cue --
+module: "mod.test"
+
+language: version: "v0.14.0"
+
+-- in/main.cue --
+package main
+
+import "github.com/org/repo/sub"
+
+x: sub.#S & {a: 1}
+-- in/cue.mod/pkg/github.com/org/repo/sub/sub.cue --
+package sub
+
+#A: a: int
+
+#S: {
+	#A
+	b: int | *2
+}
+
+Y=v: {c: Y.d, d: 1}
+-- in/cue.mod/usr/example.com/unused/u.cue --
+package unused
+
+#A: a: int
+
+#U: {
+	#A
+	b: int
+}
+-- in/_expect/module.cue.want --
+module: "mod.test"
+language: version: "v0.18.0"
+-- in/_expect/sub.cue.want --
+package sub
+
+#A: a: int
+
+#S: {
+	#A...
+	b: int | *2
+}
+
+v~(Y): {c: Y.d, d: 1}
+-- in/_expect/u.cue.want --
+package unused
+
+#A: a: int
+
+#U: {
+	#A...
+	b: int
+}
+-- expect/export.json --
+{
+    "x": {
+        "a": 1,
+        "b": 2
+    }
+}

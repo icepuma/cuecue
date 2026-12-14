@@ -1,0 +1,14 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/issue3250.txtar
+cmd: export
+arg: -t
+arg: foo
+arg: foo.cue
+-- in/foo.cue --
+@if(foo)
+package foo
+
+x: 1
+-- expect/export.json --
+{
+    "x": 1
+}

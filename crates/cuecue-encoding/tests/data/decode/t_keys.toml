@@ -1,0 +1,9 @@
+"quoted key" = 1
+'literal key' = 2
+bare-key_1 = 3
+1234 = 4
+"" = 5
+"a.b" = 6
+_x = 7
+"#x" = 8
+ééé = 9

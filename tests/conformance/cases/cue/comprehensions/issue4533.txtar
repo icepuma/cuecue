@@ -1,0 +1,232 @@
+# source: cue-src/testdata/comprehensions/issue4533.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+P: {
+	p:   "i"
+	cfg: [if p == "i" {{s: 2}}][0]
+	u:   cfg.s > 1
+	sel: {if !u {}}
+	if u {}
+}
+
+cycle: {
+	w: {
+		let L = P & {if true {p: "i"}}
+		out: {if L.sel != _|_ {}}
+	}
+	x: (w & {}).out @test(eq, {})
+}
+
+dropped: {
+	P: {
+		p:   "i"
+		cfg: [if p == "i" {{s: true}}][0]
+		sel: {if !cfg.s {}}
+		if cfg.s {}
+	}
+	w: {
+		let L = P & {if true {p: "i"}}
+		out: {if L.sel != _|_ {sel: 1}}
+	}
+	x: (w & {}).out @test(eq, {sel: 1})
+}
+
+// The field declared by the struct's own comprehension is optional rather
+// than regular in the struct it unifies with.
+optional: {
+	cycle: {
+		P: {
+			p?:  string
+			cfg: [if p != _|_ if p == "i" {{s: 2}}, {s: 0}][0]
+			u:   cfg.s > 1
+			sel: {if !u {}}
+			if u {}
+		}
+		w: {
+			let L = P & {if true {p: "i"}}
+			out: {if L.sel != _|_ {}}
+		}
+		x: (w & {}).out @test(eq, {})
+	}
+	dropped: {
+		P: {
+			p?:  string
+			cfg: [if p != _|_ if p == "i" {{s: true}}, {s: false}][0]
+			sel: {if !cfg.s {}}
+			if cfg.s {}
+		}
+		w: {
+			let L = P & {if true {p: "i"}}
+			out: {if L.sel != _|_ {sel: 1}}
+		}
+		x: (w & {}).out @test(eq, {sel: 1})
+	}
+}
+
+// No inline unification: the reader is declared before the struct it
+// reads, so the lookup still finds the struct unfinalized.
+direct: {
+	field: {
+		out: {if L.sel != _|_ {}}
+		L: P & {if true {p: "i"}}
+		@test(eq, {out: {}, L: {p: "i", cfg: {s: 2}, u: true, sel: {}}})
+	}
+	let: {
+		out: {if L.sel != _|_ {}}
+		let L = P & {if true {p: "i"}}
+		@test(eq, {out: {}})
+	}
+}
+
+// The struct's own comprehension conflicts with the field it declares; the
+// guard absorbs the error, and the lookup must still see it.
+conflict: {
+	w: {
+		let L = P & {if true {p: "j"}}
+		out: {if L.sel != _|_ {ok: true}}
+		@test(eq, {out: {}})
+	}
+	x: (w & {}).out @test(eq, {})
+}
+
+// The shape of the original report, with the bool named in a hidden field.
+named: {
+	#Placement: {
+		purpose: "infrastructure"
+		_config: [
+			if purpose == "infrastructure" {{supported: ["a", "b"]}},
+		][0]
+		_useAffinity: len(_config.supported) > 1
+		selector: {
+			kind: purpose
+			if !_useAffinity {
+				arch: "one"
+			}
+		}
+		affinity?: _
+		if _useAffinity {
+			affinity: true
+		}
+	}
+	#Config: {
+		purpose?: string
+		pod:      _
+	}
+	#Workload: {
+		#config: #Config
+		let _placement = #Placement & {
+			if #config.purpose != _|_ {
+				purpose: #config.purpose
+			}
+		}
+		let _cfg = #config & {
+			pod: {
+				if _placement.selector != _|_ {
+					selector: _placement.selector
+				}
+				affinity: _placement.affinity
+			}
+		}
+		out: _cfg.pod
+	}
+	x: (#Workload & {#config: {}}).out @test(eq, {
+		affinity: true
+		selector: kind: "infrastructure"
+	})
+}
+-- expect/export.json --
+{
+    "P": {
+        "p": "i",
+        "cfg": {
+            "s": 2
+        },
+        "u": true,
+        "sel": {}
+    },
+    "cycle": {
+        "w": {
+            "out": {}
+        },
+        "x": {}
+    },
+    "dropped": {
+        "P": {
+            "p": "i",
+            "cfg": {
+                "s": true
+            },
+            "sel": {}
+        },
+        "w": {
+            "out": {
+                "sel": 1
+            }
+        },
+        "x": {
+            "sel": 1
+        }
+    },
+    "optional": {
+        "cycle": {
+            "P": {
+                "cfg": {
+                    "s": 0
+                },
+                "u": false,
+                "sel": {}
+            },
+            "w": {
+                "out": {}
+            },
+            "x": {}
+        },
+        "dropped": {
+            "P": {
+                "cfg": {
+                    "s": false
+                },
+                "sel": {}
+            },
+            "w": {
+                "out": {
+                    "sel": 1
+                }
+            },
+            "x": {
+                "sel": 1
+            }
+        }
+    },
+    "direct": {
+        "field": {
+            "out": {},
+            "L": {
+                "p": "i",
+                "cfg": {
+                    "s": 2
+                },
+                "u": true,
+                "sel": {}
+            }
+        },
+        "let": {
+            "out": {}
+        }
+    },
+    "conflict": {
+        "w": {
+            "out": {}
+        },
+        "x": {}
+    },
+    "named": {
+        "x": {
+            "affinity": true,
+            "selector": {
+                "kind": "infrastructure"
+            }
+        }
+    }
+}

@@ -1,0 +1,40 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/filetypes_pb.txtar
+cmd: export
+arg: schema.cue
+arg: pb:
+arg: data.nosuch
+-- in/schema.cue --
+a: int @protobuf(1,int64) // to string
+b: int @protobuf(2,int32) // also allow string
+c: int // also allow
+d: float
+s: string
+t: bytes
+
+-- in/data.json --
+{"a": "10", "b": "20", "c": 30, "d": "1.2",
+"s":"SGVsbG8sIOS4lueVjA==",
+"t": "SGVsbG8sIOS4lueVjA=="}
+
+-- in/data.yaml --
+a: "10"
+b: "20"
+c: 30
+d: "1.2"
+s: "SGVsbG8sIOS4lueVjA=="
+t: "SGVsbG8sIOS4lueVjA=="
+
+-- in/data.nosuch --
+{"a": "10"}
+
+-- in/out/export --
+{
+    "a": 10,
+    "b": 20,
+    "c": 30,
+    "d": 1.2,
+    "s": "SGVsbG8sIOS4lueVjA==",
+    "t": "SGVsbG8sIOS4lueVjA=="
+}
+-- expect/error --
+unknown file extension .nosuch

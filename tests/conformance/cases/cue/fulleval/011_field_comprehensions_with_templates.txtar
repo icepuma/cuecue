@@ -1,0 +1,33 @@
+# source: cue-src/testdata/fulleval/011_field_comprehensions_with_templates.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+num: 1
+a: {
+	if num < 5 {
+		[string]~(A,_): [string]~(B,_): {
+			name: A
+			kind: B
+		}
+	}
+} @test(eq, {
+	b: c: {
+		d:    "bar"
+		name: "b"
+		kind: "c"
+	}
+})
+a: b: c: d: "bar"
+-- expect/export.json --
+{
+    "num": 1,
+    "a": {
+        "b": {
+            "c": {
+                "name": "b",
+                "kind": "c",
+                "d": "bar"
+            }
+        }
+    }
+}

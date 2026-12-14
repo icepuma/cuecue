@@ -1,0 +1,77 @@
+# source: cue-src/testdata/comprehensions/issue4094.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+import "strings"
+
+_libexport: {
+	_OBJECTS:    {...}
+	_IMPORTS:    [...]
+	_GENERATORS: [...]
+
+	_generated_objects: [
+		for _, obj in _OBJECTS
+		for _, gen in _GENERATORS
+		for _, o in (gen & {_input: obj})._output {o},
+	]
+
+	_imported_objects: [
+		for _, import in _IMPORTS
+		for _, obj in ({extra: unused: "unused"} & import).export.objects {obj},
+	]
+
+	objects: [
+		for _, obj in _OBJECTS {obj},
+		for _, obj in _generated_objects {obj},
+		for _, obj in _imported_objects {obj},
+	]
+}
+export: _libexport & {
+	_IMPORTS: [_imported]
+} @test(eq, at=objects, [
+	{_neverTrue: false, alwaysSet: "foo", name: "name1", spec: {image: "image1"}},
+	{generated: true},
+])
+
+_imported: {
+	export: _libexport & {
+		_OBJECTS:    objects
+		_GENERATORS: [_Service]
+	}
+
+	objects: [string]~(KIND,_): {
+		_neverTrue: strings.HasPrefix(KIND, "NEVER")
+		if !_neverTrue {
+			alwaysSet: "foo"
+		}
+	}
+	objects: deployment: {
+		name: "name1"
+		spec: image: "image1"
+	}
+}
+_Service: {
+	_input: {...}
+
+	for _, image in [_input.spec.image] {}
+
+	_service: (_input.name): generated: true
+	_output: [for _, svc in _service {svc}]
+}
+-- expect/export.json --
+{
+    "export": {
+        "objects": [
+            {
+                "alwaysSet": "foo",
+                "name": "name1",
+                "spec": {
+                    "image": "image1"
+                }
+            },
+            {
+                "generated": true
+            }
+        ]
+    }
+}

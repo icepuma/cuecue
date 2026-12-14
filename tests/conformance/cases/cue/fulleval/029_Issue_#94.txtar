@@ -1,0 +1,32 @@
+# source: cue-src/testdata/fulleval/029_Issue_#94.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+foo: {
+	opt?:    1
+	"txt":   2
+	#def:    3
+	regular: 4
+	_hidden: 5
+	@test(eq, {opt?: 1, txt: 2, #def: 3, regular: 4, _hidden: 5})
+}
+comp: { for k, v in foo {"\(k)": v} } @test(eq, {txt: 2, regular: 4})
+select: {
+	opt:     foo.opt     @test(err, code=incomplete, contains="cannot reference optional field", pos=[0:15])
+	"txt":   foo.txt     @test(eq, 2)
+	#def:    foo.#def    @test(eq, 3)
+	regular: foo.regular @test(eq, 4)
+	_hidden: foo._hidden @test(eq, 5)
+}
+index: {
+	opt:     foo["opt"]     @test(err, code=incomplete, contains="cannot reference optional field", pos=[0:15])
+	"txt":   foo["txt"]     @test(eq, 2)
+	#def:    foo["#def"]    @test(err, code=incomplete, contains="undefined field", pos=[0:15, -19:1])
+	regular: foo["regular"] @test(eq, 4)
+	_hidden: foo["_hidden"] @test(err, code=incomplete, contains="undefined field", pos=[0:15, -21:1])
+}
+-- expect/error --
+select.opt: cannot reference optional field: opt:
+    ./in.cue:11:15
+index.opt: cannot reference optional field: opt:
+    ./in.cue:18:15

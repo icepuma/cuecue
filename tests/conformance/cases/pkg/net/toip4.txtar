@@ -1,0 +1,19 @@
+# source: cue-src/pkg/net/testdata/toip4.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+import "net"
+
+fail: {
+    t1: net.ToIP4(1 | 2)
+    t2: net.ToIP4(string)
+}
+
+ok: {
+    t1: net.ToIP4(*"4.4.4.4" | "8.8.8.8")
+}
+-- expect/error --
+fail.t1: unresolved disjunction 1 | 2 (type int):
+    ./in.cue:4:9
+fail.t2: error in call to net.ToIP4: non-concrete argument 0:
+    ./in.cue:5:9

@@ -1,0 +1,550 @@
+{"fn": "base64.EncodedLen", "args": [null, 0], "ok": 0}
+{"fn": "base64.DecodedLen", "args": [null, 0], "ok": 0}
+{"fn": "hex.EncodedLen", "args": [0], "ok": 0}
+{"fn": "hex.DecodedLen", "args": [0], "ok": 0}
+{"fn": "base64.EncodedLen", "args": [null, 1], "ok": 4}
+{"fn": "base64.DecodedLen", "args": [null, 1], "ok": 0}
+{"fn": "hex.EncodedLen", "args": [1], "ok": 2}
+{"fn": "hex.DecodedLen", "args": [1], "ok": 0}
+{"fn": "base64.EncodedLen", "args": [null, 2], "ok": 4}
+{"fn": "base64.DecodedLen", "args": [null, 2], "ok": 0}
+{"fn": "hex.EncodedLen", "args": [2], "ok": 4}
+{"fn": "hex.DecodedLen", "args": [2], "ok": 1}
+{"fn": "base64.EncodedLen", "args": [null, 3], "ok": 4}
+{"fn": "base64.DecodedLen", "args": [null, 3], "ok": 0}
+{"fn": "hex.EncodedLen", "args": [3], "ok": 6}
+{"fn": "hex.DecodedLen", "args": [3], "ok": 1}
+{"fn": "base64.EncodedLen", "args": [null, 4], "ok": 8}
+{"fn": "base64.DecodedLen", "args": [null, 4], "ok": 3}
+{"fn": "hex.EncodedLen", "args": [4], "ok": 8}
+{"fn": "hex.DecodedLen", "args": [4], "ok": 2}
+{"fn": "base64.EncodedLen", "args": [null, 5], "ok": 8}
+{"fn": "base64.DecodedLen", "args": [null, 5], "ok": 3}
+{"fn": "hex.EncodedLen", "args": [5], "ok": 10}
+{"fn": "hex.DecodedLen", "args": [5], "ok": 2}
+{"fn": "base64.EncodedLen", "args": [null, 100], "ok": 136}
+{"fn": "base64.DecodedLen", "args": [null, 100], "ok": 75}
+{"fn": "hex.EncodedLen", "args": [100], "ok": 200}
+{"fn": "hex.DecodedLen", "args": [100], "ok": 50}
+{"fn": "base64.EncodedLen", "args": [null, -1], "ok": 0}
+{"fn": "base64.DecodedLen", "args": [null, -1], "ok": 0}
+{"fn": "hex.EncodedLen", "args": [-1], "ok": -2}
+{"fn": "hex.DecodedLen", "args": [-1], "ok": 0}
+{"fn": "base64.EncodedLen", "args": [null, -2], "ok": 0}
+{"fn": "base64.DecodedLen", "args": [null, -2], "ok": 0}
+{"fn": "hex.EncodedLen", "args": [-2], "ok": -4}
+{"fn": "hex.DecodedLen", "args": [-2], "ok": -1}
+{"fn": "base64.EncodedLen", "args": [null, -3], "ok": 0}
+{"fn": "base64.DecodedLen", "args": [null, -3], "ok": 0}
+{"fn": "hex.EncodedLen", "args": [-3], "ok": -6}
+{"fn": "hex.DecodedLen", "args": [-3], "ok": -1}
+{"fn": "base64.EncodedLen", "args": [null, -4], "ok": 0}
+{"fn": "base64.DecodedLen", "args": [null, -4], "ok": -3}
+{"fn": "hex.EncodedLen", "args": [-4], "ok": -8}
+{"fn": "hex.DecodedLen", "args": [-4], "ok": -2}
+{"fn": "base64.EncodedLen", "args": [null, -5], "ok": -4}
+{"fn": "base64.DecodedLen", "args": [null, -5], "ok": -3}
+{"fn": "hex.EncodedLen", "args": [-5], "ok": -10}
+{"fn": "hex.DecodedLen", "args": [-5], "ok": -2}
+{"fn": "base64.EncodedLen", "args": [null, 9223372036854775805], "ok": -6148914691236517208}
+{"fn": "base64.DecodedLen", "args": [null, 9223372036854775805], "ok": 6917529027641081853}
+{"fn": "hex.EncodedLen", "args": [9223372036854775805], "ok": -6}
+{"fn": "hex.DecodedLen", "args": [9223372036854775805], "ok": 4611686018427387902}
+{"fn": "base64.EncodedLen", "args": [null, 9223372036854775807], "ok": 6148914691236517208}
+{"fn": "base64.DecodedLen", "args": [null, 9223372036854775807], "ok": 6917529027641081853}
+{"fn": "hex.EncodedLen", "args": [9223372036854775807], "ok": -2}
+{"fn": "hex.DecodedLen", "args": [9223372036854775807], "ok": 4611686018427387903}
+{"fn": "base64.Encode", "args": [null, ""], "ok": ""}
+{"fn": "hex.Encode", "args": [""], "ok": ""}
+{"fn": "hex.Dump", "args": [""], "ok": ""}
+{"fn": "base64.Encode", "args": [null, "f"], "ok": "Zg=="}
+{"fn": "hex.Encode", "args": ["f"], "ok": "66"}
+{"fn": "hex.Dump", "args": ["f"], "ok": "00000000  66                                                |f|\n"}
+{"fn": "base64.Encode", "args": [null, "fo"], "ok": "Zm8="}
+{"fn": "hex.Encode", "args": ["fo"], "ok": "666f"}
+{"fn": "hex.Dump", "args": ["fo"], "ok": "00000000  66 6f                                             |fo|\n"}
+{"fn": "base64.Encode", "args": [null, "foo"], "ok": "Zm9v"}
+{"fn": "hex.Encode", "args": ["foo"], "ok": "666f6f"}
+{"fn": "hex.Dump", "args": ["foo"], "ok": "00000000  66 6f 6f                                          |foo|\n"}
+{"fn": "base64.Encode", "args": [null, "foob"], "ok": "Zm9vYg=="}
+{"fn": "hex.Encode", "args": ["foob"], "ok": "666f6f62"}
+{"fn": "hex.Dump", "args": ["foob"], "ok": "00000000  66 6f 6f 62                                       |foob|\n"}
+{"fn": "base64.Encode", "args": [null, "fooba"], "ok": "Zm9vYmE="}
+{"fn": "hex.Encode", "args": ["fooba"], "ok": "666f6f6261"}
+{"fn": "hex.Dump", "args": ["fooba"], "ok": "00000000  66 6f 6f 62 61                                    |fooba|\n"}
+{"fn": "base64.Encode", "args": [null, "foobar"], "ok": "Zm9vYmFy"}
+{"fn": "hex.Encode", "args": ["foobar"], "ok": "666f6f626172"}
+{"fn": "hex.Dump", "args": ["foobar"], "ok": "00000000  66 6f 6f 62 61 72                                 |foobar|\n"}
+{"fn": "base64.Encode", "args": [null, "héllo wörld"], "ok": "aMOpbGxvIHfDtnJsZA=="}
+{"fn": "hex.Encode", "args": ["héllo wörld"], "ok": "68c3a96c6c6f2077c3b6726c64"}
+{"fn": "hex.Dump", "args": ["héllo wörld"], "ok": "00000000  68 c3 a9 6c 6c 6f 20 77  c3 b6 72 6c 64           |h..llo w..rld|\n"}
+{"fn": "base64.Encode", "args": [null, "\u0000ÿ"], "ok": "AMO/"}
+{"fn": "hex.Encode", "args": ["\u0000ÿ"], "ok": "00c3bf"}
+{"fn": "hex.Dump", "args": ["\u0000ÿ"], "ok": "00000000  00 c3 bf                                          |...|\n"}
+{"fn": "base64.Encode", "args": [null, {"b": ""}], "ok": ""}
+{"fn": "hex.Encode", "args": [{"b": ""}], "ok": ""}
+{"fn": "hex.Dump", "args": [{"b": ""}], "ok": ""}
+{"fn": "base64.Encode", "args": [null, {"b": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff"}], "ok": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0+P0BBQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZWltcXV5fYGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn+AgYKDhIWGh4iJiouMjY6PkJGSk5SVlpeYmZqbnJ2en6ChoqOkpaanqKmqq6ytrq+wsbKztLW2t7i5uru8vb6/wMHCw8TFxsfIycrLzM3Oz9DR0tPU1dbX2Nna29zd3t/g4eLj5OXm5+jp6uvs7e7v8PHy8/T19vf4+fr7/P3+/w=="}
+{"fn": "hex.Encode", "args": [{"b": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff"}], "ok": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff"}
+{"fn": "hex.Dump", "args": [{"b": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff"}], "ok": "00000000  00 01 02 03 04 05 06 07  08 09 0a 0b 0c 0d 0e 0f  |................|\n00000010  10 11 12 13 14 15 16 17  18 19 1a 1b 1c 1d 1e 1f  |................|\n00000020  20 21 22 23 24 25 26 27  28 29 2a 2b 2c 2d 2e 2f  | !\"#$%&'()*+,-./|\n00000030  30 31 32 33 34 35 36 37  38 39 3a 3b 3c 3d 3e 3f  |0123456789:;<=>?|\n00000040  40 41 42 43 44 45 46 47  48 49 4a 4b 4c 4d 4e 4f  |@ABCDEFGHIJKLMNO|\n00000050  50 51 52 53 54 55 56 57  58 59 5a 5b 5c 5d 5e 5f  |PQRSTUVWXYZ[\\]^_|\n00000060  60 61 62 63 64 65 66 67  68 69 6a 6b 6c 6d 6e 6f  |`abcdefghijklmno|\n00000070  70 71 72 73 74 75 76 77  78 79 7a 7b 7c 7d 7e 7f  |pqrstuvwxyz{|}~.|\n00000080  80 81 82 83 84 85 86 87  88 89 8a 8b 8c 8d 8e 8f  |................|\n00000090  90 91 92 93 94 95 96 97  98 99 9a 9b 9c 9d 9e 9f  |................|\n000000a0  a0 a1 a2 a3 a4 a5 a6 a7  a8 a9 aa ab ac ad ae af  |................|\n000000b0  b0 b1 b2 b3 b4 b5 b6 b7  b8 b9 ba bb bc bd be bf  |................|\n000000c0  c0 c1 c2 c3 c4 c5 c6 c7  c8 c9 ca cb cc cd ce cf  |................|\n000000d0  d0 d1 d2 d3 d4 d5 d6 d7  d8 d9 da db dc dd de df  |................|\n000000e0  e0 e1 e2 e3 e4 e5 e6 e7  e8 e9 ea eb ec ed ee ef  |................|\n000000f0  f0 f1 f2 f3 f4 f5 f6 f7  f8 f9 fa fb fc fd fe ff  |................|\n"}
+{"fn": "base64.Encode", "args": [null, {"b": "fffe0001"}], "ok": "//4AAQ=="}
+{"fn": "hex.Encode", "args": [{"b": "fffe0001"}], "ok": "fffe0001"}
+{"fn": "hex.Dump", "args": [{"b": "fffe0001"}], "ok": "00000000  ff fe 00 01                                       |....|\n"}
+{"fn": "base64.Encode", "args": [null, {"b": "3031323334353637383961626364656667"}], "ok": "MDEyMzQ1Njc4OWFiY2RlZmc="}
+{"fn": "hex.Encode", "args": [{"b": "3031323334353637383961626364656667"}], "ok": "3031323334353637383961626364656667"}
+{"fn": "hex.Dump", "args": [{"b": "3031323334353637383961626364656667"}], "ok": "00000000  30 31 32 33 34 35 36 37  38 39 61 62 63 64 65 66  |0123456789abcdef|\n00000010  67                                                |g|\n"}
+{"fn": "base64.Encode", "args": [null, {"b": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"}], "ok": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="}
+{"fn": "hex.Encode", "args": [{"b": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"}], "ok": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"}
+{"fn": "hex.Dump", "args": [{"b": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"}], "ok": "00000000  00 01 02 03 04 05 06 07  08 09 0a 0b 0c 0d 0e 0f  |................|\n00000010  10 11 12 13 14 15 16 17  18 19 1a 1b 1c 1d 1e 1f  |................|\n"}
+{"fn": "base64.Encode", "args": ["x", "a"], "err": "base64: unsupported encoding: cannot use value \"x\" (type string) as null"}
+{"fn": "base64.Decode", "args": [{"cue": "{}"}, "YQ=="], "err": "base64: unsupported encoding: cannot use value {} (type struct) as null"}
+{"fn": "base64.Decode", "args": [null, ""], "ok": ""}
+{"fn": "base64.Decode", "args": [null, "Zg=="], "ok": "Zg=="}
+{"fn": "base64.Decode", "args": [null, "Zm8="], "ok": "Zm8="}
+{"fn": "base64.Decode", "args": [null, "Zm9v"], "ok": "Zm9v"}
+{"fn": "base64.Decode", "args": [null, "Zm9vYg=="], "ok": "Zm9vYg=="}
+{"fn": "base64.Decode", "args": [null, "Zm9vYmE="], "ok": "Zm9vYmE="}
+{"fn": "base64.Decode", "args": [null, "Zm9vYmFy"], "ok": "Zm9vYmFy"}
+{"fn": "base64.Decode", "args": [null, "Zg"], "err": "illegal base64 data at input byte 0"}
+{"fn": "base64.Decode", "args": [null, "Zg="], "err": "illegal base64 data at input byte 3"}
+{"fn": "base64.Decode", "args": [null, "Zm9"], "err": "illegal base64 data at input byte 0"}
+{"fn": "base64.Decode", "args": [null, "Z"], "err": "illegal base64 data at input byte 0"}
+{"fn": "base64.Decode", "args": [null, "Zg==\n"], "ok": "Zg=="}
+{"fn": "base64.Decode", "args": [null, "\nZg=="], "ok": "Zg=="}
+{"fn": "base64.Decode", "args": [null, "Zm\r\n9v"], "ok": "Zm9v"}
+{"fn": "base64.Decode", "args": [null, "Zg==Zg=="], "err": "illegal base64 data at input byte 4"}
+{"fn": "base64.Decode", "args": [null, "Zh=="], "ok": "Zg=="}
+{"fn": "base64.Decode", "args": [null, "Zm9="], "ok": "Zm8="}
+{"fn": "base64.Decode", "args": [null, "Zm8=="], "err": "illegal base64 data at input byte 4"}
+{"fn": "base64.Decode", "args": [null, "===="], "err": "illegal base64 data at input byte 0"}
+{"fn": "base64.Decode", "args": [null, "Z==="], "err": "illegal base64 data at input byte 1"}
+{"fn": "base64.Decode", "args": [null, "Zg=\n="], "ok": "Zg=="}
+{"fn": "base64.Decode", "args": [null, "Zg=\n"], "err": "illegal base64 data at input byte 4"}
+{"fn": "base64.Decode", "args": [null, "Zg==x"], "err": "illegal base64 data at input byte 4"}
+{"fn": "base64.Decode", "args": [null, "Zm9v\n\n"], "ok": "Zm9v"}
+{"fn": "base64.Decode", "args": [null, "Zm9vYmFy!"], "err": "illegal base64 data at input byte 8"}
+{"fn": "base64.Decode", "args": [null, "Zm9v YmFy"], "err": "illegal base64 data at input byte 4"}
+{"fn": "base64.Decode", "args": [null, "Zm9vYmFyZm9vYmFy"], "ok": "Zm9vYmFyZm9vYmFy"}
+{"fn": "base64.Decode", "args": [null, "Zm9vYmFyZm9vYmF="], "ok": "Zm9vYmFyZm9vYmE="}
+{"fn": "base64.Decode", "args": [null, "-_8="], "err": "illegal base64 data at input byte 0"}
+{"fn": "base64.Decode", "args": [null, "+/8="], "ok": "+/8="}
+{"fn": "base64.Decode", "args": [null, "Zm9vYmFyZm9v\nYmFy"], "ok": "Zm9vYmFyZm9vYmFy"}
+{"fn": "base64.Decode", "args": [null, "QUJD\r"], "ok": "QUJD"}
+{"fn": "base64.Decode", "args": [null, "Zg==\r\n"], "ok": "Zg=="}
+{"fn": "base64.Decode", "args": [null, "Z=g="], "err": "illegal base64 data at input byte 1"}
+{"fn": "base64.Decode", "args": [null, "Z9\nAB"], "ok": "Z9AB"}
+{"fn": "base64.Decode", "args": [null, "/B0=A/aAB99Ba"], "err": "illegal base64 data at input byte 4"}
+{"fn": "base64.Decode", "args": [null, "/"], "err": "illegal base64 data at input byte 0"}
+{"fn": "base64.Decode", "args": [null, "A-=Ba\n"], "err": "illegal base64 data at input byte 1"}
+{"fn": "base64.Decode", "args": [null, "=A==9AaA/-"], "err": "illegal base64 data at input byte 0"}
+{"fn": "base64.Decode", "args": [null, "z9"], "err": "illegal base64 data at input byte 0"}
+{"fn": "base64.Decode", "args": [null, "/B"], "err": "illegal base64 data at input byte 0"}
+{"fn": "base64.Decode", "args": [null, "z/-\nZB==\n"], "err": "illegal base64 data at input byte 2"}
+{"fn": "base64.Decode", "args": [null, "0B/"], "err": "illegal base64 data at input byte 0"}
+{"fn": "base64.Decode", "args": [null, "B=A=a+\n/9!0"], "err": "illegal base64 data at input byte 1"}
+{"fn": "base64.Decode", "args": [null, "=+0za!Z"], "err": "illegal base64 data at input byte 0"}
+{"fn": "base64.Decode", "args": [null, "!aB=z/+0\r+z"], "err": "illegal base64 data at input byte 0"}
+{"fn": "base64.Decode", "args": [null, "BB/9Z!0Z+"], "err": "illegal base64 data at input byte 5"}
+{"fn": "base64.Decode", "args": [null, "A\nB!/="], "err": "illegal base64 data at input byte 3"}
+{"fn": "base64.Decode", "args": [null, "-00\r0=+=!+B-"], "err": "illegal base64 data at input byte 0"}
+{"fn": "base64.Decode", "args": [null, "z"], "err": "illegal base64 data at input byte 0"}
+{"fn": "base64.Decode", "args": [null, "\r\nBA\r\rz"], "err": "illegal base64 data at input byte 4"}
+{"fn": "base64.Decode", "args": [null, "=\n-+z\r9\n0A"], "err": "illegal base64 data at input byte 0"}
+{"fn": "base64.Decode", "args": [null, "0Z=B+Aa"], "err": "illegal base64 data at input byte 2"}
+{"fn": "base64.Decode", "args": [null, "zZ\ra99-+BZ+9"], "err": "illegal base64 data at input byte 6"}
+{"fn": "base64.Decode", "args": [null, "zZ-9-/z\r"], "err": "illegal base64 data at input byte 2"}
+{"fn": "base64.Decode", "args": [null, "0\n9aZB"], "err": "illegal base64 data at input byte 5"}
+{"fn": "base64.Decode", "args": [null, "Za"], "err": "illegal base64 data at input byte 0"}
+{"fn": "base64.Decode", "args": [null, "aA+-=ZzzAZ"], "err": "illegal base64 data at input byte 3"}
+{"fn": "base64.Decode", "args": [null, "/0==0Z"], "err": "illegal base64 data at input byte 4"}
+{"fn": "base64.Decode", "args": [null, "-/=\n\n\rA+-!-"], "err": "illegal base64 data at input byte 0"}
+{"fn": "base64.Decode", "args": [null, "!/9999B+\n9"], "err": "illegal base64 data at input byte 0"}
+{"fn": "base64.Decode", "args": [null, ""], "ok": ""}
+{"fn": "base64.Decode", "args": [null, "Ba+"], "err": "illegal base64 data at input byte 0"}
+{"fn": "base64.Decode", "args": [null, "B0"], "err": "illegal base64 data at input byte 0"}
+{"fn": "base64.Decode", "args": [null, "ABA=Z/B0="], "err": "illegal base64 data at input byte 4"}
+{"fn": "base64.Decode", "args": [null, ""], "ok": ""}
+{"fn": "base64.Decode", "args": [null, "-"], "err": "illegal base64 data at input byte 0"}
+{"fn": "base64.Decode", "args": [null, "=9Z"], "err": "illegal base64 data at input byte 0"}
+{"fn": "base64.Decode", "args": [null, "z0=0+BB-++"], "err": "illegal base64 data at input byte 2"}
+{"fn": "base64.Decode", "args": [null, "+zBZB\r0"], "err": "illegal base64 data at input byte 5"}
+{"fn": "base64.Decode", "args": [null, "z+-\rZ/Aa/0Z"], "err": "illegal base64 data at input byte 2"}
+{"fn": "base64.Decode", "args": [null, "/A!/z\n-B\r-z"], "err": "illegal base64 data at input byte 2"}
+{"fn": "base64.Decode", "args": [null, "0Z0!a//!"], "err": "illegal base64 data at input byte 3"}
+{"fn": "base64.Decode", "args": [null, "0\na=!!!-"], "err": "illegal base64 data at input byte 3"}
+{"fn": "base64.Decode", "args": [null, "!a-"], "err": "illegal base64 data at input byte 0"}
+{"fn": "base64.Decode", "args": [null, "\r!aa/+"], "err": "illegal base64 data at input byte 1"}
+{"fn": "base64.Decode", "args": [null, "\rAA!z"], "err": "illegal base64 data at input byte 3"}
+{"fn": "base64.Decode", "args": [null, "za\r=0+!"], "err": "illegal base64 data at input byte 3"}
+{"fn": "base64.Decode", "args": [null, "00BaBa+a0a+"], "err": "illegal base64 data at input byte 8"}
+{"fn": "base64.Decode", "args": [null, "=-A+\n0!\nB"], "err": "illegal base64 data at input byte 0"}
+{"fn": "base64.Decode", "args": [null, "\nB9!\r!a+Z9!\n0"], "err": "illegal base64 data at input byte 3"}
+{"fn": "base64.Decode", "args": [null, "!"], "err": "illegal base64 data at input byte 0"}
+{"fn": "base64.Decode", "args": [null, "9+9\rB\rZZZAZ"], "err": "illegal base64 data at input byte 10"}
+{"fn": "base64.Decode", "args": [null, "+!\nZ=-=+\n"], "err": "illegal base64 data at input byte 1"}
+{"fn": "base64.Decode", "args": [null, "Z//ZA"], "err": "illegal base64 data at input byte 4"}
+{"fn": "base64.Decode", "args": [null, ""], "ok": ""}
+{"fn": "base64.Decode", "args": [null, "\r\nB/\rZ9-a--a"], "err": "illegal base64 data at input byte 7"}
+{"fn": "base64.Decode", "args": [null, ""], "ok": ""}
+{"fn": "base64.Decode", "args": [null, "az/a"], "ok": "az/a"}
+{"fn": "base64.Decode", "args": [null, "=0z/9-ZA\r0+\n"], "err": "illegal base64 data at input byte 0"}
+{"fn": "base64.Decode", "args": [null, "-/9-/Z/Z/"], "err": "illegal base64 data at input byte 0"}
+{"fn": "base64.Decode", "args": [null, "A-+!Z=A!"], "err": "illegal base64 data at input byte 1"}
+{"fn": "base64.Decode", "args": [null, "ZZZ+=\rB/A0\n/"], "err": "illegal base64 data at input byte 4"}
+{"fn": "base64.Decode", "args": [null, "/+!!B/Aa"], "err": "illegal base64 data at input byte 2"}
+{"fn": "base64.Decode", "args": [null, "zA!"], "err": "illegal base64 data at input byte 2"}
+{"fn": "base64.Decode", "args": [null, "/"], "err": "illegal base64 data at input byte 0"}
+{"fn": "base64.Decode", "args": [null, "/A!B+0="], "err": "illegal base64 data at input byte 2"}
+{"fn": "base64.Decode", "args": [null, "=/a\rz+//"], "err": "illegal base64 data at input byte 0"}
+{"fn": "base64.Decode", "args": [null, "+/a\r/z/a-+Z9"], "err": "illegal base64 data at input byte 8"}
+{"fn": "base64.Decode", "args": [null, "9"], "err": "illegal base64 data at input byte 0"}
+{"fn": "base64.Decode", "args": [null, "0B\na9Ba"], "err": "illegal base64 data at input byte 5"}
+{"fn": "base64.Decode", "args": [null, "z!B!Z\r\n\n0Z"], "err": "illegal base64 data at input byte 1"}
+{"fn": "base64.Decode", "args": [null, "Z+a\r"], "err": "illegal base64 data at input byte 1"}
+{"fn": "base64.Decode", "args": [null, "9"], "err": "illegal base64 data at input byte 0"}
+{"fn": "base64.Decode", "args": [null, "Z\n-aZ\r9"], "err": "illegal base64 data at input byte 2"}
+{"fn": "base64.Decode", "args": [null, "909a00B\r"], "err": "illegal base64 data at input byte 5"}
+{"fn": "base64.Decode", "args": [null, "A0/++"], "err": "illegal base64 data at input byte 4"}
+{"fn": "base64.Decode", "args": [null, "A90/=z/BB!a"], "err": "illegal base64 data at input byte 4"}
+{"fn": "base64.Decode", "args": [null, "B"], "err": "illegal base64 data at input byte 0"}
+{"fn": "base64.Decode", "args": [null, "zA!Z"], "err": "illegal base64 data at input byte 2"}
+{"fn": "base64.Decode", "args": [null, "!Z-9"], "err": "illegal base64 data at input byte 0"}
+{"fn": "base64.Decode", "args": [null, "\n-z9Z//=+\r0Bz"], "err": "illegal base64 data at input byte 1"}
+{"fn": "base64.Decode", "args": [null, ""], "ok": ""}
+{"fn": "base64.Decode", "args": [null, "\rZ9BzA\nB!zB="], "err": "illegal base64 data at input byte 8"}
+{"fn": "base64.Decode", "args": [null, "aBz-B+A0/9z=Z"], "err": "illegal base64 data at input byte 3"}
+{"fn": "base64.Decode", "args": [null, ""], "ok": ""}
+{"fn": "base64.Decode", "args": [null, "\raBZzAZa"], "err": "illegal base64 data at input byte 5"}
+{"fn": "base64.Decode", "args": [null, "\nz/!"], "err": "illegal base64 data at input byte 3"}
+{"fn": "base64.Decode", "args": [null, "z+/"], "err": "illegal base64 data at input byte 0"}
+{"fn": "base64.Decode", "args": [null, "Zz0!AzAAA\r"], "err": "illegal base64 data at input byte 3"}
+{"fn": "base64.Decode", "args": [null, "/a/+a+B\n"], "err": "illegal base64 data at input byte 5"}
+{"fn": "base64.Decode", "args": [null, "\n9\n+/-9/z\raa0"], "err": "illegal base64 data at input byte 5"}
+{"fn": "base64.Decode", "args": [null, "-\r\r"], "err": "illegal base64 data at input byte 0"}
+{"fn": "base64.Decode", "args": [null, "Z90A-ZAB\n\r"], "err": "illegal base64 data at input byte 4"}
+{"fn": "base64.Decode", "args": [null, "9ZAB"], "ok": "9ZAB"}
+{"fn": "base64.Decode", "args": [null, "-9-/\nz=a\rz"], "err": "illegal base64 data at input byte 0"}
+{"fn": "base64.Decode", "args": [null, ""], "ok": ""}
+{"fn": "base64.Decode", "args": [null, "ZZz+Az0"], "err": "illegal base64 data at input byte 4"}
+{"fn": "base64.Decode", "args": [null, "/0aAz"], "err": "illegal base64 data at input byte 4"}
+{"fn": "base64.Decode", "args": [null, "0ZA"], "err": "illegal base64 data at input byte 0"}
+{"fn": "base64.Decode", "args": [null, "9B+z/"], "err": "illegal base64 data at input byte 4"}
+{"fn": "base64.Decode", "args": [null, "aa/!ABz-BZ"], "err": "illegal base64 data at input byte 3"}
+{"fn": "base64.Decode", "args": [null, "=A9Azz"], "err": "illegal base64 data at input byte 0"}
+{"fn": "base64.Decode", "args": [null, "aB=/-!Z\n\r!"], "err": "illegal base64 data at input byte 2"}
+{"fn": "base64.Decode", "args": [null, "9!0\r+Zz\r="], "err": "illegal base64 data at input byte 1"}
+{"fn": "base64.Decode", "args": [null, "ZA--\r/\n9\r\r"], "err": "illegal base64 data at input byte 2"}
+{"fn": "base64.Decode", "args": [null, "/Z/!/=--!A-\n"], "err": "illegal base64 data at input byte 3"}
+{"fn": "base64.Decode", "args": [null, "!\r\n\r\naBAA"], "err": "illegal base64 data at input byte 0"}
+{"fn": "base64.Decode", "args": [null, "\n0"], "err": "illegal base64 data at input byte 1"}
+{"fn": "base64.Decode", "args": [null, "9"], "err": "illegal base64 data at input byte 0"}
+{"fn": "base64.Decode", "args": [null, "+/A\nA\n/\na+zA+"], "err": "illegal base64 data at input byte 11"}
+{"fn": "base64.Decode", "args": [null, "B\r//B\n/B\r\r+z"], "ok": "B//B/B+z"}
+{"fn": "base64.Decode", "args": [null, "B-za\r!aa\r\n++"], "err": "illegal base64 data at input byte 1"}
+{"fn": "base64.Decode", "args": [null, "9B+\nz!A=\n\naB="], "err": "illegal base64 data at input byte 5"}
+{"fn": "base64.Decode", "args": [null, "0z"], "err": "illegal base64 data at input byte 0"}
+{"fn": "base64.Decode", "args": [null, "\r\rz==ZA+A+"], "err": "illegal base64 data at input byte 3"}
+{"fn": "base64.Decode", "args": [null, "\nB\ra"], "err": "illegal base64 data at input byte 2"}
+{"fn": "base64.Decode", "args": [null, "+z\r/z+++!B"], "err": "illegal base64 data at input byte 8"}
+{"fn": "base64.Decode", "args": [null, "azB+Az+B"], "ok": "azB+Az+B"}
+{"fn": "base64.Decode", "args": [null, "/+z9aaB=BZ\r/z"], "err": "illegal base64 data at input byte 8"}
+{"fn": "base64.Decode", "args": [null, "Z=-\n/"], "err": "illegal base64 data at input byte 1"}
+{"fn": "base64.Decode", "args": [null, "B\r0a"], "err": "illegal base64 data at input byte 1"}
+{"fn": "base64.Decode", "args": [null, "+9AZA+\n"], "err": "illegal base64 data at input byte 5"}
+{"fn": "base64.Decode", "args": [null, "9z\rZ909"], "err": "illegal base64 data at input byte 5"}
+{"fn": "base64.Decode", "args": [null, "B-0A0"], "err": "illegal base64 data at input byte 1"}
+{"fn": "base64.Decode", "args": [null, "0-9Ba\rA\rzz0B"], "err": "illegal base64 data at input byte 1"}
+{"fn": "base64.Decode", "args": [null, "9-=B09"], "err": "illegal base64 data at input byte 1"}
+{"fn": "base64.Decode", "args": [null, "z-AzBA-\nz\nZa"], "err": "illegal base64 data at input byte 1"}
+{"fn": "base64.Decode", "args": [null, "9/0a"], "ok": "9/0a"}
+{"fn": "base64.Decode", "args": [null, "0!9A!!\n9//a\r"], "err": "illegal base64 data at input byte 1"}
+{"fn": "base64.Decode", "args": [null, "A"], "err": "illegal base64 data at input byte 0"}
+{"fn": "base64.Decode", "args": [null, "9+=!Z\n-z+A/"], "err": "illegal base64 data at input byte 2"}
+{"fn": "base64.Decode", "args": [null, "Z+"], "err": "illegal base64 data at input byte 0"}
+{"fn": "base64.Decode", "args": [null, "0zzz\r\r"], "ok": "0zzz"}
+{"fn": "base64.Decode", "args": [null, "z9\naz+/\n9B"], "ok": "z9az+/9B"}
+{"fn": "base64.Decode", "args": [null, "\nZ"], "err": "illegal base64 data at input byte 1"}
+{"fn": "base64.Decode", "args": [null, "a"], "err": "illegal base64 data at input byte 0"}
+{"fn": "base64.Decode", "args": [null, "!+/a+0!+"], "err": "illegal base64 data at input byte 0"}
+{"fn": "base64.Decode", "args": [null, "Z/aaBZ"], "err": "illegal base64 data at input byte 4"}
+{"fn": "base64.Decode", "args": [null, "/B0a0"], "err": "illegal base64 data at input byte 4"}
+{"fn": "base64.Decode", "args": [null, "!=aA"], "err": "illegal base64 data at input byte 0"}
+{"fn": "base64.Decode", "args": [null, "-999\r/a9z0!"], "err": "illegal base64 data at input byte 0"}
+{"fn": "base64.Decode", "args": [null, ""], "ok": ""}
+{"fn": "base64.Decode", "args": [null, "z=0Z\n//"], "err": "illegal base64 data at input byte 1"}
+{"fn": "base64.Decode", "args": [null, "!--aBza99\n"], "err": "illegal base64 data at input byte 0"}
+{"fn": "base64.Decode", "args": [null, "9z---AZ"], "err": "illegal base64 data at input byte 2"}
+{"fn": "base64.Decode", "args": [null, ""], "ok": ""}
+{"fn": "base64.Decode", "args": [null, "\r!!+=+"], "err": "illegal base64 data at input byte 1"}
+{"fn": "base64.Decode", "args": [null, ""], "ok": ""}
+{"fn": "base64.Decode", "args": [null, "9"], "err": "illegal base64 data at input byte 0"}
+{"fn": "base64.Decode", "args": [null, "/-++a!BaZZ/\nB"], "err": "illegal base64 data at input byte 1"}
+{"fn": "base64.Decode", "args": [null, "\r\r\n-!+B/!AA!Z"], "err": "illegal base64 data at input byte 3"}
+{"fn": "base64.Decode", "args": [null, "=A\n"], "err": "illegal base64 data at input byte 0"}
+{"fn": "base64.Decode", "args": [null, "zZ\nz/\n9\r!BB"], "err": "illegal base64 data at input byte 8"}
+{"fn": "hex.Decode", "args": [""], "ok": ""}
+{"fn": "hex.Decode", "args": ["00"], "ok": "AA=="}
+{"fn": "hex.Decode", "args": ["0"], "err": "encoding/hex: odd length hex string"}
+{"fn": "hex.Decode", "args": ["abc"], "err": "encoding/hex: odd length hex string"}
+{"fn": "hex.Decode", "args": ["AbCdEf"], "ok": "q83v"}
+{"fn": "hex.Decode", "args": ["0g"], "err": "encoding/hex: invalid byte: U+0067 'g'"}
+{"fn": "hex.Decode", "args": ["g0"], "err": "encoding/hex: invalid byte: U+0067 'g'"}
+{"fn": "hex.Decode", "args": ["zz"], "err": "encoding/hex: invalid byte: U+007A 'z'"}
+{"fn": "hex.Decode", "args": ["0x"], "err": "encoding/hex: invalid byte: U+0078 'x'"}
+{"fn": "hex.Decode", "args": ["a"], "err": "encoding/hex: odd length hex string"}
+{"fn": "hex.Decode", "args": ["ag"], "err": "encoding/hex: invalid byte: U+0067 'g'"}
+{"fn": "hex.Decode", "args": ["ga"], "err": "encoding/hex: invalid byte: U+0067 'g'"}
+{"fn": "hex.Decode", "args": ["é0"], "err": "encoding/hex: invalid byte: U+00C3 'Ã'"}
+{"fn": "hex.Decode", "args": ["0é"], "err": "encoding/hex: invalid byte: U+00C3 'Ã'"}
+{"fn": "hex.Decode", "args": ["\u0000\u0000"], "err": "encoding/hex: invalid byte: U+0000"}
+{"fn": "hex.Decode", "args": ["abcdefé"], "err": "encoding/hex: invalid byte: U+00C3 'Ã'"}
+{"fn": "hex.Decode", "args": ["abcdef"], "err": "encoding/hex: invalid byte: U+007F"}
+{"fn": "hex.Decode", "args": ["abc "], "err": "encoding/hex: invalid byte: U+0020 ' '"}
+{"fn": "hex.Decode", "args": [" ab"], "err": "encoding/hex: invalid byte: U+0020 ' '"}
+{"fn": "hex.Decode", "args": ["0 "], "err": "encoding/hex: invalid byte: U+00C2 'Â'"}
+{"fn": "hex.Decode", "args": ["­1"], "err": "encoding/hex: invalid byte: U+00C2 'Â'"}
+{"fn": "hex.Decode", "args": ["ÿ0"], "err": "encoding/hex: invalid byte: U+00C3 'Ã'"}
+{"fn": "hex.Decode", "args": ["G F"], "err": "encoding/hex: invalid byte: U+0047 'G'"}
+{"fn": "hex.Decode", "args": ["0aF"], "err": "encoding/hex: odd length hex string"}
+{"fn": "hex.Decode", "args": ["é9 "], "err": "encoding/hex: invalid byte: U+00C3 'Ã'"}
+{"fn": "hex.Decode", "args": [""], "ok": ""}
+{"fn": "hex.Decode", "args": ["\u0001\u0001 \u00019 a"], "err": "encoding/hex: invalid byte: U+0001"}
+{"fn": "hex.Decode", "args": ["90gé \u0001 "], "err": "encoding/hex: invalid byte: U+0067 'g'"}
+{"fn": "hex.Decode", "args": ["g"], "err": "encoding/hex: invalid byte: U+0067 'g'"}
+{"fn": "hex.Decode", "args": ["a"], "err": "encoding/hex: odd length hex string"}
+{"fn": "hex.Decode", "args": [" a0G9a"], "err": "encoding/hex: invalid byte: U+0020 ' '"}
+{"fn": "hex.Decode", "args": ["é9Faé0\u0001"], "err": "encoding/hex: invalid byte: U+00C3 'Ã'"}
+{"fn": "hex.Decode", "args": ["F\u0001\u0001"], "err": "encoding/hex: invalid byte: U+0001"}
+{"fn": "hex.Decode", "args": ["éG F"], "err": "encoding/hex: invalid byte: U+00C3 'Ã'"}
+{"fn": "hex.Decode", "args": ["aé"], "err": "encoding/hex: invalid byte: U+00C3 'Ã'"}
+{"fn": "hex.Decode", "args": ["G\u0001é9g"], "err": "encoding/hex: invalid byte: U+0047 'G'"}
+{"fn": "hex.Decode", "args": ["Gé"], "err": "encoding/hex: invalid byte: U+0047 'G'"}
+{"fn": "hex.Decode", "args": ["éaéé"], "err": "encoding/hex: invalid byte: U+00C3 'Ã'"}
+{"fn": "hex.Decode", "args": ["G90"], "err": "encoding/hex: invalid byte: U+0047 'G'"}
+{"fn": "hex.Decode", "args": ["G9g0"], "err": "encoding/hex: invalid byte: U+0047 'G'"}
+{"fn": "hex.Decode", "args": ["g g F "], "err": "encoding/hex: invalid byte: U+0067 'g'"}
+{"fn": "hex.Decode", "args": ["F"], "err": "encoding/hex: odd length hex string"}
+{"fn": "hex.Decode", "args": [""], "ok": ""}
+{"fn": "hex.Decode", "args": ["Fga"], "err": "encoding/hex: invalid byte: U+0067 'g'"}
+{"fn": "hex.Decode", "args": [""], "ok": ""}
+{"fn": "hex.Decode", "args": ["GF 9F "], "err": "encoding/hex: invalid byte: U+0047 'G'"}
+{"fn": "hex.Decode", "args": ["  aaga0"], "err": "encoding/hex: invalid byte: U+0020 ' '"}
+{"fn": "hex.Decode", "args": ["a"], "err": "encoding/hex: odd length hex string"}
+{"fn": "hex.Decode", "args": ["Fé\u0001Fa"], "err": "encoding/hex: invalid byte: U+00C3 'Ã'"}
+{"fn": "hex.Decode", "args": ["0FG"], "err": "encoding/hex: invalid byte: U+0047 'G'"}
+{"fn": "hex.Decode", "args": ["agGGG0"], "err": "encoding/hex: invalid byte: U+0067 'g'"}
+{"fn": "hex.Decode", "args": ["900FFG "], "err": "encoding/hex: invalid byte: U+0047 'G'"}
+{"fn": "hex.Decode", "args": ["aa99\u0001\u0001F"], "err": "encoding/hex: invalid byte: U+0001"}
+{"fn": "hex.Decode", "args": ["aa\u0001F\u0001é"], "err": "encoding/hex: invalid byte: U+0001"}
+{"fn": "hex.Decode", "args": ["\u0001"], "err": "encoding/hex: invalid byte: U+0001"}
+{"fn": "hex.Decode", "args": ["G\u00019090"], "err": "encoding/hex: invalid byte: U+0047 'G'"}
+{"fn": "hex.Decode", "args": ["aa900G "], "err": "encoding/hex: invalid byte: U+0047 'G'"}
+{"fn": "hex.Decode", "args": ["é"], "err": "encoding/hex: invalid byte: U+00C3 'Ã'"}
+{"fn": "hex.Decode", "args": ["é9G"], "err": "encoding/hex: invalid byte: U+00C3 'Ã'"}
+{"fn": "hex.Decode", "args": ["é90gga"], "err": "encoding/hex: invalid byte: U+00C3 'Ã'"}
+{"fn": "hex.Decode", "args": [" 9gaé"], "err": "encoding/hex: invalid byte: U+0020 ' '"}
+{"fn": "hex.Decode", "args": ["GGégGg"], "err": "encoding/hex: invalid byte: U+0047 'G'"}
+{"fn": "hex.Decode", "args": ["9"], "err": "encoding/hex: odd length hex string"}
+{"fn": "hex.Decode", "args": ["G g9g  "], "err": "encoding/hex: invalid byte: U+0047 'G'"}
+{"fn": "hex.Decode", "args": ["G 9\u0001é"], "err": "encoding/hex: invalid byte: U+0047 'G'"}
+{"fn": "hex.Decode", "args": ["g"], "err": "encoding/hex: invalid byte: U+0067 'g'"}
+{"fn": "hex.Decode", "args": ["a\u0001"], "err": "encoding/hex: invalid byte: U+0001"}
+{"fn": "hex.Decode", "args": [" agg"], "err": "encoding/hex: invalid byte: U+0020 ' '"}
+{"fn": "hex.Decode", "args": ["égg "], "err": "encoding/hex: invalid byte: U+00C3 'Ã'"}
+{"fn": "hex.Decode", "args": ["G99"], "err": "encoding/hex: invalid byte: U+0047 'G'"}
+{"fn": "hex.Decode", "args": ["99é9G\u0001a"], "err": "encoding/hex: invalid byte: U+00C3 'Ã'"}
+{"fn": "hex.Decode", "args": [" "], "err": "encoding/hex: invalid byte: U+0020 ' '"}
+{"fn": "hex.Decode", "args": ["F"], "err": "encoding/hex: odd length hex string"}
+{"fn": "hex.Decode", "args": ["0F09ga"], "err": "encoding/hex: invalid byte: U+0067 'g'"}
+{"fn": "hex.Decode", "args": ["\u0001"], "err": "encoding/hex: invalid byte: U+0001"}
+{"fn": "hex.Decode", "args": ["gaFGaG0"], "err": "encoding/hex: invalid byte: U+0067 'g'"}
+{"fn": "hex.Decode", "args": ["F"], "err": "encoding/hex: odd length hex string"}
+{"fn": "hex.Decode", "args": ["a90G9"], "err": "encoding/hex: invalid byte: U+0047 'G'"}
+{"fn": "hex.Decode", "args": ["GGaé"], "err": "encoding/hex: invalid byte: U+0047 'G'"}
+{"fn": "hex.Decode", "args": ["G"], "err": "encoding/hex: invalid byte: U+0047 'G'"}
+{"fn": "hex.Decode", "args": ["FFg F "], "err": "encoding/hex: invalid byte: U+0067 'g'"}
+{"fn": "hex.Decode", "args": ["a"], "err": "encoding/hex: odd length hex string"}
+{"fn": "hex.Decode", "args": ["agF"], "err": "encoding/hex: invalid byte: U+0067 'g'"}
+{"fn": "hex.Decode", "args": ["9a00é"], "err": "encoding/hex: invalid byte: U+00C3 'Ã'"}
+{"fn": "hex.Decode", "args": ["Fé"], "err": "encoding/hex: invalid byte: U+00C3 'Ã'"}
+{"fn": "hex.Decode", "args": ["g9é\u0001a"], "err": "encoding/hex: invalid byte: U+0067 'g'"}
+{"fn": "hex.Decode", "args": ["F"], "err": "encoding/hex: odd length hex string"}
+{"fn": "hex.Decode", "args": ["9G"], "err": "encoding/hex: invalid byte: U+0047 'G'"}
+{"fn": "hex.Decode", "args": [" FF"], "err": "encoding/hex: invalid byte: U+0020 ' '"}
+{"fn": "hex.Decode", "args": ["\u00010"], "err": "encoding/hex: invalid byte: U+0001"}
+{"fn": "hex.Decode", "args": ["g  G\u0001Gé"], "err": "encoding/hex: invalid byte: U+0067 'g'"}
+{"fn": "hex.Decode", "args": ["gg"], "err": "encoding/hex: invalid byte: U+0067 'g'"}
+{"fn": "hex.Decode", "args": ["Fg\u0001ééég"], "err": "encoding/hex: invalid byte: U+0067 'g'"}
+{"fn": "hex.Decode", "args": ["é F"], "err": "encoding/hex: invalid byte: U+00C3 'Ã'"}
+{"fn": "hex.Decode", "args": ["\u0001ag 00G"], "err": "encoding/hex: invalid byte: U+0001"}
+{"fn": "hex.Decode", "args": ["G 0F"], "err": "encoding/hex: invalid byte: U+0047 'G'"}
+{"fn": "hex.Decode", "args": [""], "ok": ""}
+{"fn": "hex.Decode", "args": ["F"], "err": "encoding/hex: odd length hex string"}
+{"fn": "hex.Decode", "args": ["F aGé0G"], "err": "encoding/hex: invalid byte: U+0020 ' '"}
+{"fn": "hex.Decode", "args": ["aGa\u0001F"], "err": "encoding/hex: invalid byte: U+0047 'G'"}
+{"fn": "hex.Decode", "args": ["\u0001GG"], "err": "encoding/hex: invalid byte: U+0001"}
+{"fn": "hex.Decode", "args": [" G0FG"], "err": "encoding/hex: invalid byte: U+0020 ' '"}
+{"fn": "csv.Decode", "args": [""], "ok": []}
+{"fn": "csv.Decode", "args": ["a"], "ok": [["a"]]}
+{"fn": "csv.Decode", "args": ["a,b,c"], "ok": [["a", "b", "c"]]}
+{"fn": "csv.Decode", "args": ["a,b\nc,d\n"], "ok": [["a", "b"], ["c", "d"]]}
+{"fn": "csv.Decode", "args": ["a,b\r\nc,d\r\n"], "ok": [["a", "b"], ["c", "d"]]}
+{"fn": "csv.Decode", "args": ["a,b\nc"], "err": "record on line 2: wrong number of fields"}
+{"fn": "csv.Decode", "args": ["\"a\""], "ok": [["a"]]}
+{"fn": "csv.Decode", "args": ["\"a\"\"b\",c"], "ok": [["a\"b", "c"]]}
+{"fn": "csv.Decode", "args": ["\"a\nb\",c\n1,2"], "ok": [["a\nb", "c"], ["1", "2"]]}
+{"fn": "csv.Decode", "args": ["a\"b,c"], "err": "parse error on line 1, column 2: bare \" in non-quoted-field"}
+{"fn": "csv.Decode", "args": ["\"a\"b,c"], "err": "parse error on line 1, column 3: extraneous or missing \" in quoted-field"}
+{"fn": "csv.Decode", "args": ["\"abc"], "err": "parse error on line 1, column 5: extraneous or missing \" in quoted-field"}
+{"fn": "csv.Decode", "args": ["a,\"b\nc"], "err": "record on line 1; parse error on line 2, column 2: extraneous or missing \" in quoted-field"}
+{"fn": "csv.Decode", "args": ["\n\na,b\n\n\nc,d"], "ok": [["a", "b"], ["c", "d"]]}
+{"fn": "csv.Decode", "args": [" a , b "], "ok": [[" a ", " b "]]}
+{"fn": "csv.Decode", "args": ["a,b,\n1,2,"], "ok": [["a", "b", ""], ["1", "2", ""]]}
+{"fn": "csv.Decode", "args": [","], "ok": [["", ""]]}
+{"fn": "csv.Decode", "args": [",,\n,,"], "ok": [["", "", ""], ["", "", ""]]}
+{"fn": "csv.Decode", "args": ["a\rb,c"], "ok": [["a\rb", "c"]]}
+{"fn": "csv.Decode", "args": ["a,b\r"], "ok": [["a", "b"]]}
+{"fn": "csv.Decode", "args": ["\"a,b\""], "ok": [["a,b"]]}
+{"fn": "csv.Decode", "args": ["\"\""], "ok": [[""]]}
+{"fn": "csv.Decode", "args": ["\"\",\"\""], "ok": [["", ""]]}
+{"fn": "csv.Decode", "args": ["x\n\"a\nb\n\"c"], "err": "record on line 2; parse error on line 4, column 1: extraneous or missing \" in quoted-field"}
+{"fn": "csv.Decode", "args": ["a,b\nc,d,e\n"], "err": "record on line 2: wrong number of fields"}
+{"fn": "csv.Decode", "args": ["\"a\"\"\n\"\"b\""], "ok": [["a\"\n\"b"]]}
+{"fn": "csv.Decode", "args": ["a;b"], "ok": [["a;b"]]}
+{"fn": "csv.Decode", "args": ["\"a\"\r\n\"b\""], "ok": [["a"], ["b"]]}
+{"fn": "csv.Decode", "args": ["a,b\n\"c\nd\"x"], "err": "record on line 2; parse error on line 3, column 2: extraneous or missing \" in quoted-field"}
+{"fn": "csv.Decode", "args": ["a\n\"b\nc\"\n\"d"], "err": "parse error on line 4, column 3: extraneous or missing \" in quoted-field"}
+{"fn": "csv.Decode", "args": ["é,ü\nß,\"ö\""], "ok": [["é", "ü"], ["ß", "ö"]]}
+{"fn": "csv.Decode", "args": ["\"a\" ,b"], "err": "parse error on line 1, column 3: extraneous or missing \" in quoted-field"}
+{"fn": "csv.Decode", "args": ["a, \"b\""], "err": "parse error on line 1, column 4: bare \" in non-quoted-field"}
+{"fn": "csv.Decode", "args": ["\n,,bb \r"], "ok": [["", "", "bb "]]}
+{"fn": "csv.Decode", "args": [""], "ok": []}
+{"fn": "csv.Decode", "args": ["\n\"\na,"], "err": "record on line 2; parse error on line 3, column 3: extraneous or missing \" in quoted-field"}
+{"fn": "csv.Decode", "args": ["\n\ra\r\"b\r\""], "err": "parse error on line 2, column 4: bare \" in non-quoted-field"}
+{"fn": "csv.Decode", "args": ["bbbaab"], "ok": [["bbbaab"]]}
+{"fn": "csv.Decode", "args": [" \na \r\" \r"], "err": "parse error on line 2, column 4: bare \" in non-quoted-field"}
+{"fn": "csv.Decode", "args": [","], "ok": [["", ""]]}
+{"fn": "csv.Decode", "args": ["\rb\r"], "ok": [["\rb"]]}
+{"fn": "csv.Decode", "args": ["a ,b\","], "err": "parse error on line 1, column 5: bare \" in non-quoted-field"}
+{"fn": "csv.Decode", "args": [" ab\ra"], "ok": [[" ab\ra"]]}
+{"fn": "csv.Decode", "args": ["a\" \"ba"], "err": "parse error on line 1, column 2: bare \" in non-quoted-field"}
+{"fn": "csv.Decode", "args": ["\"\r "], "err": "parse error on line 1, column 4: extraneous or missing \" in quoted-field"}
+{"fn": "csv.Decode", "args": ["\n"], "ok": []}
+{"fn": "csv.Decode", "args": [""], "ok": []}
+{"fn": "csv.Decode", "args": [" "], "ok": [[" "]]}
+{"fn": "csv.Decode", "args": ["b b,aab\na"], "err": "record on line 2: wrong number of fields"}
+{"fn": "csv.Decode", "args": ["a\n\"\nb\"a\""], "err": "record on line 2; parse error on line 3, column 2: extraneous or missing \" in quoted-field"}
+{"fn": "csv.Decode", "args": ["\r a"], "ok": [["\r a"]]}
+{"fn": "csv.Decode", "args": ["bb\n\raa,\n\r"], "err": "record on line 2: wrong number of fields"}
+{"fn": "csv.Decode", "args": [" b\r,\r\naa "], "err": "record on line 2: wrong number of fields"}
+{"fn": "csv.Decode", "args": ["bb\n\na\r"], "ok": [["bb"], ["a"]]}
+{"fn": "csv.Decode", "args": [" \r\n\n\n"], "ok": [[" "]]}
+{"fn": "csv.Decode", "args": [" "], "ok": [[" "]]}
+{"fn": "csv.Decode", "args": ["a \n,\""], "err": "parse error on line 2, column 3: extraneous or missing \" in quoted-field"}
+{"fn": "csv.Decode", "args": ["\"b\n"], "err": "parse error on line 1, column 4: extraneous or missing \" in quoted-field"}
+{"fn": "csv.Decode", "args": [""], "ok": []}
+{"fn": "csv.Decode", "args": [" \n,a\"a"], "err": "parse error on line 2, column 3: bare \" in non-quoted-field"}
+{"fn": "csv.Decode", "args": ["b\","], "err": "parse error on line 1, column 2: bare \" in non-quoted-field"}
+{"fn": "csv.Decode", "args": [" a,\r,"], "ok": [[" a", "\r", ""]]}
+{"fn": "csv.Decode", "args": ["\n"], "ok": []}
+{"fn": "csv.Decode", "args": [""], "ok": []}
+{"fn": "csv.Decode", "args": [""], "ok": []}
+{"fn": "csv.Decode", "args": [" \n \"\","], "err": "parse error on line 2, column 2: bare \" in non-quoted-field"}
+{"fn": "csv.Decode", "args": ["\n\ra"], "ok": [["\ra"]]}
+{"fn": "csv.Decode", "args": ["\rba \"\n"], "err": "parse error on line 1, column 5: bare \" in non-quoted-field"}
+{"fn": "csv.Decode", "args": [" \n,b\r"], "err": "record on line 2: wrong number of fields"}
+{"fn": "csv.Decode", "args": ["b\r ,"], "ok": [["b\r ", ""]]}
+{"fn": "csv.Decode", "args": [""], "ok": []}
+{"fn": "csv.Decode", "args": [""], "ok": []}
+{"fn": "csv.Decode", "args": [",b"], "ok": [["", "b"]]}
+{"fn": "csv.Decode", "args": ["\n"], "ok": []}
+{"fn": "csv.Decode", "args": ["aa"], "ok": [["aa"]]}
+{"fn": "csv.Decode", "args": [""], "ok": []}
+{"fn": "csv.Decode", "args": ["b \",\na "], "err": "parse error on line 1, column 3: bare \" in non-quoted-field"}
+{"fn": "csv.Decode", "args": [",b\"\n,"], "err": "parse error on line 1, column 3: bare \" in non-quoted-field"}
+{"fn": "csv.Decode", "args": ["a\r"], "ok": [["a"]]}
+{"fn": "csv.Decode", "args": [",\raa\"\"b\r"], "err": "parse error on line 1, column 5: bare \" in non-quoted-field"}
+{"fn": "csv.Decode", "args": ["  \"\n b\r\r"], "err": "parse error on line 1, column 3: bare \" in non-quoted-field"}
+{"fn": "csv.Decode", "args": [" \n\n\""], "err": "parse error on line 3, column 2: extraneous or missing \" in quoted-field"}
+{"fn": "csv.Decode", "args": ["aa,\nb"], "err": "record on line 2: wrong number of fields"}
+{"fn": "csv.Decode", "args": [" \r"], "ok": [[" "]]}
+{"fn": "csv.Decode", "args": ["b"], "ok": [["b"]]}
+{"fn": "csv.Decode", "args": [" ab"], "ok": [[" ab"]]}
+{"fn": "csv.Decode", "args": ["\"\""], "ok": [[""]]}
+{"fn": "csv.Decode", "args": ["\n\n\"ab\n\"\n,"], "err": "record on line 5: wrong number of fields"}
+{"fn": "csv.Decode", "args": ["a\ra\n\n\"\n,"], "err": "record on line 3; parse error on line 4, column 2: extraneous or missing \" in quoted-field"}
+{"fn": "csv.Decode", "args": ["\n\n\r a\r\n\n"], "ok": [["\r a"]]}
+{"fn": "csv.Decode", "args": ["a\rb\r"], "ok": [["a\rb"]]}
+{"fn": "csv.Decode", "args": ["aa"], "ok": [["aa"]]}
+{"fn": "csv.Decode", "args": ["\"a\"\r\ra\r"], "err": "parse error on line 1, column 3: extraneous or missing \" in quoted-field"}
+{"fn": "csv.Decode", "args": ["a,b\"b, \r\n"], "err": "parse error on line 1, column 4: bare \" in non-quoted-field"}
+{"fn": "csv.Decode", "args": ["\"ba\n\na\na\r"], "err": "record on line 1; parse error on line 4, column 2: extraneous or missing \" in quoted-field"}
+{"fn": "csv.Decode", "args": ["\"\naaba"], "err": "record on line 1; parse error on line 2, column 5: extraneous or missing \" in quoted-field"}
+{"fn": "csv.Decode", "args": [" baaa,\n\"\n"], "err": "parse error on line 2, column 3: extraneous or missing \" in quoted-field"}
+{"fn": "csv.Decode", "args": ["\"a\r a,a "], "err": "parse error on line 1, column 9: extraneous or missing \" in quoted-field"}
+{"fn": "csv.Decode", "args": ["a\"\"\nb"], "err": "parse error on line 1, column 2: bare \" in non-quoted-field"}
+{"fn": "csv.Decode", "args": ["\" ba,\r"], "err": "parse error on line 1, column 6: extraneous or missing \" in quoted-field"}
+{"fn": "csv.Decode", "args": ["\" b"], "err": "parse error on line 1, column 4: extraneous or missing \" in quoted-field"}
+{"fn": "csv.Decode", "args": ["baa"], "ok": [["baa"]]}
+{"fn": "csv.Decode", "args": [""], "ok": []}
+{"fn": "csv.Decode", "args": ["a"], "ok": [["a"]]}
+{"fn": "csv.Decode", "args": ["a,a\ra\"\r\nb,"], "err": "parse error on line 1, column 6: bare \" in non-quoted-field"}
+{"fn": "csv.Decode", "args": ["aba, \n\rba\""], "err": "parse error on line 2, column 4: bare \" in non-quoted-field"}
+{"fn": "csv.Decode", "args": ["\naa\n"], "ok": [["aa"]]}
+{"fn": "csv.Decode", "args": ["a,\" ,\n"], "err": "parse error on line 1, column 7: extraneous or missing \" in quoted-field"}
+{"fn": "csv.Decode", "args": ["\ra\r"], "ok": [["\ra"]]}
+{"fn": "csv.Decode", "args": ["b,a "], "ok": [["b", "a "]]}
+{"fn": "csv.Decode", "args": [", "], "ok": [["", " "]]}
+{"fn": "csv.Decode", "args": ["a, aa,"], "ok": [["a", " aa", ""]]}
+{"fn": "csv.Decode", "args": ["b\"\n,\"\n,"], "err": "parse error on line 1, column 2: bare \" in non-quoted-field"}
+{"fn": "csv.Decode", "args": ["\"ba,,\""], "ok": [["ba,,"]]}
+{"fn": "csv.Decode", "args": ["\n\n\"\"\"b,"], "err": "parse error on line 3, column 6: extraneous or missing \" in quoted-field"}
+{"fn": "csv.Decode", "args": ["a,ab,\n"], "ok": [["a", "ab", ""]]}
+{"fn": "csv.Decode", "args": [""], "ok": []}
+{"fn": "csv.Decode", "args": ["b\r,"], "ok": [["b\r", ""]]}
+{"fn": "csv.Decode", "args": ["b\ra,\"\n\n \r\r"], "err": "record on line 1; parse error on line 3, column 3: extraneous or missing \" in quoted-field"}
+{"fn": "csv.Decode", "args": ["b\r\n ,a"], "err": "record on line 2: wrong number of fields"}
+{"fn": "csv.Decode", "args": [""], "ok": []}
+{"fn": "csv.Decode", "args": ["\n\"\"b \r,   "], "err": "parse error on line 2, column 2: extraneous or missing \" in quoted-field"}
+{"fn": "csv.Decode", "args": ["\na\"\ra,\nb"], "err": "parse error on line 2, column 2: bare \" in non-quoted-field"}
+{"fn": "csv.Decode", "args": ["b"], "ok": [["b"]]}
+{"fn": "csv.Decode", "args": [""], "ok": []}
+{"fn": "csv.Decode", "args": ["aab,b"], "ok": [["aab", "b"]]}
+{"fn": "csv.Decode", "args": ["\n"], "ok": []}
+{"fn": "csv.Decode", "args": ["\r \"\"\n\n"], "err": "parse error on line 1, column 3: bare \" in non-quoted-field"}
+{"fn": "csv.Decode", "args": ["\n\r"], "ok": []}
+{"fn": "csv.Decode", "args": [",,b,\""], "err": "parse error on line 1, column 6: extraneous or missing \" in quoted-field"}
+{"fn": "csv.Decode", "args": ["b \n  b\nba"], "ok": [["b "], ["  b"], ["ba"]]}
+{"fn": "csv.Decode", "args": ["\ra,\""], "err": "parse error on line 1, column 5: extraneous or missing \" in quoted-field"}
+{"fn": "csv.Decode", "args": ["  \r\" a,,"], "err": "parse error on line 1, column 4: bare \" in non-quoted-field"}
+{"fn": "csv.Decode", "args": ["\n\""], "err": "parse error on line 2, column 2: extraneous or missing \" in quoted-field"}
+{"fn": "csv.Decode", "args": ["\rbb,b\r\r"], "ok": [["\rbb", "b\r"]]}
+{"fn": "csv.Decode", "args": ["\r\na\n,"], "err": "record on line 3: wrong number of fields"}
+{"fn": "csv.Decode", "args": ["a\nb\n "], "ok": [["a"], ["b"], [" "]]}
+{"fn": "csv.Decode", "args": [" a\"b,b\r\nb\""], "err": "parse error on line 1, column 3: bare \" in non-quoted-field"}
+{"fn": "csv.Decode", "args": ["\nb "], "ok": [["b "]]}
+{"fn": "csv.Decode", "args": ["\n\"a \na \r,\""], "ok": [["a \na \r,"]]}
+{"fn": "csv.Decode", "args": ["a,  \""], "err": "parse error on line 1, column 5: bare \" in non-quoted-field"}
+{"fn": "csv.Decode", "args": ["\"\r\rb\nab"], "err": "record on line 1; parse error on line 2, column 3: extraneous or missing \" in quoted-field"}
+{"fn": "csv.Decode", "args": ["a,,b \"\nb "], "err": "parse error on line 1, column 6: bare \" in non-quoted-field"}
+{"fn": "csv.Decode", "args": ["a\r\n,\rbba"], "err": "record on line 2: wrong number of fields"}
+{"fn": "csv.Decode", "args": [""], "ok": []}
+{"fn": "csv.Decode", "args": ["\nb\r ,,\rb,"], "ok": [["b\r ", "", "\rb", ""]]}
+{"fn": "csv.Decode", "args": ["\"aa\""], "ok": [["aa"]]}
+{"fn": "csv.Decode", "args": ["\"\"\r"], "ok": [[""]]}
+{"fn": "csv.Decode", "args": [""], "ok": []}
+{"fn": "csv.Decode", "args": ["b b\n\r"], "ok": [["b b"]]}
+{"fn": "csv.Decode", "args": ["\r\r "], "ok": [["\r\r "]]}
+{"fn": "csv.Decode", "args": ["\n\"   \nb "], "err": "record on line 2; parse error on line 3, column 3: extraneous or missing \" in quoted-field"}
+{"fn": "csv.Decode", "args": ["a\"b,\"\""], "err": "parse error on line 1, column 2: bare \" in non-quoted-field"}
+{"fn": "csv.Decode", "args": [{"b": "612c620a632c64"}], "ok": [["a", "b"], ["c", "d"]]}
+{"fn": "csv.Encode", "args": [{"cue": "[]"}], "ok": ""}
+{"fn": "csv.Encode", "args": [{"cue": "[[]]"}], "ok": "\n"}
+{"fn": "csv.Encode", "args": [{"cue": "[[\"a\", \"b\"], [\"c\"]]"}], "ok": "a,b\nc\n"}
+{"fn": "csv.Encode", "args": [{"cue": "[[\"a,b\", \"c\\\"d\", \"e\\nf\", \"g\\rh\"]]"}], "ok": "\"a,b\",\"c\"\"d\",\"e\nf\",\"g\rh\"\n"}
+{"fn": "csv.Encode", "args": [{"cue": "[[\" a\", \"\\tb\", \"\\\\.\", \"\", \"x \"]]"}], "ok": "\" a\",\"\tb\",\"\\.\",,x \n"}
+{"fn": "csv.Encode", "args": [{"cue": "[[\" x\", \" y\", \"　z\", \"w\"]]"}], "ok": "\" x\",\" y\",\"　z\",\"w\"\n"}
+{"fn": "csv.Encode", "args": [{"cue": "[[1, 2.5, true, null]]"}], "ok": "1,2.5,true,null\n"}
+{"fn": "csv.Encode", "args": [{"cue": "[[[1, 2], {\"a\": 1}]]"}], "ok": "\"[1,2]\",\"{\"\"a\"\":1}\"\n"}
+{"fn": "csv.Encode", "args": [{"cue": "[[\"\", \"\"], [\"\"]]"}], "ok": ",\n\n"}
+{"fn": "csv.Encode", "args": [{"cue": "[[\"é\", \"a\\\"\\\"b\"]]"}], "ok": "é,\"a\"\"\"\"b\"\n"}

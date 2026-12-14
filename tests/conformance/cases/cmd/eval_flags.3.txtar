@@ -1,0 +1,35 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/eval_flags.txtar
+cmd: export
+arg: test.json
+arg: vector.cue
+arg: -d
+arg: #D2
+-- in/test.json --
+{
+  "X": 1,
+  "Y": 2,
+  "Z": 3
+}
+-- in/vector.cue --
+package Vector
+
+#D2: {
+    X: float
+    Y: float
+}
+
+#D3: {
+    X: float
+    Y: float
+    Z: float
+}
+
+-- expect/error --
+X: conflicting values 1 and float (mismatched types int and float):
+    ./test.json:2:8
+    ./vector.cue:4:8
+Y: conflicting values 2 and float (mismatched types int and float):
+    ./test.json:3:8
+    ./vector.cue:5:8
+Z: field not allowed:
+    ./test.json:4:4

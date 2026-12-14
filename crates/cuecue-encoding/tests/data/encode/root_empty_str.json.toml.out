@@ -1,0 +1,2 @@
+exit 1
+toml: cannot encode a string as a document root

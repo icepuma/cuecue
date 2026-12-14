@@ -1,0 +1,26 @@
+# source: cue-src/testdata/disjunctions/issue4453.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+t1: {
+	out: (int | {d: d}) & (int | {}) & (int | {}) @test(eq, int | {d: _})
+}
+t2: {
+	i1: [null | {b: int, c: b}]
+	i2: [null | {b: int, c: b}]
+	i3: [null | {b: int, c: b}]
+	out: i1 & i2 & i3 @test(eq, [null | {b: int, c: int}])
+}
+-- expect/error --
+t1.out: incomplete value int | {d:_}:
+    ./in.cue:2:7
+t2.i1.0: incomplete value null | {b:int,c:int}:
+    ./in.cue:5:7
+t2.i2.0: incomplete value null | {b:int,c:int}:
+    ./in.cue:6:7
+t2.i3.0: incomplete value null | {b:int,c:int}:
+    ./in.cue:7:7
+t2.out.0: incomplete value null | {b:int,c:int}:
+    ./in.cue:5:7
+    ./in.cue:6:7
+    ./in.cue:7:7

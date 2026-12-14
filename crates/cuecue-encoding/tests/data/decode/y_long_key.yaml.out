@@ -1,0 +1,2 @@
+exit 1
+y_long_key.yaml: mapping values are not allowed in this context

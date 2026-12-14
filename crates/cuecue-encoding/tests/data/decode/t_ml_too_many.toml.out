@@ -1,0 +1,3 @@
+exit 1
+too many quotes at the end of a multiline basic string:
+    ./t_ml_too_many.toml:1:9

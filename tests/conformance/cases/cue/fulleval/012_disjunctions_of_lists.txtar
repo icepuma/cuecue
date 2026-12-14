@@ -1,0 +1,15 @@
+# source: cue-src/testdata/fulleval/012_disjunctions_of_lists.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+l: *[int, int] | [string, string]
+
+t1: {
+	l & ["c", "d"]
+	@test(eq, ["c", "d"])
+}
+-- expect/error --
+l.0: incomplete value int:
+    ./in.cue:1:6
+l.1: incomplete value int:
+    ./in.cue:1:11

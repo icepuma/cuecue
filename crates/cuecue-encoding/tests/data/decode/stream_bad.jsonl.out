@@ -1,0 +1,3 @@
+exit 1
+invalid JSON: invalid character '}' looking for beginning of value:
+    ./stream_bad.jsonl:2:6

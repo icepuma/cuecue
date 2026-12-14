@@ -1,0 +1,229 @@
+# source: cue-src/pkg/encoding/openapi/testdata/gen.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+import (
+	"encoding/json"
+	"encoding/openapi"
+)
+
+// Basic schema marshaling test
+basic: {
+	config: openapi.#Config & {
+		version: "3.0.0"
+		info: {
+			title:   "Test API"
+			version: "1.0.0"
+		}
+	}
+	schema: {
+		// A User is a person identified by their name and age.
+		#User: {
+			name: string
+			age:  int
+		}
+	}
+	result: json.Indent(openapi.MarshalSchema(config, schema), "", "  ")
+}
+
+// Self-contained schema test
+selfContained: {
+	config: openapi.#Config & {
+		version: "3.0.0"
+		info: {
+			title:   "Test API"
+			version: "1.0.0"
+		}
+		selfContained: true
+	}
+	schema: {
+		#Person: {
+			name:    string
+			address: #Address
+		}
+		#Address: {
+			street: string
+			city:   string
+		}
+	}
+	result: json.Indent(openapi.MarshalSchema(config, schema), "", "  ")
+}
+
+// Expand references test
+expandReferences: {
+	config: openapi.#Config & {
+		version: "3.0.0"
+		info: {
+			title:   "Test API"
+			version: "1.0.0"
+		}
+		expandReferences: true
+	}
+	schema: {
+		#Product: {
+			id:          int
+			name:        string
+			category:    #Category
+			subcategory: #Category
+		}
+		#Category: {
+			name: string
+			id:   int
+		}
+	}
+	result: json.Indent(openapi.MarshalSchema(config, schema), "", "  ")
+}
+
+// Test with constraints and validation
+constraints: {
+	config: openapi.#Config & {
+		version: "3.0.0"
+		info: {
+			title:   "Validation API"
+			version: "1.0.0"
+		}
+	}
+	schema: {
+		#User: {
+			name:  string & len(_) > 0
+			age:   int & >=0 & <=120
+			email: string & =~"^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$"
+		}
+	}
+	result: json.Indent(openapi.MarshalSchema(config, schema), "", "  ")
+}
+
+// Test with optional and required fields
+optional: {
+	config: openapi.#Config & {
+		version: "3.0.0"
+		info: {
+			title:   "Optional Fields API"
+			version: "1.0.0"
+		}
+	}
+	schema: {
+		#User: {
+			name!:     string
+			age?:      int
+			email?:    string
+			metadata?: {...}
+		}
+	}
+	result: json.Indent(openapi.MarshalSchema(config, schema), "", "  ")
+}
+
+// Test with arrays and objects
+collections: {
+	config: openapi.#Config & {
+		version: "3.0.0"
+		info: {
+			title:   "Collections API"
+			version: "1.0.0"
+		}
+	}
+	schema: {
+		#UserList: {
+			users: [...#User]
+			total: int
+		}
+		#User: {
+			id:   int
+			name: string
+			tags: [...string]
+		}
+	}
+	result: json.Indent(openapi.MarshalSchema(config, schema), "", "  ")
+}
+
+// Test with enums and unions
+enums: {
+	config: openapi.#Config & {
+		version: "3.0.0"
+		info: {
+			title:   "Enums API"
+			version: "1.0.0"
+		}
+	}
+	schema: {
+		#Status: "active" | "inactive" | "pending"
+		#Priority: 1 | 2 | 3
+		#Task: {
+			id:       int
+			status:   #Status
+			priority: #Priority
+		}
+	}
+	result: json.Indent(openapi.MarshalSchema(config, schema), "", "  ")
+}
+
+// Test error handling - invalid version
+invalidVersion: {
+	config: openapi.#Config & {
+		version: "invalid.version"
+		info: {
+			title:   "Test API"
+			version: "1.0.0"
+		}
+	}
+	schema: {
+		#User: {
+			name: string
+		}
+	}
+	result: json.Indent(openapi.MarshalSchema(config, schema), "", "  ")
+}
+
+// Test minimal config
+minimal: {
+	config: openapi.#Config & {
+		version: "3.0.0"
+		info: {
+			title:   "Minimal API"
+			version: "1.0"
+		}
+	}
+	schema: {
+		#Simple: {
+			value: string
+		}
+	}
+	result: json.Indent(openapi.MarshalSchema(config, schema), "", "  ")
+}
+
+// Test with nested structures
+nested: {
+	config: openapi.#Config & {
+		version: "3.0.0"
+		info: {
+			title:   "Nested API"
+			version: "1.0.0"
+		}
+	}
+	schema: {
+		#Company: {
+			name: string
+			departments: [...#Department]
+		}
+		#Department: {
+			name: string
+			manager: #Employee
+			employees: [...#Employee]
+		}
+		#Employee: {
+			id:       int
+			name:     string
+			position: string
+		}
+	}
+	result: json.Indent(openapi.MarshalSchema(config, schema), "", "  ")
+}
+-- expect/error --
+invalidVersion.config.version: conflicting values "3.0.0" and "invalid.version":
+    ./in.cue:158:10
+    ./in.cue:159:12
+    encoding/openapi:6:20
+constraints.result: error in call to encoding/openapi.MarshalSchema: error in call to len: incomplete argument _ (type _):
+    ./in.cue:89:22
+    ./in.cue:84:20
+    ./in.cue:84:24

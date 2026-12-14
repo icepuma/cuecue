@@ -1,0 +1,13 @@
+# source: cue-src/testdata/references/labelstop.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+{[string]~(X,_): baz: X}
+bar: {}
+@test(eq, {bar: baz: "bar"})
+-- expect/export.json --
+{
+    "bar": {
+        "baz": "bar"
+    }
+}

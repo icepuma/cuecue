@@ -1,0 +1,40 @@
+# source: cue-src/testdata/comprehensions/issue436.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+#a: {
+	val:    string
+	result: string
+	@test(closed)
+}
+
+a: #a & {
+	val:    *"default" | string
+	result: *"not-matched" | string
+	if (val == "match") {
+		result: "matched"
+	}
+} @test(eq, {val: *"default" | string, result: *"not-matched" | string}) @test(closed)
+
+match: a & {
+	val: "match"
+} @test(eq, {val: "match", result: "matched"}) @test(closed)
+
+not: a & {
+	val: "other"
+} @test(eq, {val: "other", result: *"not-matched" | string}) @test(closed)
+-- expect/export.json --
+{
+    "a": {
+        "val": "default",
+        "result": "not-matched"
+    },
+    "match": {
+        "val": "match",
+        "result": "matched"
+    },
+    "not": {
+        "val": "other",
+        "result": "not-matched"
+    }
+}

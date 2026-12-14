@@ -1,0 +1,3 @@
+exit 1
+invalid JSON: invalid escape sequence `\u12g4` in string:
+    ./bad_u_escape.json:1:7

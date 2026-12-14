@@ -1,0 +1,4 @@
+exit 1
+a: conflicting values 2 and 1:
+    ./y_stream_conflict.yaml:1:4
+    ./y_stream_conflict.yaml:3:4

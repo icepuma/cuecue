@@ -1,0 +1,47 @@
+# source: cue-src/testdata/cycle/issue4244.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+import "strings"
+
+#schema: {
+	let splits = strings.Split(id, "_never_")
+	let prefix = splits[0]
+
+	#ID:    =~"^\(prefix)$" @test(err, code=incomplete, contains="invalid interpolation", pos=[0:12, -3:2, -2:22])
+	#SubID: =~"^\(prefix):sub$" @test(err, code=incomplete, contains="invalid interpolation", pos=[0:12, -4:2, -3:22])
+
+	id:    #ID @test(err, code=incomplete, contains="invalid interpolation", pos=[-3:12, -6:2, -5:22])
+	subid: #SubID @test(err, code=incomplete, contains="invalid interpolation", pos=[-3:12, -7:2, -6:22])
+}
+
+case1: #schema & {
+	id:    "foo"
+	subid: "foo:sub"
+} @test(eq, {
+	id: "foo"
+	subid: "foo:sub"
+	#ID: =~"^foo$"
+	#SubID: =~"^foo:sub$"
+})
+
+case2: #schema & {
+	subid: "foo:sub"
+	id:    "foo"
+} @test(eq, {
+	subid: "foo:sub"
+	id: "foo"
+	#ID: =~"^foo$"
+	#SubID: =~"^foo:sub$"
+})
+-- expect/export.json --
+{
+    "case1": {
+        "id": "foo",
+        "subid": "foo:sub"
+    },
+    "case2": {
+        "id": "foo",
+        "subid": "foo:sub"
+    }
+}

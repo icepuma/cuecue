@@ -1,0 +1,25 @@
+exit 0
+{
+    "foo": [
+        {
+            "bar": "foo.0.bar"
+        },
+        {
+            "bar": "foo.1.bar"
+        },
+        {
+            "bar": "foo.2.bar",
+            "nested": [
+                {
+                    "bar": "foo.2.nested.0.bar"
+                },
+                {
+                    "bar": "foo.2.nested.1.bar"
+                },
+                {
+                    "bar": "foo.2.nested.2.bar"
+                }
+            ]
+        }
+    ]
+}

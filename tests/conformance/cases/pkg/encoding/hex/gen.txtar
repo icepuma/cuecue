@@ -1,0 +1,13 @@
+# source: cue-src/pkg/encoding/hex/testdata/gen.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+import "encoding/hex"
+
+t1: hex.Encode("foo")
+t2: hex.Decode(hex.Encode("foo"))
+t3: hex.Decode("foo")
+t4: hex.Dump('foo')
+-- expect/error --
+t3: error in call to encoding/hex.Decode: encoding/hex: invalid byte: U+006F 'o':
+    ./in.cue:5:5

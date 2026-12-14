@@ -1,0 +1,27 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/export_err.txtar
+cmd: export
+arg: ./exporterr
+-- in/repeated.cue --
+info: {
+    title: "test title"
+}
+
+info: {
+    title: "test title 2"
+}
+-- in/exporterr/export_err.cue --
+package exporterr
+
+a: b: [0, 1, {c: int}, 3]
+
+// Issue #553
+b: c: "hello"
+out: "d is \(b.d)"
+-- in/exporterr/cue.mod/module.cue --
+-- expect/error --
+a.b.2.c: incomplete value int:
+    ./exporterr/export_err.cue:3:18
+out: invalid interpolation: undefined field: d:
+    ./exporterr/export_err.cue:7:6
+    ./exporterr/export_err.cue:6:1
+    ./exporterr/export_err.cue:7:16

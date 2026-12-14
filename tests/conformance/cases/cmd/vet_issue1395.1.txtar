@@ -1,0 +1,44 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/vet_issue1395.txtar
+cmd: export
+arg: openapi.cue
+-- in/openapi.cue --
+package contracts
+
+new: cloud: components: schemas: OnboardingResponse: cloudschemas.OnboardingResponse
+
+cloudschemas: OnboardingResponse: properties: bucket: *commonschemas.Bucket.#Ref | commonschemas.Bucket
+
+old: cloud: components: schemas: OnboardingResponse: properties: bucket: properties: retentionRules: {
+	items: type: "object"
+}
+
+commonschemas: Bucket: {
+	#Ref: $ref:                 "x"
+	properties: retentionRules: commonschemas.RetentionRules
+}
+
+commonschemas: RetentionRules: {
+	#Ref: $ref:  "y"
+	items: $ref: "foo"
+}
+
+#New: new
+#Old: old
+
+#Both: #Old & #New
+-- in/vet-stderr.golden --
+#Both.cloud.components.schemas.OnboardingResponse.properties.bucket: 3 errors in empty disjunction:
+#Both.cloud.components.schemas.OnboardingResponse.properties.bucket.properties: field not allowed:
+    ./openapi.cue:7:74
+#Both.cloud.components.schemas.OnboardingResponse.properties.bucket.properties.retentionRules.items.$ref: field not allowed:
+    ./openapi.cue:18:9
+#Both.cloud.components.schemas.OnboardingResponse.properties.bucket.properties.retentionRules.items.type: field not allowed:
+    ./openapi.cue:8:9
+-- expect/error --
+#Both.cloud.components.schemas.OnboardingResponse.properties.bucket: 3 errors in empty disjunction:
+#Both.cloud.components.schemas.OnboardingResponse.properties.bucket.properties: field not allowed:
+    ./openapi.cue:7:74
+#Both.cloud.components.schemas.OnboardingResponse.properties.bucket.properties.retentionRules.items.$ref: field not allowed:
+    ./openapi.cue:18:9
+#Both.cloud.components.schemas.OnboardingResponse.properties.bucket.properties.retentionRules.items.type: field not allowed:
+    ./openapi.cue:8:9

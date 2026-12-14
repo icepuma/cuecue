@@ -1,0 +1,67 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/eval_resolve.txtar
+cmd: export
+arg: anon.cue
+arg: check.cue
+-- in/data.yaml --
+nodes:
+- name: foo
+  childs:
+  - bar
+  - baz
+
+- name: bar
+  parent: foo
+
+- name: baz
+  parent: foo
+
+-- in/none.cue --
+nodes: [{
+    name: "foo"
+    childs: ["bar", "baz"]
+}, {
+    name:   "bar"
+    parent: "foo"
+}, {
+    name:   "baz"
+    parent: "foo"
+}]
+
+-- in/anon.cue --
+// This is an explicitly declared anonymous package.
+package _
+
+nodes: [{
+    name: "foo"
+    childs: ["bar", "baz"]
+}, {
+    name:   "bar"
+    parent: "foo"
+}, {
+    name:   "baz"
+    parent: "foo"
+}]
+
+-- in/package.cue --
+package list
+
+nodes: [{
+    name: "foo"
+    childs: ["bar", "baz"]
+}, {
+    name:   "bar"
+    parent: "foo"
+}, {
+    name:   "baz"
+    parent: "foo"
+}]
+
+-- in/check.cue --
+#map: {for n in nodes {"\(n.name)": n}}
+
+-- in/out-stderr --
+#map: reference "nodes" not found:
+    ./check.cue:1:17
+-- expect/error --
+#map: reference "nodes" not found:
+    ./check.cue:1:17

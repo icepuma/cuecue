@@ -1,0 +1,15 @@
+# source: cue-src/testdata/benchmarks/builtincallspos.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+import (
+	"list"
+	"strings"
+)
+
+r: list.Range(0, 2000, 1)
+out: [for x in r {
+	a: strings.Repeat("ab", 2)
+	b: list.Drop([1, 2, 3], 1)
+	c: strings.SplitN("a,b,c", ",", 2)
+}]

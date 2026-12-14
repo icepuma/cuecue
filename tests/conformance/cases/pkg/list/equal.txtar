@@ -1,0 +1,58 @@
+# cuecue: list.UniqueItems on non-concrete values (adt.Equal with RegularOnly)
+cmd: export
+arg: in.cue
+-- in/in.cue --
+import (
+	"list"
+	"strings"
+)
+
+v1: [>1, >1.0] & list.UniqueItems()
+v2: [strings.MinRunes(1), strings.MinRunes(1.0)] & list.UniqueItems()
+v3: [{a: >1}, {a: >1.0}] & list.UniqueItems()
+v4: [int & >1, >1 & int] & list.UniqueItems()
+v5: [<5 & >1, >1 & <5] & list.UniqueItems()
+v6: [*1 | int, 1] & list.UniqueItems()
+v7: [=~"a" & string, string & =~"a"] & list.UniqueItems()
+v8: [[...int], [...int]] & list.UniqueItems()
+v9: [{a: int, ...}, {a: int}] & list.UniqueItems()
+v10: [_, _] & list.UniqueItems()
+v11: [!=1, !=1.0] & list.UniqueItems()
+v12: [{#a: 1, 5}, {#a: 2, 5}] & list.UniqueItems()
+-- expect/error --
+v1: invalid value [>1,>1.0] (does not satisfy list.UniqueItems): equal values at position 0 and 1:
+    ./in.cue:6:18
+    ./in.cue:6:5
+v2: invalid value [strings.MinRunes(1),strings.MinRunes(1.0)] (does not satisfy list.UniqueItems): equal values at position 0 and 1:
+    ./in.cue:7:52
+    ./in.cue:7:5
+v3: invalid value [{a:>1},{a:>1.0}] (does not satisfy list.UniqueItems): equal values at position 0 and 1:
+    ./in.cue:8:28
+    ./in.cue:8:5
+v4: invalid value [>1 & int,>1 & int] (does not satisfy list.UniqueItems): equal values at position 0 and 1:
+    ./in.cue:9:28
+    ./in.cue:9:5
+v5: invalid value [>1 & <5,>1 & <5] (does not satisfy list.UniqueItems): equal values at position 0 and 1:
+    ./in.cue:10:26
+    ./in.cue:10:5
+v6: invalid value [*1 | int,1] (does not satisfy list.UniqueItems): equal values at position 0 and 1:
+    ./in.cue:11:21
+    ./in.cue:11:5
+v7: invalid value [=~"a",=~"a"] (does not satisfy list.UniqueItems): equal values at position 0 and 1:
+    ./in.cue:12:40
+    ./in.cue:12:5
+v8: invalid value [[],[]] (does not satisfy list.UniqueItems): equal values at position 0 and 1:
+    ./in.cue:13:28
+    ./in.cue:13:5
+v9: invalid value [{a:int},{a:int}] (does not satisfy list.UniqueItems): equal values at position 0 and 1:
+    ./in.cue:14:33
+    ./in.cue:14:5
+v10: invalid value [_,_] (does not satisfy list.UniqueItems): equal values at position 0 and 1:
+    ./in.cue:15:15
+    ./in.cue:15:6
+v11: invalid value [!=1,!=1.0] (does not satisfy list.UniqueItems): equal values at position 0 and 1:
+    ./in.cue:16:21
+    ./in.cue:16:6
+v12: invalid value [5,5] (does not satisfy list.UniqueItems): equal value (5) at position 0 and 1:
+    ./in.cue:17:33
+    ./in.cue:17:6

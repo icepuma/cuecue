@@ -1,0 +1,66 @@
+#!/usr/bin/env perl
+# The `testcmd` program of cue's TestScript (cmd/cue/cmd/script_test.go, `testCmd`),
+# which `cue cmd` scripts run through tool/exec.
+use strict;
+use warnings;
+use Time::HiRes qw(sleep time);
+
+my $cmd = shift @ARGV // '';
+if ($cmd eq 'concurrent') {
+    # Creates one file and waits for the other to exist: run sequentially, neither of
+    # two such commands succeeds.
+    if (@ARGV != 2) {
+        print STDERR "usage: concurrent to_create to_wait\n\n";
+        exit 1;
+    }
+    my ($create, $wait) = @ARGV;
+    open(my $f, '>', $create) or do { print STDERR "open $create: $!\n"; exit 1 };
+    print $f 'dummy';
+    close $f;
+    for (1 .. 10) {
+        if (-e $wait) {
+            print "wrote $create and found $wait\n";
+            exit 0;
+        }
+        sleep 0.1;
+    }
+    print STDERR "timed out waiting for $wait to exist\n";
+    exit 1;
+} elsif ($cmd eq 'exitcode') {
+    exit($ARGV[0]) if @ARGV;
+    exit 0;
+} elsif ($cmd eq 'sleep_and_print') {
+    if (!@ARGV) {
+        print STDERR "usage: sleep_and_print duration [msg...]\n\n";
+        exit 1;
+    }
+    sleep(duration(shift @ARGV));
+    $| = 1;
+    for my $m (@ARGV) {
+        if ($m eq 'UNIX_MILLI') {
+            printf "%d\n", int(time() * 1000);
+        } else {
+            print "$m\n";
+        }
+    }
+} elsif ($cmd eq 'expand') {
+    # Go's os.ExpandEnv.
+    for my $a (@ARGV) {
+        $a =~ s/\$\{(\w+)\}|\$(\w+)/$ENV{defined $1 ? $1 : $2} \/\/ ''/ge;
+        print "$a\n";
+    }
+} else {
+    print STDERR "unknown command: \"$cmd\"\n\n";
+    exit 1;
+}
+
+# Go's time.ParseDuration for the units the scripts use.
+sub duration {
+    my ($s) = @_;
+    my %unit = (ns => 1e-9, us => 1e-6, ms => 1e-3, s => 1, m => 60, h => 3600);
+    my $t = 0;
+    while ($s =~ /([0-9.]+)(ns|us|ms|s|m|h)/g) {
+        $t += $1 * $unit{$2};
+    }
+    return $t;
+}

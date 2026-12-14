@@ -1,0 +1,2 @@
+exit 1
+mut_123.yaml:1: cannot unmarshal tag "!!flo?at"

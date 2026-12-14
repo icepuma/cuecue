@@ -1,0 +1,14 @@
+# source: https://github.com/cue-lang/cue/issues/4527
+# structural cycle; Go hangs only with CUE_DEBUG=sharing=0
+arg: in.cue
+-- in/in.cue --
+package p
+
+X: {
+	input: a: _
+	output: input.a
+}
+root: {
+	a:  _a.output
+	_a: X & {input: root}
+}

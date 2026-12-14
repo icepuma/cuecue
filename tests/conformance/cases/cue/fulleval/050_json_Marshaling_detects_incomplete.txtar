@@ -1,0 +1,24 @@
+# source: cue-src/testdata/fulleval/050_json_Marshaling_detects_incomplete.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+import "encoding/json"
+
+a: json.Marshal({a: string}) @test(err, code=incomplete)
+
+foo: {
+	a: 3     @test(eq, 3)
+	b: foo.c @test(err, code=incomplete)
+}
+b: json.Marshal(foo) @test(err, code=incomplete)
+-- expect/error --
+a: error in call to encoding/json.Marshal: cannot convert incomplete value "string" to JSON:
+    ./in.cue:3:4
+    ./in.cue:3:21
+foo.b: undefined field: c:
+    ./in.cue:7:9
+    ./in.cue:5:1
+b: error in call to encoding/json.Marshal: undefined field: c:
+    ./in.cue:9:4
+    ./in.cue:5:1
+    ./in.cue:7:9

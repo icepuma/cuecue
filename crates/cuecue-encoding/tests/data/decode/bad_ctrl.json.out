@@ -1,0 +1,3 @@
+exit 1
+invalid JSON: invalid character '\t' in string:
+    ./bad_ctrl.json:1:3

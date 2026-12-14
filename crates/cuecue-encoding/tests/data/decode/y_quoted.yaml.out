@@ -1,0 +1,6 @@
+exit 0
+{
+    "a": "it's",
+    "b": "tab\tnl\nuniéA😀",
+    "c": "line folded"
+}

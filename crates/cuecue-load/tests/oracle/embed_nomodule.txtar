@@ -1,0 +1,10 @@
+args: .
+-- a.cue --
+@extern(embed)
+package a
+g: _ @embed(file="a.json")
+-- a.json --
+{}
+-- expect --
+error:
+cannot embed files when not in a module

@@ -1,0 +1,2 @@
+exit 1
+y_recursive_anchor.yaml:1: anchor "x" value contains itself

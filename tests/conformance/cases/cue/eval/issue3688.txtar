@@ -1,0 +1,69 @@
+# source: cue-src/testdata/eval/issue3688.txtar
+cmd: export
+-- in/x.cue --
+package x
+
+#TypeA: string | {foo: int}
+
+#fun1: {
+	_in: #TypeA
+	out: [
+		// either `in` is a string
+		if (_in & string) != _|_ {
+			_in
+		},
+		// or `in` is has field `foo`
+		if _in.foo != _|_ {
+			"foo"
+		},
+		"impossible", // in & #TypeA != _|_ !!
+	][0]
+}
+
+examples: [string]: {
+	in: _
+	res: (#fun1 & {_in: in, _}).out
+}
+
+examples: eg1: {
+	in: "test"
+	@test(eq, {in: "test", res: "test"})
+}
+examples: eg2: {
+	in: {
+		foo: 5
+	}
+	@test(eq, {in: {foo: 5}, res: "foo"})
+}
+examples: eg3: {
+	in: {
+		foo: 5
+		bar: "test"
+	}
+	@test(eq, {
+		in: {foo: 5, bar: "test"}
+		res: "impossible"
+	})
+}
+-- expect/export.json --
+{
+    "examples": {
+        "eg1": {
+            "in": "test",
+            "res": "test"
+        },
+        "eg2": {
+            "in": {
+                "foo": 5
+            },
+            "res": "foo"
+        },
+        "eg3": {
+            "in": {
+                "foo": 5,
+                "bar": "test"
+            },
+            "res": "impossible"
+        }
+    }
+}

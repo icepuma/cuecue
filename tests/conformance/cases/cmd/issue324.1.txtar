@@ -1,0 +1,18 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/issue324.txtar
+cmd: export
+arg: foo.cue
+-- in/foo.cue --
+import "encoding/yaml"
+
+x: string
+a: b: c: *["\(x)"] | _
+d: yaml.Marshal(a.b)
+
+-- expect/error --
+a.b.c: incomplete value _:
+    ./foo.cue:4:10
+x: incomplete value string:
+    ./foo.cue:3:4
+d: error in call to encoding/yaml.Marshal: incomplete value _:
+    ./foo.cue:5:4
+    ./foo.cue:4:10

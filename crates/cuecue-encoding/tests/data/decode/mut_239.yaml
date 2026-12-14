@@ -1,0 +1,6 @@
+a: !!str 12
+b: !!int "12"
+c: !!float 1
+d:# !!fat 1.5
+e: !!bool yes
+f: !!str true

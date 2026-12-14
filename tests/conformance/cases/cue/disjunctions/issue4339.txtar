@@ -1,0 +1,25 @@
+# source: cue-src/testdata/disjunctions/issue4339.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+_withExtra: extra: out.one
+
+out: {
+	*_withExtra | {}
+
+	one: 1
+
+	enable: *true | false
+	if enable {}
+} @test(eq,
+	// TODO: we should be able to use @test(final) here, avoiding the defaults.
+	*{one: 1, enable: *true | false, extra: 1} | {one: 1, enable: *true | false},
+)
+-- expect/export.json --
+{
+    "out": {
+        "extra": 1,
+        "one": 1,
+        "enable": true
+    }
+}

@@ -1,0 +1,25 @@
+# source: cue-src/testdata/cycle/issue4161.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+@experiment(aliasv2)
+
+import "strings"
+
+let Self = self
+
+_all: [
+	for topLevelField in Self
+	for _ in topLevelField {}
+] @test(eq, [{}])
+
+let p = strings.ToUpper("")
+
+f: (strings.Join([p, "test"], "")): {}
+f: _ @test(eq, {test: {}})
+-- expect/export.json --
+{
+    "f": {
+        "test": {}
+    }
+}

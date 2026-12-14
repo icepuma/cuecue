@@ -1,0 +1,3 @@
+exit 1
+expected keyword "nan":
+    ./t_nan_bad.toml:1:5

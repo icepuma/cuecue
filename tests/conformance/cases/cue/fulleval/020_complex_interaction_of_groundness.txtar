@@ -1,0 +1,24 @@
+# source: cue-src/testdata/fulleval/020_complex_interaction_of_groundness.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+res: [for x in a for y in x {y & {d: "b"}}]
+res: [a.b.c & {d: "b"}]
+
+a: b: [string]~(C,_): {d: string, s: "a" + d}
+a: b: c: d: string
+@test(eq, {
+	res: [ {d: "b", s: "ab"} ]
+	a: b: c: {
+		d: string
+		s: _|_ @test(err, code=incomplete, pos=[-2:38, -2:27, -1:13])
+	}
+})
+-- expect/error --
+a.b.c.d: incomplete value string:
+    ./in.cue:4:27
+    ./in.cue:5:13
+a.b.c.s: non-concrete value string in operand to +:
+    ./in.cue:4:38
+    ./in.cue:4:27
+    ./in.cue:5:13

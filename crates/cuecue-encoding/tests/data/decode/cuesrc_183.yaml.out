@@ -1,0 +1,2 @@
+exit 1
+cuesrc_183.yaml:1: !!binary value contains invalid base64 data

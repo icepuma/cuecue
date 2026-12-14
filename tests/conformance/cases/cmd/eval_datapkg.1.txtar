@@ -1,0 +1,39 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/eval_datapkg.txtar
+cmd: export
+arg: .
+arg: instance.json
+-- in/cue.mod/module.cue --
+module: "mod.test/config"
+language: version: "v0.9.0"
+
+-- in/components/widget.cue --
+package widget
+
+#Widget: {
+        model: string
+        explicit: "literal string"
+}
+
+-- in/config.cue --
+package config
+
+import (
+	"mod.test/config/components:widget"
+)
+
+w: widget.#Widget
+
+-- in/instance.json --
+{
+  "w": {
+    "model": "retroencabulator"
+  }
+}
+
+-- expect/export.json --
+{
+    "w": {
+        "model": "retroencabulator",
+        "explicit": "literal string"
+    }
+}

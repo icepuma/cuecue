@@ -1,0 +1,4 @@
+exit 1
+conflicting values "goodbye" and "hello":
+    ./cuesrc_167.yaml:2:1
+    ./cuesrc_167.yaml:5:1

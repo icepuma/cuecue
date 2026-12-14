@@ -1,0 +1,37 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/vet_expr.txtar
+cmd: export
+arg: -d
+arg: #File
+arg: vet.cue
+arg: data.yaml
+-- in/vet.cue --
+#File: {
+	translations: [string]: {
+    lang: string
+    text: string
+  }
+}
+-- in/data.yaml --
+# translated messages
+translations:
+  hello:
+    lang: gsw
+    text: Grüetzi
+---
+translations:
+  hello:
+    text: Hoi
+---
+translations:
+  hello:
+    lang: no
+    text: Hallo
+---
+translations:
+  hello:
+    lang: nl
+    text: Hallo
+skip: true
+-- expect/error --
+translations.hello.lang: incomplete value string:
+    ./vet.cue:3:11

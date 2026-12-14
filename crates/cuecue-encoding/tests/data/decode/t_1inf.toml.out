@@ -1,0 +1,3 @@
+exit 1
+strings must be quoted:
+    ./t_1inf.toml:1:6

@@ -1,0 +1,39 @@
+# source: cue-src/testdata/cycle/issue4253.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+@experiment(aliasv2)
+
+x: {
+	#tmpl: {
+		let _self = self
+		foo: 1
+		k8s: foo: _self.foo
+	}
+
+	#allowed: =~"^[a-z0-9]+$"
+
+	[string]: {
+		[string]~(ID,_): {
+			#tmpl
+			if (#allowed & ID) == _|_ {
+				error("bad: \(ID)")
+			}
+		}
+	}
+
+	gateway: whoami2: {}
+} @test(eq, at=gateway.whoami2, {foo: 1, k8s: {foo: 1}})
+-- expect/export.json --
+{
+    "x": {
+        "gateway": {
+            "whoami2": {
+                "foo": 1,
+                "k8s": {
+                    "foo": 1
+                }
+            }
+        }
+    }
+}

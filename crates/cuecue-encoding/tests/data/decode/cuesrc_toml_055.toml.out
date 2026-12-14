@@ -1,0 +1,3 @@
+exit 1
+cannot redeclare key "foo.bar" as a table array:
+    ./cuesrc_toml_055.toml:4:6

@@ -1,0 +1,2 @@
+exit 1
+cuesrc_179.yaml:1: map merge requires map or sequence of maps as the value

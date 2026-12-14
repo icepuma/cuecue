@@ -1,0 +1,22 @@
+# source: cue-src/testdata/interpolation/041_interpolation.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+a: "\(4)"    @test(eq, "4")
+b: "one \(a) two \( a+c )" @test(eq, "one 4 two 4one")
+c: "one"     @test(eq, "one")
+d: "\(r)"    @test(err, code=incomplete, contains="invalid interpolation: non-concrete value _", pos=[0:4], hint="position of r itself would be nice")
+u: "\(_)"    @test(err, code=incomplete|eval, contains="invalid interpolation: non-concrete value _", pos=[0:4, 0:7]) @test(err:todo, code=eval) // literal _ can never resolve.
+r: _
+e: "\([])"   @test(err, code=eval, contains="invalid interpolation: cannot use [] (type list)", pos=[0:4, 0:7])
+-- expect/error --
+r: incomplete value _:
+    ./in.cue:6:4
+d: invalid interpolation: non-concrete value _ (type _):
+    ./in.cue:4:4
+u: invalid interpolation: non-concrete value _ (type _):
+    ./in.cue:5:4
+    ./in.cue:5:7
+e: invalid interpolation: cannot use [] (type list) as type (bool|string|bytes|number):
+    ./in.cue:7:4
+    ./in.cue:7:7

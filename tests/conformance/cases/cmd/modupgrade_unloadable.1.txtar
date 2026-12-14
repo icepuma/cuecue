@@ -1,0 +1,68 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/modupgrade_unloadable.txtar
+cmd: export
+arg: ./good
+-- in/cue.mod/module.cue --
+module: "mod.test"
+
+language: version: "v0.14.0"
+
+-- in/missing/m.cue --
+package missing
+
+import "example.com/nobody/provides"
+
+X=a: {b: X.c, c: provides.v}
+-- in/mixed/a.cue --
+package a
+
+X=a: {b: X.c, c: 1}
+-- in/mixed/b.cue --
+package b
+
+X=a: {b: X.c, c: 2}
+-- in/good/g.cue --
+package good
+
+#A: a: int
+
+#G: {
+	#A
+	b: int | *2
+}
+
+g: #G & {a: 1}
+-- in/_expect/module.cue.want --
+module: "mod.test"
+language: version: "v0.18.0"
+-- in/_expect/m.cue.want --
+package missing
+
+import "example.com/nobody/provides"
+
+a~(X): {b: X.c, c: provides.v}
+-- in/_expect/mixed_a.cue.want --
+package a
+
+a~(X): {b: X.c, c: 1}
+-- in/_expect/mixed_b.cue.want --
+package b
+
+a~(X): {b: X.c, c: 2}
+-- in/_expect/g.cue.want --
+package good
+
+#A: a: int
+
+#G: {
+	#A...
+	b: int | *2
+}
+
+g: #G & {a: 1}
+-- expect/export.json --
+{
+    "g": {
+        "a": 1,
+        "b": 2
+    }
+}

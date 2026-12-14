@@ -1,0 +1,6 @@
+
+			[foo]
+			bar = "leaf"
+			[foo.bar]
+			baz = "second leaf"
+			

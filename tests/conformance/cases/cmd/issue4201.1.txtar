@@ -1,0 +1,24 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/issue4201.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+import "strings"
+
+#X: {
+	_function: _
+	a:         string
+	b:         _function(a)
+}
+
+x: #X & {
+	_function: strings.ToUpper
+	a:         "foo"
+}
+
+-- expect/export.json --
+{
+    "x": {
+        "a": "foo",
+        "b": "FOO"
+    }
+}

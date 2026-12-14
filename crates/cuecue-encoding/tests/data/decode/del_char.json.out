@@ -1,0 +1,3 @@
+exit 1
+invalid JSON: invalid character '\x7f' looking for beginning of value:
+    ./del_char.json:1:2

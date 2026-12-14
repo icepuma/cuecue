@@ -1,0 +1,320 @@
+# source: cue-src/testdata/cycle/selfold.txtar
+cmd: export
+arg: old.cue
+arg: selfold.cue
+-- in/cue.mod/module.cue --
+module: "test.example"
+language: version: "v0.17.0"
+-- in/old.cue --
+name: "foo"
+dynamicSelf: ok1: {
+	X=(name): string | X
+	x: X
+	@test(eq, {x: string | _, foo: string | _})
+}
+
+dynamicSelf: ok2: {
+	x: X
+	X=(name): string | X
+	@test(eq, {x: string | _, foo: string | _})
+}
+
+dynamicSelf: ok3: {
+	X=(name): X | string
+	x: X
+	@test(eq, {x: _ | string, foo: _ | string})
+}
+
+dynamicSelf: ok4: {
+	x: X
+	X=(name): X | string
+	@test(eq, {x: _ | string, foo: _ | string})
+}
+
+dynamicEmbed: ok1: {
+	X=(name): string | {X}
+	x: X
+	@test(eq, {x: string | {}, foo: string | {}})
+}
+
+dynamicEmbed: ok2: {
+	x: X
+	X=(name): string | {X}
+	@test(eq, {x: string | {}, foo: string | {}})
+}
+
+dynamicEmbed: ok3: {
+	X=(name): {X} | string
+	x: X
+	@test(eq, {x: {} | string, foo: {} | string})
+}
+
+dynamicEmbed: ok4: {
+	x: X
+	X=(name): {X} | string
+	@test(eq, {x: {} | string, foo: {} | string})
+}
+
+dynamicList: _
+dynamicList: ok1: {
+	X=(name): string | [X]
+	x: X
+
+	y: x
+	y: [[[[string]]]]
+	@test(eq, {
+		x: string
+		y: [[[[string]]]]
+		foo: string
+	})
+}
+
+dynamicList: ok2: {
+	x: X
+	X=(name): string | [X]
+	@test(eq, {x: string, foo: string})
+}
+
+dynamicList: ok3: {
+	X=(name): [X] | string
+	x: X
+	@test(eq, {x: string, foo: string})
+}
+
+dynamicList: ok4: {
+	x: X
+	X=(name): [X] | string
+	@test(eq, {x: string, foo: string})
+}
+
+dynamicPatternSelf: ok1: {
+	X=[string]: string | X
+	@test(eq, {})
+}
+dynamicPatternSelf: ok2: {
+	X=[string]: X | string
+	@test(eq, {})
+}
+dynamicPatternEmbed: ok1: {
+	X=[string]: string | {X}
+	@test(eq, {})
+}
+dynamicPatternEmbed: ok2: {
+	X=[string]: {X} | string
+	@test(eq, {})
+}
+dynamicPatternList: ok1: {
+	X=[string]: string | [X]
+	@test(eq, {})
+}
+dynamicPatternList: ok2: {
+	X=[string]: [X] | string
+	@test(eq, {})
+}
+
+valueSelf: ok1: {
+	y: X={string | X}
+	x: y
+	@test(eq, {y: string | {}, x: string | {}})
+}
+
+valueSelf: ok2: {
+	x: y
+	y: X={string | X}
+	@test(eq, {x: string | {}, y: string | {}})
+}
+
+valueSelf: ok3: {
+	y: X={X | string}
+	x: y
+	@test(eq, {y: {} | string, x: {} | string})
+}
+
+valueSelf: ok4: {
+	x: y
+	y: X={X | string}
+	@test(eq, {x: {} | string, y: {} | string})
+}
+
+valueEmbed: ok1: {
+	y: X={string | {X}}
+	x: y
+	@test(eq, {y: string | {}, x: string | {}})
+}
+
+valueEmbed: ok2: {
+	x: y
+	y: X={string | {X}}
+	@test(eq, {x: string | {}, y: string | {}})
+}
+
+valueEmbed: ok3: {
+	y: X={{X} | string}
+	x: y
+	@test(eq, {y: {} | string, x: {} | string})
+}
+
+valueEmbed: ok4: {
+	x: y
+	y: X={{X} | string}
+	@test(eq, {x: {} | string, y: {} | string})
+}
+
+valueList: ok1: {
+	y: X={string | [X]}
+	x: y
+	@test(eq, {y: string, x: string})
+}
+
+valueList: ok2: {
+	x: y
+	y: X={string | [X]}
+	@test(eq, {x: string, y: string})
+}
+
+valueList: ok3: {
+	y: X={[X] | string}
+	x: y
+	@test(eq, {y: string, x: string})
+}
+
+valueList: ok4: {
+	x: y
+	y: X={[X] | string}
+	@test(eq, {x: string, y: string})
+}
+
+// Issue #1729
+issue1729: t1: {
+	#x: { #x | {} }
+	x: #x & {}
+	@test(eq, {#x: {}, x: {}})
+}
+
+issue1729: t2: {
+	x: #x & {}
+	#x: { #x | {} }
+	@test(eq, {x: {}, #x: {}})
+}
+
+-- in/selfold.cue --
+issue4125: t2_alias: X={
+	let Y = X
+	b: Y.b
+	@test(eq, {b: _})
+}
+
+-- expect/error --
+dynamicEmbed.ok1.foo: incomplete value string | {}:
+    ./old.cue:27:12
+dynamicEmbed.ok1.x: incomplete value string | {}:
+    ./old.cue:27:12
+    ./old.cue:28:5
+dynamicEmbed.ok2.foo: incomplete value string | {}:
+    ./old.cue:34:12
+dynamicEmbed.ok2.x: incomplete value string | {}:
+    ./old.cue:33:5
+    ./old.cue:34:12
+dynamicEmbed.ok3.foo: incomplete value {} | string:
+    ./old.cue:39:12
+dynamicEmbed.ok3.x: incomplete value {} | string:
+    ./old.cue:39:12
+    ./old.cue:40:5
+dynamicEmbed.ok4.foo: incomplete value {} | string:
+    ./old.cue:46:12
+dynamicEmbed.ok4.x: incomplete value {} | string:
+    ./old.cue:45:5
+    ./old.cue:46:12
+dynamicList.ok1.x: incomplete value string:
+    ./old.cue:52:12
+    ./old.cue:53:5
+dynamicList.ok1.y.0.0.0.0: incomplete value string:
+    ./old.cue:52:22
+    ./old.cue:56:9
+dynamicList.ok2.x: incomplete value string:
+    ./old.cue:65:5
+    ./old.cue:66:12
+dynamicList.ok3.x: incomplete value string:
+    ./old.cue:71:12
+    ./old.cue:71:18
+    ./old.cue:72:5
+dynamicList.ok4.x: incomplete value string:
+    ./old.cue:77:5
+    ./old.cue:78:12
+    ./old.cue:78:18
+dynamicSelf.ok1.foo: incomplete value string | _:
+    ./old.cue:3:12
+dynamicSelf.ok1.x: incomplete value string | _:
+    ./old.cue:3:12
+    ./old.cue:4:5
+dynamicSelf.ok2.foo: incomplete value string | _:
+    ./old.cue:10:12
+dynamicSelf.ok2.x: incomplete value string | _:
+    ./old.cue:9:5
+    ./old.cue:10:12
+dynamicSelf.ok3.foo: incomplete value _ | string:
+    ./old.cue:15:12
+dynamicSelf.ok3.x: incomplete value _ | string:
+    ./old.cue:15:12
+    ./old.cue:16:5
+dynamicSelf.ok4.foo: incomplete value _ | string:
+    ./old.cue:22:12
+dynamicSelf.ok4.x: incomplete value _ | string:
+    ./old.cue:21:5
+    ./old.cue:22:12
+issue4125.t2_alias.b: incomplete value _:
+    ./selfold.cue:3:5
+valueEmbed.ok1.x: incomplete value string | {}:
+    ./old.cue:132:7
+    ./old.cue:133:5
+valueEmbed.ok1.y: incomplete value string | {}:
+    ./old.cue:132:7
+valueEmbed.ok2.x: incomplete value string | {}:
+    ./old.cue:138:5
+    ./old.cue:139:7
+valueEmbed.ok2.y: incomplete value string | {}:
+    ./old.cue:139:7
+valueEmbed.ok3.x: incomplete value {} | string:
+    ./old.cue:144:7
+    ./old.cue:145:5
+valueEmbed.ok3.y: incomplete value {} | string:
+    ./old.cue:144:7
+valueEmbed.ok4.x: incomplete value {} | string:
+    ./old.cue:150:5
+    ./old.cue:151:7
+valueEmbed.ok4.y: incomplete value {} | string:
+    ./old.cue:151:7
+valueList.ok1.y: incomplete value string:
+    ./old.cue:156:7
+    ./old.cue:156:8
+valueList.ok2.x: incomplete value string:
+    ./old.cue:162:5
+    ./old.cue:163:7
+    ./old.cue:163:8
+valueList.ok3.y: incomplete value string:
+    ./old.cue:168:7
+    ./old.cue:168:14
+valueList.ok4.x: incomplete value string:
+    ./old.cue:174:5
+    ./old.cue:175:7
+    ./old.cue:175:14
+valueSelf.ok1.x: incomplete value string | {}:
+    ./old.cue:108:7
+    ./old.cue:109:5
+valueSelf.ok1.y: incomplete value string | {}:
+    ./old.cue:108:7
+valueSelf.ok2.x: incomplete value string | {}:
+    ./old.cue:114:5
+    ./old.cue:115:7
+valueSelf.ok2.y: incomplete value string | {}:
+    ./old.cue:115:7
+valueSelf.ok3.x: incomplete value {} | string:
+    ./old.cue:120:7
+    ./old.cue:121:5
+valueSelf.ok3.y: incomplete value {} | string:
+    ./old.cue:120:7
+valueSelf.ok4.x: incomplete value {} | string:
+    ./old.cue:126:5
+    ./old.cue:127:7
+valueSelf.ok4.y: incomplete value {} | string:
+    ./old.cue:127:7

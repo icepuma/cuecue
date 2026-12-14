@@ -1,0 +1,9 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/eval_hiddenfail.txtar
+cmd: export
+-- in/.foo.cue --
+package foo
+
+a: 42
+-- expect/error --
+build constraints exclude all CUE files in .:
+    .foo.cue: filename starts with a '.'

@@ -1,0 +1,24 @@
+# source: cue-src/testdata/fulleval/044_Issue_#178.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+import "encoding/csv"
+
+import "encoding/hex"
+
+foo:  csv.Decode(data) @test(err, code=incomplete)
+data: bytes            @test(kind=bytes)
+
+len: int                 @test(kind=int)
+bar: hex.EncodedLen(len) @test(err, code=incomplete)
+-- expect/error --
+data: incomplete value bytes:
+    ./in.cue:6:7
+len: incomplete value int:
+    ./in.cue:8:6
+foo: error in call to encoding/csv.Decode: non-concrete value bytes:
+    ./in.cue:5:7
+    ./in.cue:6:7
+bar: error in call to encoding/hex.EncodedLen: non-concrete value int:
+    ./in.cue:9:6
+    ./in.cue:8:6

@@ -1,0 +1,2 @@
+exit 1
+y_merge_bad.yaml:2: map merge requires map or sequence of maps as the value

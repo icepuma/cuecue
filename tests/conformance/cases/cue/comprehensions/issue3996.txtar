@@ -1,0 +1,41 @@
+# source: cue-src/testdata/comprehensions/issue3996.txtar
+cmd: export
+arg: in.cue
+arg: reduced.cue
+-- in/in.cue --
+import "list"
+
+_justFoo: ["foo"]
+
+out: {
+	name:    "A"
+	enabled: bool
+	image:   string
+	if list.Contains(_justFoo, "foo") {
+		enabled: true
+	}
+	@test(eq, {name: "A", enabled: true, image: "svc-A:dev"})
+}
+
+if out.enabled == true {
+	if out.name == "A" {
+		out: image: "svc-A:dev"
+	}
+}
+-- in/reduced.cue --
+// Reduced form: the empty `if` comprehension is blocked on a field that
+// only the second comprehension completes.
+_justFoo2: ["foo"]
+
+enabled2: bool @test(eq, true)
+if enabled2 {}
+if _justFoo2 == ["foo"] {enabled2: true}
+-- expect/export.json --
+{
+    "enabled2": true,
+    "out": {
+        "name": "A",
+        "enabled": true,
+        "image": "svc-A:dev"
+    }
+}

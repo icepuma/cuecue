@@ -1,0 +1,19 @@
+args: ./x/...
+-- cue.mod/module.cue --
+module: "mod.com"
+language: version: "v0.18.0"
+-- root.cue --
+package x
+r: 1
+-- x/x.cue --
+package x
+x: 1
+-- x/y/y.cue --
+package y
+y: 1
+-- xy/z.cue --
+package z
+z: 1
+-- expect --
+r x
+y

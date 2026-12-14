@@ -1,0 +1,10 @@
+# source: cue-src/testdata/resolve/023_correct_error_messages.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+a: "a" & 1   @test(err, code=eval, contains="conflicting values",
+	args=["a", 1], pos=[0:4, 0:10])
+-- expect/error --
+a: conflicting values "a" and 1 (mismatched types string and int):
+    ./in.cue:1:4
+    ./in.cue:1:10

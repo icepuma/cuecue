@@ -1,0 +1,152 @@
+# source: cue-src/testdata/scalars/emptystruct.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+elipsis: {
+	test1: {
+		string
+		#foo: "bar"
+	}
+
+	#Def: {
+		...
+		#foo: string
+		_
+	}
+	check: test1 & #Def
+
+	@test(eq, {
+		test1: {
+			string
+			#foo: "bar"
+		}
+		#Def: {
+			#foo: string
+			_
+		}
+		check: {
+			string
+			#foo: "bar"
+		}
+	})
+}
+
+bulk: {
+	test1: {
+		string
+		#foo: "bar"
+	}
+
+	#Def: {
+		[string]: int
+		#foo:     string
+		_
+	}
+	check: test1 & #Def @test(eq, {
+		[string]: int
+		#foo:     "bar"
+		string
+	}) @test(closed, hint="could be either")
+}
+
+optional: {
+	test1: {
+		string
+		#foo: "bar"
+	}
+
+	#Def: {
+		bar?: int
+		#foo: string
+		_
+	}
+	check: test1 & #Def  @test(eq, {
+		string
+		bar?: int
+		#foo: "bar"
+	})
+}
+
+// Tests that unifying a struct with an embedded scalar and definition fields
+// against a definition (or disjunction of definitions) works correctly.
+// The `ellipsis`, `bulk`, and `optional` groups cover open definitions with
+// `...`, bulk constraints, and optional fields respectively. The `issue783`
+// group covers the original bug: unifying such a struct against a disjunction
+// of definitions (`{...} | {string, ...}`) was incorrectly failing or dropping
+// disjunction branches.
+// https://cuelang.org/issue/783
+issue783: {
+	test1: {
+		string
+		#foo: "bar"
+	}
+
+	test2: {
+		hello: "world"
+		#foo:  "bar"
+	}
+
+	#Def1: {
+		...
+		#foo: string
+	} | {
+		string
+		#foo: string
+	} @test(eq, {
+		#foo: string
+	} | {
+		string
+		#foo: string
+	})
+
+	check1a: test1 & #Def1 @test(eq, {
+		string
+		#foo: "bar"
+	})
+	check1b: test2 & #Def1 @test(eq, {
+		hello: "world"
+		#foo:  "bar"
+	})
+
+	#Def2: {
+		...
+		#foo: string
+		_
+	}
+	check2a: test1 & #Def2 @test(eq, {
+		string
+		#foo: "bar"
+	})
+	check2b: test2 & #Def2 @test(eq, {
+		hello: "world"
+		#foo:  "bar"
+	})
+}
+-- expect/error --
+bulk.check: incomplete value string:
+    ./in.cue:32:3
+    ./in.cue:41:9
+bulk.test1: incomplete value string:
+    ./in.cue:31:9
+    ./in.cue:32:3
+elipsis.check: incomplete value string:
+    ./in.cue:3:3
+    ./in.cue:12:9
+elipsis.test1: incomplete value string:
+    ./in.cue:2:9
+    ./in.cue:3:3
+issue783.check1a: incomplete value string:
+    ./in.cue:76:3
+    ./in.cue:98:11
+issue783.check2a: incomplete value string:
+    ./in.cue:76:3
+    ./in.cue:112:11
+issue783.test1: incomplete value string:
+    ./in.cue:75:9
+    ./in.cue:76:3
+optional.check: incomplete value string:
+    ./in.cue:50:3
+    ./in.cue:59:9
+optional.test1: incomplete value string:
+    ./in.cue:49:9
+    ./in.cue:50:3

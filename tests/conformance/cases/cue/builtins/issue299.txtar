@@ -1,0 +1,14 @@
+# source: cue-src/testdata/builtins/issue299.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+import "list"
+
+x: list.UniqueItems
+x: [string, ...string]
+x: ["x", "x"] @test(err, code=eval, contains="does not satisfy list.UniqueItems", pos=[-2:4, -1:4, 0:4])
+-- expect/error --
+x: invalid value ["x","x"] (does not satisfy list.UniqueItems): equal value ("x") at position 0 and 1:
+    ./in.cue:3:4
+    ./in.cue:4:4
+    ./in.cue:5:4

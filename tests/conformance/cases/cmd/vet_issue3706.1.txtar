@@ -1,0 +1,60 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/vet_issue3706.txtar
+cmd: export
+arg: -d
+arg: #site
+arg: schema.cue
+arg: site.json
+-- in/schema.cue --
+package preprocessor
+
+#site: {
+	_kind: {
+		kind!: string
+	}
+
+	#sanitiser:  _kind & (#patternSanitiser | #ellipsisSanitiser)
+	#comparator: _kind & (#patternComparator | #unstableLineOrderComparator)
+
+	#patternSanitiser: {
+		kind:     "patternSanitiser"
+		pattern?: string
+	}
+
+	#patternComparator: {
+		kind:     "patternComparator"
+		pattern?: string
+	}
+
+	#ellipsisSanitiser: {
+		kind: "ellipsisSanitiser"
+	}
+
+	#unstableLineOrderComparator: {
+		kind: "unstableLineOrderComparator"
+	}
+
+	sanitiser?:  #sanitiser
+	comparator?: #comparator
+}
+-- in/site.json --
+{
+  "comparator": {
+    "kind": "patternComparator",
+    "pattern": "expr"
+  },
+  "sanitiser": {
+    "kind": "patternSanitiser",
+    "pattern": "expr"
+  }
+}
+-- expect/export.json --
+{
+    "comparator": {
+        "kind": "patternComparator",
+        "pattern": "expr"
+    },
+    "sanitiser": {
+        "kind": "patternSanitiser",
+        "pattern": "expr"
+    }
+}

@@ -1,0 +1,50 @@
+# source: cue-src/testdata/cycle/issue4149.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+op: {
+	#X: {
+		type!: string
+		...
+	}
+
+	#X: #A | #B @test(eq, {type!: "a", x?: int} | {type!: "b", y!: int})
+
+	#A: {
+		#X
+		type!: "a"
+		x?: int
+	}
+
+	#B: {
+		#X
+		type!: "b"
+		y!: int
+	}
+}
+
+builtin: {
+	#X: {
+		type!: string
+		...
+	}
+
+	#X: or([#A, #B]) @test(eq, {type!: "a", x?: int} | {type!: "b", y!: int})
+
+	#A: {
+		#X
+		type!: "a"
+		x?: int
+	}
+
+	#B: {
+		#X
+		type!: "b"
+		y!: int
+	}
+}
+-- expect/export.json --
+{
+    "op": {},
+    "builtin": {}
+}

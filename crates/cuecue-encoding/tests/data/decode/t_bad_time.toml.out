@@ -1,0 +1,3 @@
+exit 1
+a: invalid value "25:00:00" (does not satisfy time.Format("15:04:05")): invalid time "25:00:00":
+    ./t_bad_time.toml:1:5

@@ -1,0 +1,11 @@
+# source: cue-src/testdata/builtins/issue_3567.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+import "strings"
+a: strings.Join( [ strings.Join(["1"]), "2" ], "\n") @test(err, code=eval, contains="not enough arguments in call to strings.Join", pos=[0:4, 0:20])
+
+-- expect/error --
+a: error in call to strings.Join: not enough arguments in call to strings.Join (have 1, want 2):
+    ./in.cue:2:4
+    ./in.cue:2:20

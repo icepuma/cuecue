@@ -1,0 +1,3 @@
+exit 1
+invalid JSON: invalid character 'x' after top-level value:
+    ./bad_top.json:1:4

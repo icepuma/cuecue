@@ -1,0 +1,22 @@
+# source: cue-src/testdata/definitions/issue493.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+#Artifact: {
+	body: _
+	other: [string]: int
+} @test(shareID=appAtom)
+
+#App:  #Artifact @test(shareID=appAtom)
+#Atom: #Artifact @test(shareID=appAtom)
+
+#Both: #App | #Atom
+
+t1: #Both & {body: 3} @test(eq, {body: 3, other: {}})
+-- expect/export.json --
+{
+    "t1": {
+        "body": 3,
+        "other": {}
+    }
+}

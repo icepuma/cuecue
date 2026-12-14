@@ -1,0 +1,2 @@
+exit 1
+y_underscore_float.yaml:3: cannot decode "1__0" as !!int: illegal '_' in number

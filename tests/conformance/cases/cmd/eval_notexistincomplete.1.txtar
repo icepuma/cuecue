@@ -1,0 +1,17 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/eval_notexistincomplete.txtar
+cmd: export
+-- in/x.cue --
+package x
+
+import "list"
+
+x: [1, 2, 3]
+sortedx: list.Sort(x, cmp)
+
+cmp: _
+
+-- expect/error --
+cmp: incomplete value _:
+    ./x.cue:8:6
+sortedx: error in call to list.Sort: non-concrete argument 1:
+    ./x.cue:6:10

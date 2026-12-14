@@ -1,0 +1,182 @@
+# source: cue-src/pkg/list/testdata/gen.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+import "list"
+
+t1:  list.Avg([1, 2, 3, 4])
+t2:  list.Avg([])
+t3:  list.Avg("foo")
+t4:  list.Drop([1, 2, 3, 4], 0)
+t5:  list.Drop([1, 2, 3, 4], 2)
+t6:  list.Drop([1, 2, 3, 4], 10)
+t7:  list.Drop([1, 2, 3, 4], -1)
+t8:  list.FlattenN([1, [[2, 3], []], [4]], -1)
+t9:  list.FlattenN([1, [[2, 3], []], [4]], 0)
+t10: list.FlattenN([1, [[2, 3], []], [4]], 1)
+t11: list.FlattenN([1, [[2, 3], []], [4]], 2)
+t12: list.FlattenN([[1, 2] | *[]], -1)
+t13: list.FlattenN("foo", 1)
+t14: list.FlattenN([], "foo")
+t15: list.Max([1, 2, 3, 4])
+t16: list.Max([])
+t17: list.Max("foo")
+t18: list.Min([1, 2, 3, 4])
+t19: list.Min([])
+t20: list.Min("foo")
+t21: list.Product([1, 2, 3, 4])
+t22: list.Product([])
+t23: list.Product("foo")
+t24: list.Range(0, 5, 0)
+t25: list.Range(5, 0, 1)
+t26: list.Range(0, 5, -1)
+t27: list.Range(0, 5, 1)
+t28: list.Range(0, 1, 1)
+t29: list.Range(0, 5, 2)
+t30: list.Range(5, 0, -1)
+t31: list.Range(0, 5, 0.5)
+t32: list.Slice([1, 2, 3, 4], 1, 3)
+t33: list.Slice([1, 2, 3, 4], -1, 3)
+t34: list.Slice([1, 2, 3, 4], 3, 1)
+t35: list.Slice([1, 2, 3, 4], 5, 5)
+t36: list.Slice([1, 2, 3, 4], 1, 5)
+t37: list.Sort([], list.Ascending)
+t38: list.Sort([2, 3, 1, 4], {x: _, y: _, less: x < y})
+t39: list.SortStable([{a:        2, v: 1}, {a:  1, v: 2}, {a: 1, v: 3}], {
+	x:    _
+	y:    _
+	less: (x.a < y.a)
+})
+t40: list.Sort([{a: 1}, {b: 2}], list.Ascending)
+t41: list.SortStrings(["b", "a"])
+t42: list.SortStrings([1, 2])
+t43: list.Sum([1, 2, 3, 4])
+t44: list.Sum([])
+t45: list.Sum("foo")
+t46: list.Take([1, 2, 3, 4], 0)
+t47: list.Take([1, 2, 3, 4], 2)
+t48: list.Take([1, 2, 3, 4], 10)
+t49: list.Take([1, 2, 3, 4], -1)
+t50: list.MinItems([1, 2, 3, 4], 2)
+t51: list.MinItems([1, 2, 3, 4], 5)
+t52: list.MaxItems([1, 2, 3, 4], 5)
+t53: list.MaxItems([1, 2, 3, 4], 2)
+t54: list.Sort([{a: 1}, {b: 2}], list.Ascending)
+t55: list.Avg([4, 8, 12])
+// Integers wider than the 34 digits of the decimal context must not be
+// rounded. t56 to t58 have exact answers; t59 has none and rounds to the
+// context's precision, as any float does.
+t56: list.Sum([12345678901234567890123456789012345678901, 1])
+t57: list.Product([12345678901234567890123456789012345678901, 2])
+t58: list.Avg([12345678901234567890123456789012345678901, 12345678901234567890123456789012345678903])
+t59: list.Avg([12345678901234567890123456789012345678901, 12345678901234567890123456789012345678902])
+// Precision must not depend on how equal floats are spelled: t60 and t61 are
+// the same sum, rounded to the context either way.
+t60: list.Sum([1e40, 1e0])
+t61: list.Sum([1e40, 1.0])
+// A sum of floats which happens to be integral is still a float.
+t62: list.Sum([1.5, 2.5])
+// The average of fractions rounds to the context, even when their sum happens
+// to be integral once rounded.
+t63: list.Avg([30000000000000000000000000000000010.5, 0.5])
+// Max and Min pick an element of the list rather than compute one, so a float
+// which happens to be whole must come back as it went in.
+t64: list.Min([2.00, 3])
+t65: list.Max([2.00, 1])
+-- expect/error --
+t2: error in call to list.Avg: empty list:
+    ./in.cue:4:6
+t3: cannot use "foo" (type string) as list in argument 1 to list.Avg:
+    ./in.cue:5:15
+t7: error in call to list.Drop: negative index:
+    ./in.cue:9:6
+t13: error in call to list.FlattenN: cannot use value "foo" (type string) as list:
+    ./in.cue:15:6
+    ./in.cue:15:20
+t14: cannot use "foo" (type string) as int in argument 2 to list.FlattenN:
+    ./in.cue:16:24
+t16: error in call to list.Max: empty list:
+    ./in.cue:18:6
+t17: cannot use "foo" (type string) as list in argument 1 to list.Max:
+    ./in.cue:19:15
+t19: error in call to list.Min: empty list:
+    ./in.cue:21:6
+t20: cannot use "foo" (type string) as list in argument 1 to list.Min:
+    ./in.cue:22:15
+t23: cannot use "foo" (type string) as list in argument 1 to list.Product:
+    ./in.cue:25:19
+t24: error in call to list.Range: step must be non zero:
+    ./in.cue:26:6
+t25: error in call to list.Range: end must be greater than start when step is positive:
+    ./in.cue:27:6
+t26: error in call to list.Range: end must be less than start when step is negative:
+    ./in.cue:28:6
+t33: error in call to list.Slice: negative index:
+    ./in.cue:35:6
+t34: error in call to list.Slice: invalid index: 3 > 1:
+    ./in.cue:36:6
+t35: error in call to list.Slice: slice bounds out of range:
+    ./in.cue:37:6
+t36: error in call to list.Slice: slice bounds out of range:
+    ./in.cue:38:6
+t40: error in call to list.Sort: 2 errors in empty disjunction::
+    ./in.cue:46:6
+    list:36:8
+t40: error in call to list.Sort: conflicting values {a:1} and number (mismatched types struct and number):
+    ./in.cue:46:6
+    ./in.cue:46:17
+    list:32:2
+    list:33:8
+    list:35:8
+t40: error in call to list.Sort: conflicting values {a:1} and string (mismatched types struct and string):
+    ./in.cue:46:6
+    ./in.cue:46:17
+    list:32:2
+    list:33:17
+    list:35:8
+t40: error in call to list.Sort: conflicting values {b:2} and number (mismatched types struct and number):
+    ./in.cue:46:6
+    ./in.cue:46:25
+    list:32:2
+    list:33:8
+    list:34:8
+t40: error in call to list.Sort: conflicting values {b:2} and string (mismatched types struct and string):
+    ./in.cue:46:6
+    ./in.cue:46:25
+    list:32:2
+    list:33:17
+    list:34:8
+t42: error in call to list.SortStrings: invalid list element 0 in argument 0 to call: cannot use value 1 (int) as string:
+    ./in.cue:48:6
+    ./in.cue:48:24
+t45: cannot use "foo" (type string) as list in argument 1 to list.Sum:
+    ./in.cue:51:15
+t49: error in call to list.Take: negative index:
+    ./in.cue:55:6
+t54: error in call to list.Sort: 2 errors in empty disjunction::
+    ./in.cue:60:6
+    list:36:8
+t54: error in call to list.Sort: conflicting values {a:1} and number (mismatched types struct and number):
+    ./in.cue:60:6
+    ./in.cue:60:17
+    list:32:2
+    list:33:8
+    list:35:8
+t54: error in call to list.Sort: conflicting values {a:1} and string (mismatched types struct and string):
+    ./in.cue:60:6
+    ./in.cue:60:17
+    list:32:2
+    list:33:17
+    list:35:8
+t54: error in call to list.Sort: conflicting values {b:2} and number (mismatched types struct and number):
+    ./in.cue:60:6
+    ./in.cue:60:25
+    list:32:2
+    list:33:8
+    list:34:8
+t54: error in call to list.Sort: conflicting values {b:2} and string (mismatched types struct and string):
+    ./in.cue:60:6
+    ./in.cue:60:25
+    list:32:2
+    list:33:17
+    list:34:8

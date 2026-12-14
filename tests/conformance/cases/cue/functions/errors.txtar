@@ -1,0 +1,38 @@
+# source: cue-src/testdata/functions/errors.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+@experiment(functions)
+
+aliased: func(a~x: int, a~y: int) -> int: x + y
+mixed:   func(a~x: int, a: int) -> int: x
+
+// These must not be rejected: the repeated parameters have no callable name.
+anon:  func(int, int) -> int: 1
+blank: func(_~x: int, _~y: int) -> int: x + y
+
+// A default mark written in a parameter is rejected; the error points at the
+// = form.
+marked:     func(a: int | *5) -> int: a
+markedBoth: func(a: int | *5 = 3) -> int: a
+markedDef:  func(a: int = 1 | *2) -> int: a
+markedAnon: func(int | *5) -> int: 1
+
+// These must not be rejected: the mark is nested inside a literal, or the
+// default is reached through a reference.
+nested: func(a: {port: int | *80}) -> int: 1
+#Port:  int | *80
+viaRef: func(p: #Port) -> int: p
+-- expect/error --
+aliased: parameter a redeclared in same scope:
+    ./in.cue:3:25
+mixed: parameter a redeclared in same scope:
+    ./in.cue:4:25
+marked: parameter a: default mark not allowed in a constraint; write a: int = 5 instead:
+    ./in.cue:12:28
+markedBoth: parameter a: default mark not allowed in a constraint; write a: int = 5 instead:
+    ./in.cue:13:28
+markedDef: parameter a: a default cannot itself carry a default mark:
+    ./in.cue:14:32
+markedAnon: parameter 1: default mark not allowed in a constraint; write int = 5 instead:
+    ./in.cue:15:25

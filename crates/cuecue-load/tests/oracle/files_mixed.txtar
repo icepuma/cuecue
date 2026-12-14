@@ -1,0 +1,9 @@
+args: a.cue
+args: b.cue
+-- a.cue --
+package k
+a: 1
+-- b.cue --
+b: 1
+-- expect --
+a b

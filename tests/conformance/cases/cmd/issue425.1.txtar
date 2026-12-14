@@ -1,0 +1,12 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/issue425.txtar
+cmd: export
+arg: list.cue
+arg: list.json
+-- in/list.cue --
+[]
+
+-- in/list.json --
+[]
+
+-- expect/export.json --
+[]

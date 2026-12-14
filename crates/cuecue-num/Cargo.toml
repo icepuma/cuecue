@@ -1,0 +1,22 @@
+[package]
+name = "cuecue-num"
+description = "CUE numbers: arbitrary-precision integers and apd-compatible decimals"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+dashu-int = { workspace = true }
+
+[dev-dependencies]
+cuecue-syntax = { path = "../cuecue-syntax" }
+divan = { workspace = true }
+
+[[bench]]
+name = "num"
+harness = false

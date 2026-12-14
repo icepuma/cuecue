@@ -1,0 +1,10 @@
+# source: cue-src/testdata/export/020.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+{a: "", b: len(a)}
+-- expect/export.json --
+{
+    "a": "",
+    "b": 0
+}

@@ -1,0 +1,30 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/pkg_resolution_path_element_invalid_ident.txtar
+cmd: export
+arg: ./test2/root.cue
+-- in/cue.mod/module.cue --
+module: "mod.com"
+language: version: "v0.9.0"
+-- in/test1/root.cue --
+package test1
+
+import "mod.com/1x:x"
+
+x
+-- in/test2/root.cue --
+package test1
+
+import "mod.com/1x"
+
+x
+-- in/1x/x.cue --
+package x
+
+x: 5
+-- in/test2-import-stderr.golden --
+import failed: cannot determine package name for "mod.com/1x"; set it explicitly with ':':
+    ./test2/root.cue:3:8
+-- in/test2-abs-stderr.golden --
+cannot determine package name for "mod.com/1x"; set it explicitly with ':'
+-- expect/error --
+import failed: cannot determine package name for "mod.com/1x"; set it explicitly with ':':
+    ./test2/root.cue:3:8

@@ -1,0 +1,22 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/openlists_export.txtar
+cmd: export
+arg: x.cue
+-- in/x.cue --
+@experiment(openlists)
+
+a: [1, 2]
+a: [_, _, 3]
+b: [...int]
+b: [1, 2]
+-- expect/export.json --
+{
+    "a": [
+        1,
+        2,
+        3
+    ],
+    "b": [
+        1,
+        2
+    ]
+}

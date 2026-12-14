@@ -1,0 +1,3 @@
+exit 1
+invalid JSON: invalid escape sequence `\x` in string:
+    ./bad_escape.json:1:3

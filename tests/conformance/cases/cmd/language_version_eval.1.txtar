@@ -1,0 +1,41 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/language_version_eval.txtar
+cmd: export
+arg: x.cue
+-- in/x.cue --
+_alias: X={a: 1, b: X.a}
+out: _alias.b
+-- in/y.cue --
+y: 1
+-- in/hello_tool.cue --
+package hello
+
+import "tool/cli"
+
+_alias: X={msg: "hello", copy: X.msg}
+
+command: hello: cli.Print & {text: _alias.copy}
+-- in/hello.cue --
+package hello
+-- in/mod/cue.mod/module.cue --
+module: "mod.test"
+language: version: "v0.17.0"
+-- in/mod/x.cue --
+_alias: X={a: 1, b: X.a}
+out: _alias.b
+-- in/expect/eval --
+out: 1
+-- in/expect/export --
+{
+    "out": 1
+}
+-- in/expect/expr --
+1
+-- in/expect/hello --
+hello
+-- in/expect/not-canonical --
+language version "v0.17" is not canonical (must include major, minor and patch versions)
+-- in/expect/too-early --
+language version "v0.7.0" is too early for module.cue schema (earliest allowed is v0.8.0-alpha.0)
+-- expect/error --
+old-style alias syntax (=) is not allowed as of language version v0.18.0; use postfix syntax (~X or ~(K,V)):
+    ./x.cue:1:10

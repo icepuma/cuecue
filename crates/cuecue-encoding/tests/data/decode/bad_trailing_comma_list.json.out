@@ -1,0 +1,3 @@
+exit 1
+invalid JSON: invalid character ']' looking for beginning of value:
+    ./bad_trailing_comma_list.json:1:6

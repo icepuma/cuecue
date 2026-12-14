@@ -1,0 +1,16 @@
+# source: cue-src/testdata/benchmarks/functions.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+@experiment(functions)
+
+sum:   func(a: int, b: int) -> int: a + b
+twice: func(n: int) -> int: sum(n, n)
+
+// twice^k(2) == 2^(k+1). The chain is a stack of distinct call sites, which
+// nest freely without a structural cycle; only result memoization keeps its
+// evaluation cost linear rather than exponential in the depth.
+deep: twice(twice(twice(twice(twice(twice(twice(twice(2)))))))) @test(eq, 512)
+-- expect/error --
+sum: cannot convert value "func(a: int, b: int) -> int: (〈0;a〉 + 〈0;b〉)" of type *adt.FuncValue to JSON:
+    ./in.cue:3:8

@@ -1,0 +1,8 @@
+args: .
+-- cue.mod/module.cue --
+module: "mod.com"
+-- a.cue --
+a: 1
+-- expect --
+error:
+no language version declared in module.cue; run 'cue mod fix'

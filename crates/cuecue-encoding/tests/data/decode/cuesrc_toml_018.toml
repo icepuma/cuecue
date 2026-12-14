@@ -1,0 +1,15 @@
+
+nested = ''' can contain '' quotes '''
+four   = ''''four''''
+double = '''
+line one
+line two'''
+double_indented = '''
+	line one
+	line two
+	'''
+escaped = '''\
+line one \
+line two.\
+'''
+			

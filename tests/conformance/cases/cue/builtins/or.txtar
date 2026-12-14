@@ -1,0 +1,21 @@
+# source: cue-src/testdata/builtins/or.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+// unwrap into single value
+unwrap: or([1, 1, 1]) @test(eq, 1)
+
+// unique duplicate values
+unique1: or([2, 1, 1, 2]) @test(eq, 2 | 1)
+
+unique2: or([{a: 1}, {a: 1}, {a: 2}]) @test(eq, {a: 1} | {a: 2})
+
+// do not unique embedded scalars with differing values for child definitions.
+embed1: or([{2, #x: 1}, {2, #x: 2}]) @test(eq, {2, #x: 1} | {2, #x: 2})
+-- expect/error --
+embed1: incomplete value 2 | 2:
+    ./in.cue:10:9
+unique1: incomplete value 2 | 1:
+    ./in.cue:5:10
+unique2: incomplete value {a:1} | {a:2}:
+    ./in.cue:7:10

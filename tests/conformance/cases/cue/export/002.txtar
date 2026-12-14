@@ -1,0 +1,7 @@
+# source: cue-src/testdata/export/002.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+'hello\nworld'
+-- expect/export.json --
+"aGVsbG8Kd29ybGQ="

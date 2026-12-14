@@ -1,0 +1,4 @@
+exit 1
+true: conflicting values 2 and 1:
+    ./y_key_bool_dup.yaml:1:7
+    ./y_key_bool_dup.yaml:2:7

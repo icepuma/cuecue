@@ -1,0 +1,19 @@
+# source: cue-src/testdata/resolve/013_custom_validators.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+import "strings"
+
+a: strings.ContainsAny("ab")
+a: "after" @test(eq, "after")
+
+b: strings.ContainsAny("c")
+b: "dog" @test(err, code=eval, contains="invalid value \"dog\"", pos=[-1:4, -1:24, 0:4])
+
+c: strings.ContainsAny("d") & strings.ContainsAny("g")
+c: "dog" @test(eq, "dog")
+-- expect/error --
+b: invalid value "dog" (does not satisfy strings.ContainsAny("c")):
+    ./in.cue:6:4
+    ./in.cue:6:24
+    ./in.cue:7:4

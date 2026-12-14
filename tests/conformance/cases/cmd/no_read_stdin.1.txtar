@@ -1,0 +1,5 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/no_read_stdin.txtar
+cmd: export
+-- in/- --
+-- expect/error --
+no CUE files in .

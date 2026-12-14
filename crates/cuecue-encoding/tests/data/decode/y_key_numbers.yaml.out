@@ -1,0 +1,4 @@
+exit 1
+null: conflicting values "h" and "g":
+    ./y_key_numbers.yaml:7:7
+    ./y_key_numbers.yaml:8:4

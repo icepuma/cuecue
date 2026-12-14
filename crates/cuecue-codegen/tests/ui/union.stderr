@@ -1,0 +1,5 @@
+error: CueSchema cannot be derived for unions
+ --> tests/ui/union.rs:4:1
+  |
+4 | union U {
+  | ^^^^^

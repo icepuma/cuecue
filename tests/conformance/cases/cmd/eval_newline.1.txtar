@@ -1,0 +1,7 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/eval_newline.txtar
+cmd: export
+arg: ./data.cue
+-- in/data.cue --
+3
+-- expect/export.json --
+3

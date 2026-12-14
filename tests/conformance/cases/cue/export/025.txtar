@@ -1,0 +1,19 @@
+# source: cue-src/testdata/export/025.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+{
+	b: [{
+		{[_]~(X,_): int}
+		if a > 4 {
+			f: 4
+		}
+	}][a]
+	a: int
+	c: *1 | 2
+}
+-- expect/error --
+a: incomplete value int:
+    ./in.cue:8:5
+b: invalid non-ground value int (must be concrete int):
+    ./in.cue:8:5

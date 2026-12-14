@@ -1,0 +1,80 @@
+// Prints, for each schema of the external JSON-Schema-Test-Suite data, Go's Extract result.
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"cuelang.org/go/cue/cuecontext"
+	"cuelang.org/go/cue/format"
+	cuejson "cuelang.org/go/encoding/json"
+	"cuelang.org/go/encoding/jsonschema"
+)
+
+type schema struct {
+	Description string          `json:"description"`
+	Schema      json.RawMessage `json:"schema"`
+	Skip        map[string]string `json:"skip"`
+}
+
+type out struct {
+	File        string `json:"file"`
+	Description string `json:"description"`
+	Version     string `json:"version"`
+	Schema      string `json:"schema"`
+	Cue         string `json:"cue,omitempty"`
+	Error       string `json:"error,omitempty"`
+}
+
+func main() {
+	root := os.Args[1]
+	vers := map[string]jsonschema.Version{
+		"draft4": jsonschema.VersionDraft4, "draft6": jsonschema.VersionDraft6,
+		"draft7": jsonschema.VersionDraft7, "draft2019-09": jsonschema.VersionDraft2019_09,
+		"draft2020-12": jsonschema.VersionDraft2020_12,
+	}
+	var files []string
+	filepath.Walk(root, func(p string, info os.FileInfo, err error) error {
+		if strings.HasSuffix(p, ".json") {
+			files = append(files, p)
+		}
+		return nil
+	})
+	sort.Strings(files)
+	ctx := cuecontext.New()
+	enc := json.NewEncoder(os.Stdout)
+	for _, f := range files {
+		rel, _ := filepath.Rel(root, f)
+		vstr, _, _ := strings.Cut(rel, "/")
+		b, _ := os.ReadFile(f)
+		var ss []schema
+		if err := json.Unmarshal(b, &ss); err != nil {
+			panic(err)
+		}
+		for _, s := range ss {
+			o := out{File: rel, Description: s.Description, Version: vstr, Schema: string(s.Schema)}
+			expr, err := cuejson.Extract("schema.json", s.Schema)
+			if err != nil {
+				panic(err)
+			}
+			v := ctx.BuildExpr(expr)
+			fa, err := jsonschema.Extract(v, &jsonschema.Config{StrictFeatures: true, DefaultVersion: vers[vstr]})
+			if err != nil {
+				o.Error = err.Error()
+			} else {
+				b, err := format.Node(fa)
+				if err != nil {
+					panic(err)
+				}
+				o.Cue = string(b)
+			}
+			if err := enc.Encode(o); err != nil {
+				panic(fmt.Sprint(err))
+			}
+		}
+	}
+}

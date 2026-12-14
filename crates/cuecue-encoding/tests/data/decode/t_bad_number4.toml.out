@@ -1,0 +1,3 @@
+exit 1
+radix prefix must be followed by at least one digit:
+    ./t_bad_number4.toml:1:5

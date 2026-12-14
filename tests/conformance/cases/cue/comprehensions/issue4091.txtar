@@ -1,0 +1,47 @@
+# source: cue-src/testdata/comprehensions/issue4091.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+output: (_Generator & {_input: _obj})._output @test(eq, {
+	genID: "id1"
+	_id: "id1"
+	volumeMounts: [{name: "mount1"}]
+	_volumes: {mount1: {name: "mount1"}}
+	volumes: {mount1: {name: "mount1"}}
+})
+
+_obj: spec: {
+	_id: "id1"
+	volumeMounts: [{name: "mount1"}]
+	_volumes: {
+		for _, vm in spec.volumeMounts {
+			(vm.name): name: vm.name
+		}
+	}
+	if len(_volumes) > 0 {
+		volumes: _volumes
+	}
+}
+_Generator: {
+	_input: {...}
+	_output: _input.spec
+	if _input.spec._id != _|_ {
+		_output: genID: (_input.spec._id)
+	}
+}
+-- expect/export.json --
+{
+    "output": {
+        "genID": "id1",
+        "volumeMounts": [
+            {
+                "name": "mount1"
+            }
+        ],
+        "volumes": {
+            "mount1": {
+                "name": "mount1"
+            }
+        }
+    }
+}

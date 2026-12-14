@@ -1,0 +1,169 @@
+# source: cue-src/testdata/choosedefault/002_associativity_of_defaults.txtar
+cmd: export
+arg: in.cue
+arg: complex.cue
+arg: issue3908.cue
+arg: issue1317.cue
+-- in/in.cue --
+a: *"a" | ("b" | "c")  @test(eq, *"a" | "b" | "c")
+b: (*"a" | "b") | "c"  @test(eq, *"a" | "b" | "c")
+c: *"a" | (*"b" | "c") @test(eq, *"a" | "b" | "c")
+x: a & b               @test(eq, *"a" | "b" | "c")
+y: b & c               @test(eq, *"a" | "b" | "c")
+
+s1: *1 | ((*2 | 3) & (2 | *3)) @test(eq, *1 | 2 | 3)
+s2: *1 | ((*2 | 3) & (*2 | 3)) @test(eq, *1 | 2 | 3)
+s3: *1 | ((*2 | 3) & 3)        @test(eq, *1 | 3)
+s4: *1 | ((*2 | 3) & 2)        @test(eq, *1 | 2)
+s5: *1 | *(*2 | 3)             @test(eq, *1 | *2 | 3)
+
+e1: *(1&2) | (*"x" | string)   @test(eq, "x" | string)
+e2: (*"x" | string) | *(1&2)   @test(eq, "x" | string)
+
+-- in/complex.cue --
+// add some test cases suggested by an automated prover based on this pattern:
+// 1. ValK = (ValA & ValB_ND) & ValC_D \neq _|_ (the element we track must exist).
+// 2. ValC_D & (ValA & ValB_D) = _|_ (for Path 1 Cond(ValC_D, Disj_AB) to be true).
+// 3. ValC_D & ValB_D \neq _|_ (for Path 2 Cond(ValC_D, Disj_B) to be false).
+
+// Let's define these CUE values. The trick is that ValA must introduce a
+// component that causes ValC_D to conflict with (ValA & ValB_D),
+// but ValC_D must *not* conflict with ValB_D on its own.
+t1: {
+	va:  {a: 1, b: 2}
+	vb1: {c: 3}
+	vb2: {c: 4}
+	vc : {c: 4}
+	vd:  string
+
+	A: va | vd          @test(eq, {a: 1, b: 2} | string)
+	B: *vb1 | vb2 | vd  @test(eq, *{c: 3} | {c: 4} | string)
+	C: *vc | vd         @test(eq, *{c: 4} | string)
+
+	p1: (A & B) & C @test(eq, *{a: 1, b: 2, c: 4} | string)
+	p2: A & (B & C) @test(eq, *{a: 1, b: 2, c: 4} | string)
+}
+t2: {
+	va:  0 | 1 | 2
+	vb1: 2 | 3
+	vb2: 0 | 1 | 4
+	vc:  0 | 3 | 4
+	vd:  string
+
+	A: va | vd          @test(eq, 0 | 1 | 2 | string)
+	B: *vb1 | vb2 | vd  @test(eq, *2 | *3 |0 | 1 | 4 | string)
+	C: *vc | vd         @test(eq, *0 | *3 | *4 | string)
+
+	p1: (A & B) & C @test(eq, *0 | string)
+	p2: A & (B & C) @test(eq, *0 | string)
+}
+-- in/issue3908.cue --
+// issue3908: Tests that nested defaults (e.g. null default overridden by a
+// string default) are handled correctly in evalv3. https://cuelang.org/issue/3908
+issue3908: reduced: {
+	@test(permute)
+	string | *null
+	string | *"str"
+	@test(eq, *"str" | string)
+}
+issue3908: full: {
+	out: #Schema & { field: string | *"dataDefault" }
+	#Schema: field: string | *null
+	@test(eq, {
+		out: field: *"dataDefault" | string
+		#Schema: field: *null | string
+	})
+}
+-- in/issue1317.cue --
+// issue1317: nesting default marks inside the arms of an outer disjunction
+// gave results that depended on which arm came first, and that did not follow
+// the spec's M1/M3/D1/D2 rules. The expected values are the spec-derived ones
+// worked out in the issue; where it writes a plain "1 | 2" the marked form
+// "*1 | *2" is equivalent, as two defaults select no single one.
+// https://cuelang.org/issue/1317
+issue1317: a: [{
+	x: *(1|2) | (1|*2)
+	y: *(1|2) | (*1|2)
+}, {
+	// Swapping the outer arms must not change the outcome.
+	x: (1|*2) | *(1|2)
+	y: (*1|2) | *(1|2)
+}, {
+	x: (1|2) | (1|*2)
+	y: (1|2) | (*1|2)
+}] @test(eq, [{
+	x: *1 | *2 // rules M1 and M3
+	y: *1 | *2
+}, {
+	x: *1 | *2
+	y: *1 | *2
+}, {
+	x: *2 | 1 // rule D1
+	y: *1 | 2
+}])
+
+issue1317: b: [{
+	x: *1 | (1|*2)
+	y: *1 | (*1|2)
+}, {
+	x: (1|*2) | *1
+	y: (*1|2) | *1
+}, {
+	x: 1 | (1|*2)
+	y: 1 | (*1|2)
+}] @test(eq, [{
+	x: *1 | 2 // rules M1, M3 and D1
+	y: *1 | 2
+}, {
+	x: *1 | 2
+	y: *1 | 2
+}, {
+	x: *2 | 1 // rule D1
+	y: *1 | 2
+}])
+
+issue1317: c: [{
+	x: (*1|2) | (*1|2)
+	y: *(*1|2) | (*1|2)
+	z: (*1|2) | *(*1|2)
+}] @test(eq, [{
+	// All three agree by rule D2.
+	x: *1 | 2
+	y: *1 | 2
+	z: *1 | 2
+}])
+-- expect/error --
+e1: incomplete value "x" | string:
+    ./in.cue:13:5
+e2: incomplete value "x" | string:
+    ./in.cue:14:5
+issue1317.a.0.x: incomplete value 1 | 2:
+    ./issue1317.cue:8:7
+issue1317.a.0.y: incomplete value 1 | 2:
+    ./issue1317.cue:9:7
+issue1317.a.1.x: incomplete value 1 | 2:
+    ./issue1317.cue:12:16
+issue1317.a.1.y: incomplete value 1 | 2:
+    ./issue1317.cue:13:16
+s5: incomplete value 1 | 2:
+    ./in.cue:11:5
+t1.A: incomplete value {a:1,b:2} | string:
+    ./complex.cue:16:5
+t1.vd: incomplete value string:
+    ./complex.cue:14:7
+t2.A: incomplete value 0 | 1 | 2 | string:
+    ./complex.cue:30:5
+t2.B: incomplete value 2 | 3:
+    ./complex.cue:31:6
+t2.C: incomplete value 0 | 3 | 4:
+    ./complex.cue:32:6
+t2.va: incomplete value 0 | 1 | 2:
+    ./complex.cue:24:7
+t2.vb1: incomplete value 2 | 3:
+    ./complex.cue:25:7
+t2.vb2: incomplete value 0 | 1 | 4:
+    ./complex.cue:26:7
+t2.vc: incomplete value 0 | 3 | 4:
+    ./complex.cue:27:7
+t2.vd: incomplete value string:
+    ./complex.cue:28:7

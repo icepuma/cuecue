@@ -1,0 +1,782 @@
+{"fn": "time.Parse", "args": ["Mon Jan _2 15:04:05 2006", "Mon Jan  2 15:04:05 2006"], "ok": "2006-01-02T15:04:05Z"}
+{"fn": "time.Format", "args": ["Mon Jan  2 15:04:05 2006", "Mon Jan _2 15:04:05 2006"], "ok": true}
+{"fn": "time.Parse", "args": ["Mon Jan _2 15:04:05 2006", "Mon Jan  2 15:04:05 2006"], "ok": "2006-01-02T15:04:05Z"}
+{"fn": "time.Format", "args": ["Mon Jan  2 15:04:05 2006", "Mon Jan _2 15:04:05 2006"], "ok": true}
+{"fn": "time.Parse", "args": ["Mon Jan _2 15:04:05 2006", "Sat Jan  1 00:00:00 0000"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["Sat Jan  1 00:00:00 0000", "Mon Jan _2 15:04:05 2006"], "ok": true}
+{"fn": "time.Parse", "args": ["Mon Jan _2 15:04:05 2006", "Fri Dec 31 23:59:59 9999"], "ok": "9999-12-31T23:59:59Z"}
+{"fn": "time.Format", "args": ["Fri Dec 31 23:59:59 9999", "Mon Jan _2 15:04:05 2006"], "ok": true}
+{"fn": "time.Parse", "args": ["Mon Jan _2 15:04:05 2006", "Sat Feb 29 00:00:00 2020"], "ok": "2020-02-29T00:00:00Z"}
+{"fn": "time.Format", "args": ["Sat Feb 29 00:00:00 2020", "Mon Jan _2 15:04:05 2006"], "ok": true}
+{"fn": "time.Parse", "args": ["Mon Jan _2 15:04:05 2006", "Fri Dec 31 12:30:00 1999"], "ok": "1999-12-31T12:30:00Z"}
+{"fn": "time.Format", "args": ["Fri Dec 31 12:30:00 1999", "Mon Jan _2 15:04:05 2006"], "ok": true}
+{"fn": "time.Parse", "args": ["Mon Jan _2 15:04:05 2006", "Sun Jul  4 09:08:07 2021"], "ok": "2021-07-04T09:08:07Z"}
+{"fn": "time.Format", "args": ["Sun Jul  4 09:08:07 2021", "Mon Jan _2 15:04:05 2006"], "ok": true}
+{"fn": "time.Parse", "args": ["Mon Jan _2 15:04:05 2006", "Thu Jan  1 00:00:00 1970"], "ok": "1970-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["Thu Jan  1 00:00:00 1970", "Mon Jan _2 15:04:05 2006"], "ok": true}
+{"fn": "time.Parse", "args": ["Mon Jan _2 15:04:05 MST 2006", "Mon Jan  2 15:04:05 UTC 2006"], "ok": "2006-01-02T15:04:05Z"}
+{"fn": "time.Format", "args": ["Mon Jan  2 15:04:05 UTC 2006", "Mon Jan _2 15:04:05 MST 2006"], "ok": true}
+{"fn": "time.Parse", "args": ["Mon Jan _2 15:04:05 MST 2006", "Mon Jan  2 15:04:05 -0730 2006"], "err": "parsing time \"Mon Jan  2 15:04:05 -0730 2006\" as \"Mon Jan _2 15:04:05 MST 2006\": cannot parse \"-0730 2006\" as \"MST\""}
+{"fn": "time.Format", "args": ["Mon Jan  2 15:04:05 -0730 2006", "Mon Jan _2 15:04:05 MST 2006"], "err": "invalid time \"Mon Jan  2 15:04:05 -0730 2006\""}
+{"fn": "time.Parse", "args": ["Mon Jan _2 15:04:05 MST 2006", "Sat Jan  1 00:00:00 UTC 0000"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["Sat Jan  1 00:00:00 UTC 0000", "Mon Jan _2 15:04:05 MST 2006"], "ok": true}
+{"fn": "time.Parse", "args": ["Mon Jan _2 15:04:05 MST 2006", "Fri Dec 31 23:59:59 UTC 9999"], "ok": "9999-12-31T23:59:59Z"}
+{"fn": "time.Format", "args": ["Fri Dec 31 23:59:59 UTC 9999", "Mon Jan _2 15:04:05 MST 2006"], "ok": true}
+{"fn": "time.Parse", "args": ["Mon Jan _2 15:04:05 MST 2006", "Sat Feb 29 00:00:00 +0100 2020"], "err": "parsing time \"Sat Feb 29 00:00:00 +0100 2020\" as \"Mon Jan _2 15:04:05 MST 2006\": cannot parse \"+0100 2020\" as \"MST\""}
+{"fn": "time.Format", "args": ["Sat Feb 29 00:00:00 +0100 2020", "Mon Jan _2 15:04:05 MST 2006"], "err": "invalid time \"Sat Feb 29 00:00:00 +0100 2020\""}
+{"fn": "time.Parse", "args": ["Mon Jan _2 15:04:05 MST 2006", "Fri Dec 31 12:30:00 UTC 1999"], "ok": "1999-12-31T12:30:00Z"}
+{"fn": "time.Format", "args": ["Fri Dec 31 12:30:00 UTC 1999", "Mon Jan _2 15:04:05 MST 2006"], "ok": true}
+{"fn": "time.Parse", "args": ["Mon Jan _2 15:04:05 MST 2006", "Sun Jul  4 09:08:07 +0545 2021"], "err": "parsing time \"Sun Jul  4 09:08:07 +0545 2021\" as \"Mon Jan _2 15:04:05 MST 2006\": cannot parse \"+0545 2021\" as \"MST\""}
+{"fn": "time.Format", "args": ["Sun Jul  4 09:08:07 +0545 2021", "Mon Jan _2 15:04:05 MST 2006"], "err": "invalid time \"Sun Jul  4 09:08:07 +0545 2021\""}
+{"fn": "time.Parse", "args": ["Mon Jan _2 15:04:05 MST 2006", "Thu Jan  1 00:00:00 UTC 1970"], "ok": "1970-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["Thu Jan  1 00:00:00 UTC 1970", "Mon Jan _2 15:04:05 MST 2006"], "ok": true}
+{"fn": "time.Parse", "args": ["Mon Jan 02 15:04:05 -0700 2006", "Mon Jan 02 15:04:05 +0000 2006"], "ok": "2006-01-02T15:04:05Z"}
+{"fn": "time.Format", "args": ["Mon Jan 02 15:04:05 +0000 2006", "Mon Jan 02 15:04:05 -0700 2006"], "ok": true}
+{"fn": "time.Parse", "args": ["Mon Jan 02 15:04:05 -0700 2006", "Mon Jan 02 15:04:05 -0730 2006"], "ok": "2006-01-02T22:34:05Z"}
+{"fn": "time.Format", "args": ["Mon Jan 02 15:04:05 -0730 2006", "Mon Jan 02 15:04:05 -0700 2006"], "ok": true}
+{"fn": "time.Parse", "args": ["Mon Jan 02 15:04:05 -0700 2006", "Sat Jan 01 00:00:00 +0000 0000"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["Sat Jan 01 00:00:00 +0000 0000", "Mon Jan 02 15:04:05 -0700 2006"], "ok": true}
+{"fn": "time.Parse", "args": ["Mon Jan 02 15:04:05 -0700 2006", "Fri Dec 31 23:59:59 +0000 9999"], "ok": "9999-12-31T23:59:59Z"}
+{"fn": "time.Format", "args": ["Fri Dec 31 23:59:59 +0000 9999", "Mon Jan 02 15:04:05 -0700 2006"], "ok": true}
+{"fn": "time.Parse", "args": ["Mon Jan 02 15:04:05 -0700 2006", "Sat Feb 29 00:00:00 +0100 2020"], "ok": "2020-02-28T23:00:00Z"}
+{"fn": "time.Format", "args": ["Sat Feb 29 00:00:00 +0100 2020", "Mon Jan 02 15:04:05 -0700 2006"], "ok": true}
+{"fn": "time.Parse", "args": ["Mon Jan 02 15:04:05 -0700 2006", "Fri Dec 31 12:30:00 +0000 1999"], "ok": "1999-12-31T12:30:00Z"}
+{"fn": "time.Format", "args": ["Fri Dec 31 12:30:00 +0000 1999", "Mon Jan 02 15:04:05 -0700 2006"], "ok": true}
+{"fn": "time.Parse", "args": ["Mon Jan 02 15:04:05 -0700 2006", "Sun Jul 04 09:08:07 +0545 2021"], "ok": "2021-07-04T03:23:07Z"}
+{"fn": "time.Format", "args": ["Sun Jul 04 09:08:07 +0545 2021", "Mon Jan 02 15:04:05 -0700 2006"], "ok": true}
+{"fn": "time.Parse", "args": ["Mon Jan 02 15:04:05 -0700 2006", "Thu Jan 01 00:00:00 +0000 1970"], "ok": "1970-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["Thu Jan 01 00:00:00 +0000 1970", "Mon Jan 02 15:04:05 -0700 2006"], "ok": true}
+{"fn": "time.Parse", "args": ["02 Jan 06 15:04 MST", "02 Jan 06 15:04 UTC"], "ok": "2006-01-02T15:04:00Z"}
+{"fn": "time.Format", "args": ["02 Jan 06 15:04 UTC", "02 Jan 06 15:04 MST"], "ok": true}
+{"fn": "time.Parse", "args": ["02 Jan 06 15:04 MST", "02 Jan 06 15:04 -0730"], "err": "parsing time \"02 Jan 06 15:04 -0730\" as \"02 Jan 06 15:04 MST\": cannot parse \"-0730\" as \"MST\""}
+{"fn": "time.Format", "args": ["02 Jan 06 15:04 -0730", "02 Jan 06 15:04 MST"], "err": "invalid time \"02 Jan 06 15:04 -0730\""}
+{"fn": "time.Parse", "args": ["02 Jan 06 15:04 MST", "01 Jan 00 00:00 UTC"], "ok": "2000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["01 Jan 00 00:00 UTC", "02 Jan 06 15:04 MST"], "ok": true}
+{"fn": "time.Parse", "args": ["02 Jan 06 15:04 MST", "31 Dec 99 23:59 UTC"], "ok": "1999-12-31T23:59:00Z"}
+{"fn": "time.Format", "args": ["31 Dec 99 23:59 UTC", "02 Jan 06 15:04 MST"], "ok": true}
+{"fn": "time.Parse", "args": ["02 Jan 06 15:04 MST", "29 Feb 20 00:00 +0100"], "err": "parsing time \"29 Feb 20 00:00 +0100\" as \"02 Jan 06 15:04 MST\": cannot parse \"+0100\" as \"MST\""}
+{"fn": "time.Format", "args": ["29 Feb 20 00:00 +0100", "02 Jan 06 15:04 MST"], "err": "invalid time \"29 Feb 20 00:00 +0100\""}
+{"fn": "time.Parse", "args": ["02 Jan 06 15:04 MST", "31 Dec 99 12:30 UTC"], "ok": "1999-12-31T12:30:00Z"}
+{"fn": "time.Format", "args": ["31 Dec 99 12:30 UTC", "02 Jan 06 15:04 MST"], "ok": true}
+{"fn": "time.Parse", "args": ["02 Jan 06 15:04 MST", "04 Jul 21 09:08 +0545"], "err": "parsing time \"04 Jul 21 09:08 +0545\" as \"02 Jan 06 15:04 MST\": cannot parse \"+0545\" as \"MST\""}
+{"fn": "time.Format", "args": ["04 Jul 21 09:08 +0545", "02 Jan 06 15:04 MST"], "err": "invalid time \"04 Jul 21 09:08 +0545\""}
+{"fn": "time.Parse", "args": ["02 Jan 06 15:04 MST", "01 Jan 70 00:00 UTC"], "ok": "1970-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["01 Jan 70 00:00 UTC", "02 Jan 06 15:04 MST"], "ok": true}
+{"fn": "time.Parse", "args": ["02 Jan 06 15:04 -0700", "02 Jan 06 15:04 +0000"], "ok": "2006-01-02T15:04:00Z"}
+{"fn": "time.Format", "args": ["02 Jan 06 15:04 +0000", "02 Jan 06 15:04 -0700"], "ok": true}
+{"fn": "time.Parse", "args": ["02 Jan 06 15:04 -0700", "02 Jan 06 15:04 -0730"], "ok": "2006-01-02T22:34:00Z"}
+{"fn": "time.Format", "args": ["02 Jan 06 15:04 -0730", "02 Jan 06 15:04 -0700"], "ok": true}
+{"fn": "time.Parse", "args": ["02 Jan 06 15:04 -0700", "01 Jan 00 00:00 +0000"], "ok": "2000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["01 Jan 00 00:00 +0000", "02 Jan 06 15:04 -0700"], "ok": true}
+{"fn": "time.Parse", "args": ["02 Jan 06 15:04 -0700", "31 Dec 99 23:59 +0000"], "ok": "1999-12-31T23:59:00Z"}
+{"fn": "time.Format", "args": ["31 Dec 99 23:59 +0000", "02 Jan 06 15:04 -0700"], "ok": true}
+{"fn": "time.Parse", "args": ["02 Jan 06 15:04 -0700", "29 Feb 20 00:00 +0100"], "ok": "2020-02-28T23:00:00Z"}
+{"fn": "time.Format", "args": ["29 Feb 20 00:00 +0100", "02 Jan 06 15:04 -0700"], "ok": true}
+{"fn": "time.Parse", "args": ["02 Jan 06 15:04 -0700", "31 Dec 99 12:30 +0000"], "ok": "1999-12-31T12:30:00Z"}
+{"fn": "time.Format", "args": ["31 Dec 99 12:30 +0000", "02 Jan 06 15:04 -0700"], "ok": true}
+{"fn": "time.Parse", "args": ["02 Jan 06 15:04 -0700", "04 Jul 21 09:08 +0545"], "ok": "2021-07-04T03:23:00Z"}
+{"fn": "time.Format", "args": ["04 Jul 21 09:08 +0545", "02 Jan 06 15:04 -0700"], "ok": true}
+{"fn": "time.Parse", "args": ["02 Jan 06 15:04 -0700", "01 Jan 70 00:00 +0000"], "ok": "1970-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["01 Jan 70 00:00 +0000", "02 Jan 06 15:04 -0700"], "ok": true}
+{"fn": "time.Parse", "args": ["Monday, 02-Jan-06 15:04:05 MST", "Monday, 02-Jan-06 15:04:05 UTC"], "ok": "2006-01-02T15:04:05Z"}
+{"fn": "time.Format", "args": ["Monday, 02-Jan-06 15:04:05 UTC", "Monday, 02-Jan-06 15:04:05 MST"], "ok": true}
+{"fn": "time.Parse", "args": ["Monday, 02-Jan-06 15:04:05 MST", "Monday, 02-Jan-06 15:04:05 -0730"], "err": "parsing time \"Monday, 02-Jan-06 15:04:05 -0730\" as \"Monday, 02-Jan-06 15:04:05 MST\": cannot parse \"-0730\" as \"MST\""}
+{"fn": "time.Format", "args": ["Monday, 02-Jan-06 15:04:05 -0730", "Monday, 02-Jan-06 15:04:05 MST"], "err": "invalid time \"Monday, 02-Jan-06 15:04:05 -0730\""}
+{"fn": "time.Parse", "args": ["Monday, 02-Jan-06 15:04:05 MST", "Saturday, 01-Jan-00 00:00:00 UTC"], "ok": "2000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["Saturday, 01-Jan-00 00:00:00 UTC", "Monday, 02-Jan-06 15:04:05 MST"], "ok": true}
+{"fn": "time.Parse", "args": ["Monday, 02-Jan-06 15:04:05 MST", "Friday, 31-Dec-99 23:59:59 UTC"], "ok": "1999-12-31T23:59:59Z"}
+{"fn": "time.Format", "args": ["Friday, 31-Dec-99 23:59:59 UTC", "Monday, 02-Jan-06 15:04:05 MST"], "ok": true}
+{"fn": "time.Parse", "args": ["Monday, 02-Jan-06 15:04:05 MST", "Saturday, 29-Feb-20 00:00:00 +0100"], "err": "parsing time \"Saturday, 29-Feb-20 00:00:00 +0100\" as \"Monday, 02-Jan-06 15:04:05 MST\": cannot parse \"+0100\" as \"MST\""}
+{"fn": "time.Format", "args": ["Saturday, 29-Feb-20 00:00:00 +0100", "Monday, 02-Jan-06 15:04:05 MST"], "err": "invalid time \"Saturday, 29-Feb-20 00:00:00 +0100\""}
+{"fn": "time.Parse", "args": ["Monday, 02-Jan-06 15:04:05 MST", "Friday, 31-Dec-99 12:30:00 UTC"], "ok": "1999-12-31T12:30:00Z"}
+{"fn": "time.Format", "args": ["Friday, 31-Dec-99 12:30:00 UTC", "Monday, 02-Jan-06 15:04:05 MST"], "ok": true}
+{"fn": "time.Parse", "args": ["Monday, 02-Jan-06 15:04:05 MST", "Sunday, 04-Jul-21 09:08:07 +0545"], "err": "parsing time \"Sunday, 04-Jul-21 09:08:07 +0545\" as \"Monday, 02-Jan-06 15:04:05 MST\": cannot parse \"+0545\" as \"MST\""}
+{"fn": "time.Format", "args": ["Sunday, 04-Jul-21 09:08:07 +0545", "Monday, 02-Jan-06 15:04:05 MST"], "err": "invalid time \"Sunday, 04-Jul-21 09:08:07 +0545\""}
+{"fn": "time.Parse", "args": ["Monday, 02-Jan-06 15:04:05 MST", "Thursday, 01-Jan-70 00:00:00 UTC"], "ok": "1970-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["Thursday, 01-Jan-70 00:00:00 UTC", "Monday, 02-Jan-06 15:04:05 MST"], "ok": true}
+{"fn": "time.Parse", "args": ["Mon, 02 Jan 2006 15:04:05 MST", "Mon, 02 Jan 2006 15:04:05 UTC"], "ok": "2006-01-02T15:04:05Z"}
+{"fn": "time.Format", "args": ["Mon, 02 Jan 2006 15:04:05 UTC", "Mon, 02 Jan 2006 15:04:05 MST"], "ok": true}
+{"fn": "time.Parse", "args": ["Mon, 02 Jan 2006 15:04:05 MST", "Mon, 02 Jan 2006 15:04:05 -0730"], "err": "parsing time \"Mon, 02 Jan 2006 15:04:05 -0730\" as \"Mon, 02 Jan 2006 15:04:05 MST\": cannot parse \"-0730\" as \"MST\""}
+{"fn": "time.Format", "args": ["Mon, 02 Jan 2006 15:04:05 -0730", "Mon, 02 Jan 2006 15:04:05 MST"], "err": "invalid time \"Mon, 02 Jan 2006 15:04:05 -0730\""}
+{"fn": "time.Parse", "args": ["Mon, 02 Jan 2006 15:04:05 MST", "Sat, 01 Jan 0000 00:00:00 UTC"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["Sat, 01 Jan 0000 00:00:00 UTC", "Mon, 02 Jan 2006 15:04:05 MST"], "ok": true}
+{"fn": "time.Parse", "args": ["Mon, 02 Jan 2006 15:04:05 MST", "Fri, 31 Dec 9999 23:59:59 UTC"], "ok": "9999-12-31T23:59:59Z"}
+{"fn": "time.Format", "args": ["Fri, 31 Dec 9999 23:59:59 UTC", "Mon, 02 Jan 2006 15:04:05 MST"], "ok": true}
+{"fn": "time.Parse", "args": ["Mon, 02 Jan 2006 15:04:05 MST", "Sat, 29 Feb 2020 00:00:00 +0100"], "err": "parsing time \"Sat, 29 Feb 2020 00:00:00 +0100\" as \"Mon, 02 Jan 2006 15:04:05 MST\": cannot parse \"+0100\" as \"MST\""}
+{"fn": "time.Format", "args": ["Sat, 29 Feb 2020 00:00:00 +0100", "Mon, 02 Jan 2006 15:04:05 MST"], "err": "invalid time \"Sat, 29 Feb 2020 00:00:00 +0100\""}
+{"fn": "time.Parse", "args": ["Mon, 02 Jan 2006 15:04:05 MST", "Fri, 31 Dec 1999 12:30:00 UTC"], "ok": "1999-12-31T12:30:00Z"}
+{"fn": "time.Format", "args": ["Fri, 31 Dec 1999 12:30:00 UTC", "Mon, 02 Jan 2006 15:04:05 MST"], "ok": true}
+{"fn": "time.Parse", "args": ["Mon, 02 Jan 2006 15:04:05 MST", "Sun, 04 Jul 2021 09:08:07 +0545"], "err": "parsing time \"Sun, 04 Jul 2021 09:08:07 +0545\" as \"Mon, 02 Jan 2006 15:04:05 MST\": cannot parse \"+0545\" as \"MST\""}
+{"fn": "time.Format", "args": ["Sun, 04 Jul 2021 09:08:07 +0545", "Mon, 02 Jan 2006 15:04:05 MST"], "err": "invalid time \"Sun, 04 Jul 2021 09:08:07 +0545\""}
+{"fn": "time.Parse", "args": ["Mon, 02 Jan 2006 15:04:05 MST", "Thu, 01 Jan 1970 00:00:00 UTC"], "ok": "1970-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["Thu, 01 Jan 1970 00:00:00 UTC", "Mon, 02 Jan 2006 15:04:05 MST"], "ok": true}
+{"fn": "time.Parse", "args": ["Mon, 02 Jan 2006 15:04:05 -0700", "Mon, 02 Jan 2006 15:04:05 +0000"], "ok": "2006-01-02T15:04:05Z"}
+{"fn": "time.Format", "args": ["Mon, 02 Jan 2006 15:04:05 +0000", "Mon, 02 Jan 2006 15:04:05 -0700"], "ok": true}
+{"fn": "time.Parse", "args": ["Mon, 02 Jan 2006 15:04:05 -0700", "Mon, 02 Jan 2006 15:04:05 -0730"], "ok": "2006-01-02T22:34:05Z"}
+{"fn": "time.Format", "args": ["Mon, 02 Jan 2006 15:04:05 -0730", "Mon, 02 Jan 2006 15:04:05 -0700"], "ok": true}
+{"fn": "time.Parse", "args": ["Mon, 02 Jan 2006 15:04:05 -0700", "Sat, 01 Jan 0000 00:00:00 +0000"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["Sat, 01 Jan 0000 00:00:00 +0000", "Mon, 02 Jan 2006 15:04:05 -0700"], "ok": true}
+{"fn": "time.Parse", "args": ["Mon, 02 Jan 2006 15:04:05 -0700", "Fri, 31 Dec 9999 23:59:59 +0000"], "ok": "9999-12-31T23:59:59Z"}
+{"fn": "time.Format", "args": ["Fri, 31 Dec 9999 23:59:59 +0000", "Mon, 02 Jan 2006 15:04:05 -0700"], "ok": true}
+{"fn": "time.Parse", "args": ["Mon, 02 Jan 2006 15:04:05 -0700", "Sat, 29 Feb 2020 00:00:00 +0100"], "ok": "2020-02-28T23:00:00Z"}
+{"fn": "time.Format", "args": ["Sat, 29 Feb 2020 00:00:00 +0100", "Mon, 02 Jan 2006 15:04:05 -0700"], "ok": true}
+{"fn": "time.Parse", "args": ["Mon, 02 Jan 2006 15:04:05 -0700", "Fri, 31 Dec 1999 12:30:00 +0000"], "ok": "1999-12-31T12:30:00Z"}
+{"fn": "time.Format", "args": ["Fri, 31 Dec 1999 12:30:00 +0000", "Mon, 02 Jan 2006 15:04:05 -0700"], "ok": true}
+{"fn": "time.Parse", "args": ["Mon, 02 Jan 2006 15:04:05 -0700", "Sun, 04 Jul 2021 09:08:07 +0545"], "ok": "2021-07-04T03:23:07Z"}
+{"fn": "time.Format", "args": ["Sun, 04 Jul 2021 09:08:07 +0545", "Mon, 02 Jan 2006 15:04:05 -0700"], "ok": true}
+{"fn": "time.Parse", "args": ["Mon, 02 Jan 2006 15:04:05 -0700", "Thu, 01 Jan 1970 00:00:00 +0000"], "ok": "1970-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["Thu, 01 Jan 1970 00:00:00 +0000", "Mon, 02 Jan 2006 15:04:05 -0700"], "ok": true}
+{"fn": "time.Parse", "args": ["2006-01-02T15:04:05Z07:00", "2006-01-02T15:04:05Z"], "ok": "2006-01-02T15:04:05Z"}
+{"fn": "time.Format", "args": ["2006-01-02T15:04:05Z", "2006-01-02T15:04:05Z07:00"], "ok": true}
+{"fn": "time.Parse", "args": ["2006-01-02T15:04:05Z07:00", "2006-01-02T15:04:05-07:30"], "ok": "2006-01-02T22:34:05Z"}
+{"fn": "time.Format", "args": ["2006-01-02T15:04:05-07:30", "2006-01-02T15:04:05Z07:00"], "ok": true}
+{"fn": "time.Parse", "args": ["2006-01-02T15:04:05Z07:00", "0000-01-01T00:00:00Z"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["0000-01-01T00:00:00Z", "2006-01-02T15:04:05Z07:00"], "ok": true}
+{"fn": "time.Parse", "args": ["2006-01-02T15:04:05Z07:00", "9999-12-31T23:59:59Z"], "ok": "9999-12-31T23:59:59Z"}
+{"fn": "time.Format", "args": ["9999-12-31T23:59:59Z", "2006-01-02T15:04:05Z07:00"], "ok": true}
+{"fn": "time.Parse", "args": ["2006-01-02T15:04:05Z07:00", "2020-02-29T00:00:00+01:00"], "ok": "2020-02-28T23:00:00Z"}
+{"fn": "time.Format", "args": ["2020-02-29T00:00:00+01:00", "2006-01-02T15:04:05Z07:00"], "ok": true}
+{"fn": "time.Parse", "args": ["2006-01-02T15:04:05Z07:00", "1999-12-31T12:30:00Z"], "ok": "1999-12-31T12:30:00Z"}
+{"fn": "time.Format", "args": ["1999-12-31T12:30:00Z", "2006-01-02T15:04:05Z07:00"], "ok": true}
+{"fn": "time.Parse", "args": ["2006-01-02T15:04:05Z07:00", "2021-07-04T09:08:07+05:45"], "ok": "2021-07-04T03:23:07Z"}
+{"fn": "time.Format", "args": ["2021-07-04T09:08:07+05:45", "2006-01-02T15:04:05Z07:00"], "ok": true}
+{"fn": "time.Parse", "args": ["2006-01-02T15:04:05Z07:00", "1970-01-01T00:00:00Z"], "ok": "1970-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["1970-01-01T00:00:00Z", "2006-01-02T15:04:05Z07:00"], "ok": true}
+{"fn": "time.Parse", "args": ["2006-01-02T15:04:05.999999999Z07:00", "2006-01-02T15:04:05Z"], "ok": "2006-01-02T15:04:05Z"}
+{"fn": "time.Format", "args": ["2006-01-02T15:04:05Z", "2006-01-02T15:04:05.999999999Z07:00"], "ok": true}
+{"fn": "time.Parse", "args": ["2006-01-02T15:04:05.999999999Z07:00", "2006-01-02T15:04:05.123456789-07:30"], "ok": "2006-01-02T22:34:05.123456789Z"}
+{"fn": "time.Format", "args": ["2006-01-02T15:04:05.123456789-07:30", "2006-01-02T15:04:05.999999999Z07:00"], "ok": true}
+{"fn": "time.Parse", "args": ["2006-01-02T15:04:05.999999999Z07:00", "0000-01-01T00:00:00Z"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["0000-01-01T00:00:00Z", "2006-01-02T15:04:05.999999999Z07:00"], "ok": true}
+{"fn": "time.Parse", "args": ["2006-01-02T15:04:05.999999999Z07:00", "9999-12-31T23:59:59.999999999Z"], "ok": "9999-12-31T23:59:59.999999999Z"}
+{"fn": "time.Format", "args": ["9999-12-31T23:59:59.999999999Z", "2006-01-02T15:04:05.999999999Z07:00"], "ok": true}
+{"fn": "time.Parse", "args": ["2006-01-02T15:04:05.999999999Z07:00", "2020-02-29T00:00:00.5+01:00"], "ok": "2020-02-28T23:00:00.5Z"}
+{"fn": "time.Format", "args": ["2020-02-29T00:00:00.5+01:00", "2006-01-02T15:04:05.999999999Z07:00"], "ok": true}
+{"fn": "time.Parse", "args": ["2006-01-02T15:04:05.999999999Z07:00", "1999-12-31T12:30:00.01Z"], "ok": "1999-12-31T12:30:00.01Z"}
+{"fn": "time.Format", "args": ["1999-12-31T12:30:00.01Z", "2006-01-02T15:04:05.999999999Z07:00"], "ok": true}
+{"fn": "time.Parse", "args": ["2006-01-02T15:04:05.999999999Z07:00", "2021-07-04T09:08:07.0006+05:45"], "ok": "2021-07-04T03:23:07.0006Z"}
+{"fn": "time.Format", "args": ["2021-07-04T09:08:07.0006+05:45", "2006-01-02T15:04:05.999999999Z07:00"], "ok": true}
+{"fn": "time.Parse", "args": ["2006-01-02T15:04:05.999999999Z07:00", "1970-01-01T00:00:00Z"], "ok": "1970-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["1970-01-01T00:00:00Z", "2006-01-02T15:04:05.999999999Z07:00"], "ok": true}
+{"fn": "time.Parse", "args": ["2006-01-02", "2006-01-02"], "ok": "2006-01-02T00:00:00Z"}
+{"fn": "time.Format", "args": ["2006-01-02", "2006-01-02"], "ok": true}
+{"fn": "time.Parse", "args": ["2006-01-02", "2006-01-02"], "ok": "2006-01-02T00:00:00Z"}
+{"fn": "time.Format", "args": ["2006-01-02", "2006-01-02"], "ok": true}
+{"fn": "time.Parse", "args": ["2006-01-02", "0000-01-01"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["0000-01-01", "2006-01-02"], "ok": true}
+{"fn": "time.Parse", "args": ["2006-01-02", "9999-12-31"], "ok": "9999-12-31T00:00:00Z"}
+{"fn": "time.Format", "args": ["9999-12-31", "2006-01-02"], "ok": true}
+{"fn": "time.Parse", "args": ["2006-01-02", "2020-02-29"], "ok": "2020-02-29T00:00:00Z"}
+{"fn": "time.Format", "args": ["2020-02-29", "2006-01-02"], "ok": true}
+{"fn": "time.Parse", "args": ["2006-01-02", "1999-12-31"], "ok": "1999-12-31T00:00:00Z"}
+{"fn": "time.Format", "args": ["1999-12-31", "2006-01-02"], "ok": true}
+{"fn": "time.Parse", "args": ["2006-01-02", "2021-07-04"], "ok": "2021-07-04T00:00:00Z"}
+{"fn": "time.Format", "args": ["2021-07-04", "2006-01-02"], "ok": true}
+{"fn": "time.Parse", "args": ["2006-01-02", "1970-01-01"], "ok": "1970-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["1970-01-01", "2006-01-02"], "ok": true}
+{"fn": "time.Parse", "args": ["3:04PM", "3:04PM"], "ok": "0000-01-01T15:04:00Z"}
+{"fn": "time.Format", "args": ["3:04PM", "3:04PM"], "ok": true}
+{"fn": "time.Parse", "args": ["3:04PM", "3:04PM"], "ok": "0000-01-01T15:04:00Z"}
+{"fn": "time.Format", "args": ["3:04PM", "3:04PM"], "ok": true}
+{"fn": "time.Parse", "args": ["3:04PM", "12:00AM"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["12:00AM", "3:04PM"], "ok": true}
+{"fn": "time.Parse", "args": ["3:04PM", "11:59PM"], "ok": "0000-01-01T23:59:00Z"}
+{"fn": "time.Format", "args": ["11:59PM", "3:04PM"], "ok": true}
+{"fn": "time.Parse", "args": ["3:04PM", "12:00AM"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["12:00AM", "3:04PM"], "ok": true}
+{"fn": "time.Parse", "args": ["3:04PM", "12:30PM"], "ok": "0000-01-01T12:30:00Z"}
+{"fn": "time.Format", "args": ["12:30PM", "3:04PM"], "ok": true}
+{"fn": "time.Parse", "args": ["3:04PM", "9:08AM"], "ok": "0000-01-01T09:08:00Z"}
+{"fn": "time.Format", "args": ["9:08AM", "3:04PM"], "ok": true}
+{"fn": "time.Parse", "args": ["3:04PM", "12:00AM"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["12:00AM", "3:04PM"], "ok": true}
+{"fn": "time.Parse", "args": ["15:04", "15:04"], "ok": "0000-01-01T15:04:00Z"}
+{"fn": "time.Format", "args": ["15:04", "15:04"], "ok": true}
+{"fn": "time.Parse", "args": ["15:04", "15:04"], "ok": "0000-01-01T15:04:00Z"}
+{"fn": "time.Format", "args": ["15:04", "15:04"], "ok": true}
+{"fn": "time.Parse", "args": ["15:04", "00:00"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["00:00", "15:04"], "ok": true}
+{"fn": "time.Parse", "args": ["15:04", "23:59"], "ok": "0000-01-01T23:59:00Z"}
+{"fn": "time.Format", "args": ["23:59", "15:04"], "ok": true}
+{"fn": "time.Parse", "args": ["15:04", "00:00"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["00:00", "15:04"], "ok": true}
+{"fn": "time.Parse", "args": ["15:04", "12:30"], "ok": "0000-01-01T12:30:00Z"}
+{"fn": "time.Format", "args": ["12:30", "15:04"], "ok": true}
+{"fn": "time.Parse", "args": ["15:04", "09:08"], "ok": "0000-01-01T09:08:00Z"}
+{"fn": "time.Format", "args": ["09:08", "15:04"], "ok": true}
+{"fn": "time.Parse", "args": ["15:04", "00:00"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["00:00", "15:04"], "ok": true}
+{"fn": "time.Parse", "args": ["Jan _2 15:04:05", "Jan  2 15:04:05"], "ok": "0000-01-02T15:04:05Z"}
+{"fn": "time.Format", "args": ["Jan  2 15:04:05", "Jan _2 15:04:05"], "ok": true}
+{"fn": "time.Parse", "args": ["Jan _2 15:04:05", "Jan  2 15:04:05"], "ok": "0000-01-02T15:04:05Z"}
+{"fn": "time.Format", "args": ["Jan  2 15:04:05", "Jan _2 15:04:05"], "ok": true}
+{"fn": "time.Parse", "args": ["Jan _2 15:04:05", "Jan  1 00:00:00"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["Jan  1 00:00:00", "Jan _2 15:04:05"], "ok": true}
+{"fn": "time.Parse", "args": ["Jan _2 15:04:05", "Dec 31 23:59:59"], "ok": "0000-12-31T23:59:59Z"}
+{"fn": "time.Format", "args": ["Dec 31 23:59:59", "Jan _2 15:04:05"], "ok": true}
+{"fn": "time.Parse", "args": ["Jan _2 15:04:05", "Feb 29 00:00:00"], "ok": "0000-02-29T00:00:00Z"}
+{"fn": "time.Format", "args": ["Feb 29 00:00:00", "Jan _2 15:04:05"], "ok": true}
+{"fn": "time.Parse", "args": ["Jan _2 15:04:05", "Dec 31 12:30:00"], "ok": "0000-12-31T12:30:00Z"}
+{"fn": "time.Format", "args": ["Dec 31 12:30:00", "Jan _2 15:04:05"], "ok": true}
+{"fn": "time.Parse", "args": ["Jan _2 15:04:05", "Jul  4 09:08:07"], "ok": "0000-07-04T09:08:07Z"}
+{"fn": "time.Format", "args": ["Jul  4 09:08:07", "Jan _2 15:04:05"], "ok": true}
+{"fn": "time.Parse", "args": ["Jan _2 15:04:05", "Jan  1 00:00:00"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["Jan  1 00:00:00", "Jan _2 15:04:05"], "ok": true}
+{"fn": "time.Parse", "args": ["Jan _2 15:04:05.000", "Jan  2 15:04:05.000"], "ok": "0000-01-02T15:04:05Z"}
+{"fn": "time.Format", "args": ["Jan  2 15:04:05.000", "Jan _2 15:04:05.000"], "ok": true}
+{"fn": "time.Parse", "args": ["Jan _2 15:04:05.000", "Jan  2 15:04:05.123"], "ok": "0000-01-02T15:04:05.123Z"}
+{"fn": "time.Format", "args": ["Jan  2 15:04:05.123", "Jan _2 15:04:05.000"], "ok": true}
+{"fn": "time.Parse", "args": ["Jan _2 15:04:05.000", "Jan  1 00:00:00.000"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["Jan  1 00:00:00.000", "Jan _2 15:04:05.000"], "ok": true}
+{"fn": "time.Parse", "args": ["Jan _2 15:04:05.000", "Dec 31 23:59:59.999"], "ok": "0000-12-31T23:59:59.999Z"}
+{"fn": "time.Format", "args": ["Dec 31 23:59:59.999", "Jan _2 15:04:05.000"], "ok": true}
+{"fn": "time.Parse", "args": ["Jan _2 15:04:05.000", "Feb 29 00:00:00.500"], "ok": "0000-02-29T00:00:00.5Z"}
+{"fn": "time.Format", "args": ["Feb 29 00:00:00.500", "Jan _2 15:04:05.000"], "ok": true}
+{"fn": "time.Parse", "args": ["Jan _2 15:04:05.000", "Dec 31 12:30:00.010"], "ok": "0000-12-31T12:30:00.01Z"}
+{"fn": "time.Format", "args": ["Dec 31 12:30:00.010", "Jan _2 15:04:05.000"], "ok": true}
+{"fn": "time.Parse", "args": ["Jan _2 15:04:05.000", "Jul  4 09:08:07.000"], "ok": "0000-07-04T09:08:07Z"}
+{"fn": "time.Format", "args": ["Jul  4 09:08:07.000", "Jan _2 15:04:05.000"], "ok": true}
+{"fn": "time.Parse", "args": ["Jan _2 15:04:05.000", "Jan  1 00:00:00.000"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["Jan  1 00:00:00.000", "Jan _2 15:04:05.000"], "ok": true}
+{"fn": "time.Parse", "args": ["Jan _2 15:04:05.000000", "Jan  2 15:04:05.000000"], "ok": "0000-01-02T15:04:05Z"}
+{"fn": "time.Format", "args": ["Jan  2 15:04:05.000000", "Jan _2 15:04:05.000000"], "ok": true}
+{"fn": "time.Parse", "args": ["Jan _2 15:04:05.000000", "Jan  2 15:04:05.123456"], "ok": "0000-01-02T15:04:05.123456Z"}
+{"fn": "time.Format", "args": ["Jan  2 15:04:05.123456", "Jan _2 15:04:05.000000"], "ok": true}
+{"fn": "time.Parse", "args": ["Jan _2 15:04:05.000000", "Jan  1 00:00:00.000000"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["Jan  1 00:00:00.000000", "Jan _2 15:04:05.000000"], "ok": true}
+{"fn": "time.Parse", "args": ["Jan _2 15:04:05.000000", "Dec 31 23:59:59.999999"], "ok": "0000-12-31T23:59:59.999999Z"}
+{"fn": "time.Format", "args": ["Dec 31 23:59:59.999999", "Jan _2 15:04:05.000000"], "ok": true}
+{"fn": "time.Parse", "args": ["Jan _2 15:04:05.000000", "Feb 29 00:00:00.500000"], "ok": "0000-02-29T00:00:00.5Z"}
+{"fn": "time.Format", "args": ["Feb 29 00:00:00.500000", "Jan _2 15:04:05.000000"], "ok": true}
+{"fn": "time.Parse", "args": ["Jan _2 15:04:05.000000", "Dec 31 12:30:00.010000"], "ok": "0000-12-31T12:30:00.01Z"}
+{"fn": "time.Format", "args": ["Dec 31 12:30:00.010000", "Jan _2 15:04:05.000000"], "ok": true}
+{"fn": "time.Parse", "args": ["Jan _2 15:04:05.000000", "Jul  4 09:08:07.000600"], "ok": "0000-07-04T09:08:07.0006Z"}
+{"fn": "time.Format", "args": ["Jul  4 09:08:07.000600", "Jan _2 15:04:05.000000"], "ok": true}
+{"fn": "time.Parse", "args": ["Jan _2 15:04:05.000000", "Jan  1 00:00:00.000000"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["Jan  1 00:00:00.000000", "Jan _2 15:04:05.000000"], "ok": true}
+{"fn": "time.Parse", "args": ["Jan _2 15:04:05.000000000", "Jan  2 15:04:05.000000000"], "ok": "0000-01-02T15:04:05Z"}
+{"fn": "time.Format", "args": ["Jan  2 15:04:05.000000000", "Jan _2 15:04:05.000000000"], "ok": true}
+{"fn": "time.Parse", "args": ["Jan _2 15:04:05.000000000", "Jan  2 15:04:05.123456789"], "ok": "0000-01-02T15:04:05.123456789Z"}
+{"fn": "time.Format", "args": ["Jan  2 15:04:05.123456789", "Jan _2 15:04:05.000000000"], "ok": true}
+{"fn": "time.Parse", "args": ["Jan _2 15:04:05.000000000", "Jan  1 00:00:00.000000000"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["Jan  1 00:00:00.000000000", "Jan _2 15:04:05.000000000"], "ok": true}
+{"fn": "time.Parse", "args": ["Jan _2 15:04:05.000000000", "Dec 31 23:59:59.999999999"], "ok": "0000-12-31T23:59:59.999999999Z"}
+{"fn": "time.Format", "args": ["Dec 31 23:59:59.999999999", "Jan _2 15:04:05.000000000"], "ok": true}
+{"fn": "time.Parse", "args": ["Jan _2 15:04:05.000000000", "Feb 29 00:00:00.500000000"], "ok": "0000-02-29T00:00:00.5Z"}
+{"fn": "time.Format", "args": ["Feb 29 00:00:00.500000000", "Jan _2 15:04:05.000000000"], "ok": true}
+{"fn": "time.Parse", "args": ["Jan _2 15:04:05.000000000", "Dec 31 12:30:00.010000000"], "ok": "0000-12-31T12:30:00.01Z"}
+{"fn": "time.Format", "args": ["Dec 31 12:30:00.010000000", "Jan _2 15:04:05.000000000"], "ok": true}
+{"fn": "time.Parse", "args": ["Jan _2 15:04:05.000000000", "Jul  4 09:08:07.000600000"], "ok": "0000-07-04T09:08:07.0006Z"}
+{"fn": "time.Format", "args": ["Jul  4 09:08:07.000600000", "Jan _2 15:04:05.000000000"], "ok": true}
+{"fn": "time.Parse", "args": ["Jan _2 15:04:05.000000000", "Jan  1 00:00:00.000000000"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["Jan  1 00:00:00.000000000", "Jan _2 15:04:05.000000000"], "ok": true}
+{"fn": "time.Parse", "args": ["2006-01-02 15:04:05", "2006-01-02 15:04:05"], "ok": "2006-01-02T15:04:05Z"}
+{"fn": "time.Format", "args": ["2006-01-02 15:04:05", "2006-01-02 15:04:05"], "ok": true}
+{"fn": "time.Parse", "args": ["2006-01-02 15:04:05", "2006-01-02 15:04:05"], "ok": "2006-01-02T15:04:05Z"}
+{"fn": "time.Format", "args": ["2006-01-02 15:04:05", "2006-01-02 15:04:05"], "ok": true}
+{"fn": "time.Parse", "args": ["2006-01-02 15:04:05", "0000-01-01 00:00:00"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["0000-01-01 00:00:00", "2006-01-02 15:04:05"], "ok": true}
+{"fn": "time.Parse", "args": ["2006-01-02 15:04:05", "9999-12-31 23:59:59"], "ok": "9999-12-31T23:59:59Z"}
+{"fn": "time.Format", "args": ["9999-12-31 23:59:59", "2006-01-02 15:04:05"], "ok": true}
+{"fn": "time.Parse", "args": ["2006-01-02 15:04:05", "2020-02-29 00:00:00"], "ok": "2020-02-29T00:00:00Z"}
+{"fn": "time.Format", "args": ["2020-02-29 00:00:00", "2006-01-02 15:04:05"], "ok": true}
+{"fn": "time.Parse", "args": ["2006-01-02 15:04:05", "1999-12-31 12:30:00"], "ok": "1999-12-31T12:30:00Z"}
+{"fn": "time.Format", "args": ["1999-12-31 12:30:00", "2006-01-02 15:04:05"], "ok": true}
+{"fn": "time.Parse", "args": ["2006-01-02 15:04:05", "2021-07-04 09:08:07"], "ok": "2021-07-04T09:08:07Z"}
+{"fn": "time.Format", "args": ["2021-07-04 09:08:07", "2006-01-02 15:04:05"], "ok": true}
+{"fn": "time.Parse", "args": ["2006-01-02 15:04:05", "1970-01-01 00:00:00"], "ok": "1970-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["1970-01-01 00:00:00", "2006-01-02 15:04:05"], "ok": true}
+{"fn": "time.Parse", "args": ["01/02 03:04:05PM '06 -0700", "01/02 03:04:05PM '06 +0000"], "ok": "2006-01-02T15:04:05Z"}
+{"fn": "time.Format", "args": ["01/02 03:04:05PM '06 +0000", "01/02 03:04:05PM '06 -0700"], "ok": true}
+{"fn": "time.Parse", "args": ["01/02 03:04:05PM '06 -0700", "01/02 03:04:05PM '06 -0730"], "ok": "2006-01-02T22:34:05Z"}
+{"fn": "time.Format", "args": ["01/02 03:04:05PM '06 -0730", "01/02 03:04:05PM '06 -0700"], "ok": true}
+{"fn": "time.Parse", "args": ["01/02 03:04:05PM '06 -0700", "01/01 12:00:00AM '00 +0000"], "ok": "2000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["01/01 12:00:00AM '00 +0000", "01/02 03:04:05PM '06 -0700"], "ok": true}
+{"fn": "time.Parse", "args": ["01/02 03:04:05PM '06 -0700", "12/31 11:59:59PM '99 +0000"], "ok": "1999-12-31T23:59:59Z"}
+{"fn": "time.Format", "args": ["12/31 11:59:59PM '99 +0000", "01/02 03:04:05PM '06 -0700"], "ok": true}
+{"fn": "time.Parse", "args": ["01/02 03:04:05PM '06 -0700", "02/29 12:00:00AM '20 +0100"], "ok": "2020-02-28T23:00:00Z"}
+{"fn": "time.Format", "args": ["02/29 12:00:00AM '20 +0100", "01/02 03:04:05PM '06 -0700"], "ok": true}
+{"fn": "time.Parse", "args": ["01/02 03:04:05PM '06 -0700", "12/31 12:30:00PM '99 +0000"], "ok": "1999-12-31T12:30:00Z"}
+{"fn": "time.Format", "args": ["12/31 12:30:00PM '99 +0000", "01/02 03:04:05PM '06 -0700"], "ok": true}
+{"fn": "time.Parse", "args": ["01/02 03:04:05PM '06 -0700", "07/04 09:08:07AM '21 +0545"], "ok": "2021-07-04T03:23:07Z"}
+{"fn": "time.Format", "args": ["07/04 09:08:07AM '21 +0545", "01/02 03:04:05PM '06 -0700"], "ok": true}
+{"fn": "time.Parse", "args": ["01/02 03:04:05PM '06 -0700", "01/01 12:00:00AM '70 +0000"], "ok": "1970-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["01/01 12:00:00AM '70 +0000", "01/02 03:04:05PM '06 -0700"], "ok": true}
+{"fn": "time.Parse", "args": ["Monday January 2 2006", "Monday January 2 2006"], "ok": "2006-01-02T00:00:00Z"}
+{"fn": "time.Format", "args": ["Monday January 2 2006", "Monday January 2 2006"], "ok": true}
+{"fn": "time.Parse", "args": ["Monday January 2 2006", "Monday January 2 2006"], "ok": "2006-01-02T00:00:00Z"}
+{"fn": "time.Format", "args": ["Monday January 2 2006", "Monday January 2 2006"], "ok": true}
+{"fn": "time.Parse", "args": ["Monday January 2 2006", "Saturday January 1 0000"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["Saturday January 1 0000", "Monday January 2 2006"], "ok": true}
+{"fn": "time.Parse", "args": ["Monday January 2 2006", "Friday December 31 9999"], "ok": "9999-12-31T00:00:00Z"}
+{"fn": "time.Format", "args": ["Friday December 31 9999", "Monday January 2 2006"], "ok": true}
+{"fn": "time.Parse", "args": ["Monday January 2 2006", "Saturday February 29 2020"], "ok": "2020-02-29T00:00:00Z"}
+{"fn": "time.Format", "args": ["Saturday February 29 2020", "Monday January 2 2006"], "ok": true}
+{"fn": "time.Parse", "args": ["Monday January 2 2006", "Friday December 31 1999"], "ok": "1999-12-31T00:00:00Z"}
+{"fn": "time.Format", "args": ["Friday December 31 1999", "Monday January 2 2006"], "ok": true}
+{"fn": "time.Parse", "args": ["Monday January 2 2006", "Sunday July 4 2021"], "ok": "2021-07-04T00:00:00Z"}
+{"fn": "time.Format", "args": ["Sunday July 4 2021", "Monday January 2 2006"], "ok": true}
+{"fn": "time.Parse", "args": ["Monday January 2 2006", "Thursday January 1 1970"], "ok": "1970-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["Thursday January 1 1970", "Monday January 2 2006"], "ok": true}
+{"fn": "time.Parse", "args": ["Mon Jan 2 3:4:5 pm", "Mon Jan 2 3:4:5 pm"], "ok": "0000-01-02T15:04:05Z"}
+{"fn": "time.Format", "args": ["Mon Jan 2 3:4:5 pm", "Mon Jan 2 3:4:5 pm"], "ok": true}
+{"fn": "time.Parse", "args": ["Mon Jan 2 3:4:5 pm", "Mon Jan 2 3:4:5 pm"], "ok": "0000-01-02T15:04:05Z"}
+{"fn": "time.Format", "args": ["Mon Jan 2 3:4:5 pm", "Mon Jan 2 3:4:5 pm"], "ok": true}
+{"fn": "time.Parse", "args": ["Mon Jan 2 3:4:5 pm", "Sat Jan 1 12:0:0 am"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["Sat Jan 1 12:0:0 am", "Mon Jan 2 3:4:5 pm"], "ok": true}
+{"fn": "time.Parse", "args": ["Mon Jan 2 3:4:5 pm", "Fri Dec 31 11:59:59 pm"], "ok": "0000-12-31T23:59:59Z"}
+{"fn": "time.Format", "args": ["Fri Dec 31 11:59:59 pm", "Mon Jan 2 3:4:5 pm"], "ok": true}
+{"fn": "time.Parse", "args": ["Mon Jan 2 3:4:5 pm", "Sat Feb 29 12:0:0 am"], "ok": "0000-02-29T00:00:00Z"}
+{"fn": "time.Format", "args": ["Sat Feb 29 12:0:0 am", "Mon Jan 2 3:4:5 pm"], "ok": true}
+{"fn": "time.Parse", "args": ["Mon Jan 2 3:4:5 pm", "Fri Dec 31 12:30:0 pm"], "ok": "0000-12-31T12:30:00Z"}
+{"fn": "time.Format", "args": ["Fri Dec 31 12:30:0 pm", "Mon Jan 2 3:4:5 pm"], "ok": true}
+{"fn": "time.Parse", "args": ["Mon Jan 2 3:4:5 pm", "Sun Jul 4 9:8:7 am"], "ok": "0000-07-04T09:08:07Z"}
+{"fn": "time.Format", "args": ["Sun Jul 4 9:8:7 am", "Mon Jan 2 3:4:5 pm"], "ok": true}
+{"fn": "time.Parse", "args": ["Mon Jan 2 3:4:5 pm", "Thu Jan 1 12:0:0 am"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["Thu Jan 1 12:0:0 am", "Mon Jan 2 3:4:5 pm"], "ok": true}
+{"fn": "time.Parse", "args": ["__2 002 _2", "  2 002  2"], "ok": "0000-01-02T00:00:00Z"}
+{"fn": "time.Format", "args": ["  2 002  2", "__2 002 _2"], "ok": true}
+{"fn": "time.Parse", "args": ["__2 002 _2", "  2 002  2"], "ok": "0000-01-02T00:00:00Z"}
+{"fn": "time.Format", "args": ["  2 002  2", "__2 002 _2"], "ok": true}
+{"fn": "time.Parse", "args": ["__2 002 _2", "  1 001  1"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["  1 001  1", "__2 002 _2"], "ok": true}
+{"fn": "time.Parse", "args": ["__2 002 _2", "365 365 31"], "err": "parsing time \"365 365 31\": day-of-year does not match day"}
+{"fn": "time.Format", "args": ["365 365 31", "__2 002 _2"], "err": "invalid time \"365 365 31\""}
+{"fn": "time.Parse", "args": ["__2 002 _2", " 60 060 29"], "ok": "0000-02-29T00:00:00Z"}
+{"fn": "time.Format", "args": [" 60 060 29", "__2 002 _2"], "ok": true}
+{"fn": "time.Parse", "args": ["__2 002 _2", "365 365 31"], "err": "parsing time \"365 365 31\": day-of-year does not match day"}
+{"fn": "time.Format", "args": ["365 365 31", "__2 002 _2"], "err": "invalid time \"365 365 31\""}
+{"fn": "time.Parse", "args": ["__2 002 _2", "185 185  4"], "err": "parsing time \"185 185  4\": day-of-year does not match day"}
+{"fn": "time.Format", "args": ["185 185  4", "__2 002 _2"], "err": "invalid time \"185 185  4\""}
+{"fn": "time.Parse", "args": ["__2 002 _2", "  1 001  1"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["  1 001  1", "__2 002 _2"], "ok": true}
+{"fn": "time.Parse", "args": ["2006-002", "2006-002"], "ok": "2006-01-02T00:00:00Z"}
+{"fn": "time.Format", "args": ["2006-002", "2006-002"], "ok": true}
+{"fn": "time.Parse", "args": ["2006-002", "2006-002"], "ok": "2006-01-02T00:00:00Z"}
+{"fn": "time.Format", "args": ["2006-002", "2006-002"], "ok": true}
+{"fn": "time.Parse", "args": ["2006-002", "0000-001"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["0000-001", "2006-002"], "ok": true}
+{"fn": "time.Parse", "args": ["2006-002", "9999-365"], "ok": "9999-12-31T00:00:00Z"}
+{"fn": "time.Format", "args": ["9999-365", "2006-002"], "ok": true}
+{"fn": "time.Parse", "args": ["2006-002", "2020-060"], "ok": "2020-02-29T00:00:00Z"}
+{"fn": "time.Format", "args": ["2020-060", "2006-002"], "ok": true}
+{"fn": "time.Parse", "args": ["2006-002", "1999-365"], "ok": "1999-12-31T00:00:00Z"}
+{"fn": "time.Format", "args": ["1999-365", "2006-002"], "ok": true}
+{"fn": "time.Parse", "args": ["2006-002", "2021-185"], "ok": "2021-07-04T00:00:00Z"}
+{"fn": "time.Format", "args": ["2021-185", "2006-002"], "ok": true}
+{"fn": "time.Parse", "args": ["2006-002", "1970-001"], "ok": "1970-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["1970-001", "2006-002"], "ok": true}
+{"fn": "time.Parse", "args": [".000 .999 ,000 ,999 .9 .0", ".000  ,000   .0"], "err": "parsing time \".000  ,000   .0\" as \".000 .999 ,000 ,999 .9 .0\": cannot parse \".0\" as \",000\""}
+{"fn": "time.Format", "args": [".000  ,000   .0", ".000 .999 ,000 ,999 .9 .0"], "err": "invalid time \".000  ,000   .0\""}
+{"fn": "time.Parse", "args": [".000 .999 ,000 ,999 .9 .0", ".123 .123 ,123 ,123 .1 .1"], "ok": "0000-01-01T00:00:00.1Z"}
+{"fn": "time.Format", "args": [".123 .123 ,123 ,123 .1 .1", ".000 .999 ,000 ,999 .9 .0"], "ok": true}
+{"fn": "time.Parse", "args": [".000 .999 ,000 ,999 .9 .0", ".000  ,000   .0"], "err": "parsing time \".000  ,000   .0\" as \".000 .999 ,000 ,999 .9 .0\": cannot parse \".0\" as \",000\""}
+{"fn": "time.Format", "args": [".000  ,000   .0", ".000 .999 ,000 ,999 .9 .0"], "err": "invalid time \".000  ,000   .0\""}
+{"fn": "time.Parse", "args": [".000 .999 ,000 ,999 .9 .0", ".999 .999 ,999 ,999 .9 .9"], "ok": "0000-01-01T00:00:00.9Z"}
+{"fn": "time.Format", "args": [".999 .999 ,999 ,999 .9 .9", ".000 .999 ,000 ,999 .9 .0"], "ok": true}
+{"fn": "time.Parse", "args": [".000 .999 ,000 ,999 .9 .0", ".500 .5 ,500 ,5 .5 .5"], "ok": "0000-01-01T00:00:00.5Z"}
+{"fn": "time.Format", "args": [".500 .5 ,500 ,5 .5 .5", ".000 .999 ,000 ,999 .9 .0"], "ok": true}
+{"fn": "time.Parse", "args": [".000 .999 ,000 ,999 .9 .0", ".010 .01 ,010 ,01  .0"], "err": "parsing time \".010 .01 ,010 ,01  .0\" as \".000 .999 ,000 ,999 .9 .0\": cannot parse \"\" as \".0\""}
+{"fn": "time.Format", "args": [".010 .01 ,010 ,01  .0", ".000 .999 ,000 ,999 .9 .0"], "err": "invalid time \".010 .01 ,010 ,01  .0\""}
+{"fn": "time.Parse", "args": [".000 .999 ,000 ,999 .9 .0", ".000  ,000   .0"], "err": "parsing time \".000  ,000   .0\" as \".000 .999 ,000 ,999 .9 .0\": cannot parse \".0\" as \",000\""}
+{"fn": "time.Format", "args": [".000  ,000   .0", ".000 .999 ,000 ,999 .9 .0"], "err": "invalid time \".000  ,000   .0\""}
+{"fn": "time.Parse", "args": [".000 .999 ,000 ,999 .9 .0", ".000  ,000   .0"], "err": "parsing time \".000  ,000   .0\" as \".000 .999 ,000 ,999 .9 .0\": cannot parse \".0\" as \",000\""}
+{"fn": "time.Format", "args": [".000  ,000   .0", ".000 .999 ,000 ,999 .9 .0"], "err": "invalid time \".000  ,000   .0\""}
+{"fn": "time.Parse", "args": ["05.000000 05.999999", "05.000000 05"], "ok": "0000-01-01T00:00:05Z"}
+{"fn": "time.Format", "args": ["05.000000 05", "05.000000 05.999999"], "ok": true}
+{"fn": "time.Parse", "args": ["05.000000 05.999999", "05.123456 05.123456"], "ok": "0000-01-01T00:00:05.123456Z"}
+{"fn": "time.Format", "args": ["05.123456 05.123456", "05.000000 05.999999"], "ok": true}
+{"fn": "time.Parse", "args": ["05.000000 05.999999", "00.000000 00"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["00.000000 00", "05.000000 05.999999"], "ok": true}
+{"fn": "time.Parse", "args": ["05.000000 05.999999", "59.999999 59.999999"], "ok": "0000-01-01T00:00:59.999999Z"}
+{"fn": "time.Format", "args": ["59.999999 59.999999", "05.000000 05.999999"], "ok": true}
+{"fn": "time.Parse", "args": ["05.000000 05.999999", "00.500000 00.5"], "ok": "0000-01-01T00:00:00.5Z"}
+{"fn": "time.Format", "args": ["00.500000 00.5", "05.000000 05.999999"], "ok": true}
+{"fn": "time.Parse", "args": ["05.000000 05.999999", "00.010000 00.01"], "ok": "0000-01-01T00:00:00.01Z"}
+{"fn": "time.Format", "args": ["00.010000 00.01", "05.000000 05.999999"], "ok": true}
+{"fn": "time.Parse", "args": ["05.000000 05.999999", "07.000600 07.0006"], "ok": "0000-01-01T00:00:07.0006Z"}
+{"fn": "time.Format", "args": ["07.000600 07.0006", "05.000000 05.999999"], "ok": true}
+{"fn": "time.Parse", "args": ["05.000000 05.999999", "00.000000 00"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["00.000000 00", "05.000000 05.999999"], "ok": true}
+{"fn": "time.Parse", "args": ["15:04:05.00000000099", "15:04:05.00000000099"], "err": "parsing time \"15:04:05.00000000099\" as \"15:04:05.00000000099\": cannot parse \"\" as \".00000000099\""}
+{"fn": "time.Format", "args": ["15:04:05.00000000099", "15:04:05.00000000099"], "err": "invalid time \"15:04:05.00000000099\""}
+{"fn": "time.Parse", "args": ["15:04:05.00000000099", "15:04:05.00000000099"], "err": "parsing time \"15:04:05.00000000099\" as \"15:04:05.00000000099\": cannot parse \"\" as \".00000000099\""}
+{"fn": "time.Format", "args": ["15:04:05.00000000099", "15:04:05.00000000099"], "err": "invalid time \"15:04:05.00000000099\""}
+{"fn": "time.Parse", "args": ["15:04:05.00000000099", "00:00:00.00000000099"], "err": "parsing time \"00:00:00.00000000099\" as \"15:04:05.00000000099\": cannot parse \"\" as \".00000000099\""}
+{"fn": "time.Format", "args": ["00:00:00.00000000099", "15:04:05.00000000099"], "err": "invalid time \"00:00:00.00000000099\""}
+{"fn": "time.Parse", "args": ["15:04:05.00000000099", "23:59:59.00000000099"], "err": "parsing time \"23:59:59.00000000099\" as \"15:04:05.00000000099\": cannot parse \"\" as \".00000000099\""}
+{"fn": "time.Format", "args": ["23:59:59.00000000099", "15:04:05.00000000099"], "err": "invalid time \"23:59:59.00000000099\""}
+{"fn": "time.Parse", "args": ["15:04:05.00000000099", "00:00:00.00000000099"], "err": "parsing time \"00:00:00.00000000099\" as \"15:04:05.00000000099\": cannot parse \"\" as \".00000000099\""}
+{"fn": "time.Format", "args": ["00:00:00.00000000099", "15:04:05.00000000099"], "err": "invalid time \"00:00:00.00000000099\""}
+{"fn": "time.Parse", "args": ["15:04:05.00000000099", "12:30:00.00000000099"], "err": "parsing time \"12:30:00.00000000099\" as \"15:04:05.00000000099\": cannot parse \"\" as \".00000000099\""}
+{"fn": "time.Format", "args": ["12:30:00.00000000099", "15:04:05.00000000099"], "err": "invalid time \"12:30:00.00000000099\""}
+{"fn": "time.Parse", "args": ["15:04:05.00000000099", "09:08:07.00000000099"], "err": "parsing time \"09:08:07.00000000099\" as \"15:04:05.00000000099\": cannot parse \"\" as \".00000000099\""}
+{"fn": "time.Format", "args": ["09:08:07.00000000099", "15:04:05.00000000099"], "err": "invalid time \"09:08:07.00000000099\""}
+{"fn": "time.Parse", "args": ["15:04:05.00000000099", "00:00:00.00000000099"], "err": "parsing time \"00:00:00.00000000099\" as \"15:04:05.00000000099\": cannot parse \"\" as \".00000000099\""}
+{"fn": "time.Format", "args": ["00:00:00.00000000099", "15:04:05.00000000099"], "err": "invalid time \"00:00:00.00000000099\""}
+{"fn": "time.Parse", "args": ["Z0700 Z07:00 Z07 -07 -0700 -07:00 -07:00:00 -070000 Z070000 Z07:00:00", "Z Z Z +00 +0000 +00:00 +00:00:00 +000000 Z Z"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["Z Z Z +00 +0000 +00:00 +00:00:00 +000000 Z Z", "Z0700 Z07:00 Z07 -07 -0700 -07:00 -07:00:00 -070000 Z070000 Z07:00:00"], "ok": true}
+{"fn": "time.Parse", "args": ["Z0700 Z07:00 Z07 -07 -0700 -07:00 -07:00:00 -070000 Z070000 Z07:00:00", "-0730 -07:30 -07 -07 -0730 -07:30 -07:30:00 -073000 -073000 -07:30:00"], "ok": "0000-01-01T07:30:00Z"}
+{"fn": "time.Format", "args": ["-0730 -07:30 -07 -07 -0730 -07:30 -07:30:00 -073000 -073000 -07:30:00", "Z0700 Z07:00 Z07 -07 -0700 -07:00 -07:00:00 -070000 Z070000 Z07:00:00"], "ok": true}
+{"fn": "time.Parse", "args": ["Z0700 Z07:00 Z07 -07 -0700 -07:00 -07:00:00 -070000 Z070000 Z07:00:00", "Z Z Z +00 +0000 +00:00 +00:00:00 +000000 Z Z"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["Z Z Z +00 +0000 +00:00 +00:00:00 +000000 Z Z", "Z0700 Z07:00 Z07 -07 -0700 -07:00 -07:00:00 -070000 Z070000 Z07:00:00"], "ok": true}
+{"fn": "time.Parse", "args": ["Z0700 Z07:00 Z07 -07 -0700 -07:00 -07:00:00 -070000 Z070000 Z07:00:00", "Z Z Z +00 +0000 +00:00 +00:00:00 +000000 Z Z"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["Z Z Z +00 +0000 +00:00 +00:00:00 +000000 Z Z", "Z0700 Z07:00 Z07 -07 -0700 -07:00 -07:00:00 -070000 Z070000 Z07:00:00"], "ok": true}
+{"fn": "time.Parse", "args": ["Z0700 Z07:00 Z07 -07 -0700 -07:00 -07:00:00 -070000 Z070000 Z07:00:00", "+0100 +01:00 +01 +01 +0100 +01:00 +01:00:00 +010000 +010000 +01:00:00"], "ok": "-0001-12-31T23:00:00Z"}
+{"fn": "time.Format", "args": ["+0100 +01:00 +01 +01 +0100 +01:00 +01:00:00 +010000 +010000 +01:00:00", "Z0700 Z07:00 Z07 -07 -0700 -07:00 -07:00:00 -070000 Z070000 Z07:00:00"], "ok": true}
+{"fn": "time.Parse", "args": ["Z0700 Z07:00 Z07 -07 -0700 -07:00 -07:00:00 -070000 Z070000 Z07:00:00", "Z Z Z +00 +0000 +00:00 +00:00:00 +000000 Z Z"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["Z Z Z +00 +0000 +00:00 +00:00:00 +000000 Z Z", "Z0700 Z07:00 Z07 -07 -0700 -07:00 -07:00:00 -070000 Z070000 Z07:00:00"], "ok": true}
+{"fn": "time.Parse", "args": ["Z0700 Z07:00 Z07 -07 -0700 -07:00 -07:00:00 -070000 Z070000 Z07:00:00", "+0545 +05:45 +05 +05 +0545 +05:45 +05:45:00 +054500 +054500 +05:45:00"], "ok": "-0001-12-31T18:15:00Z"}
+{"fn": "time.Format", "args": ["+0545 +05:45 +05 +05 +0545 +05:45 +05:45:00 +054500 +054500 +05:45:00", "Z0700 Z07:00 Z07 -07 -0700 -07:00 -07:00:00 -070000 Z070000 Z07:00:00"], "ok": true}
+{"fn": "time.Parse", "args": ["Z0700 Z07:00 Z07 -07 -0700 -07:00 -07:00:00 -070000 Z070000 Z07:00:00", "Z Z Z +00 +0000 +00:00 +00:00:00 +000000 Z Z"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["Z Z Z +00 +0000 +00:00 +00:00:00 +000000 Z Z", "Z0700 Z07:00 Z07 -07 -0700 -07:00 -07:00:00 -070000 Z070000 Z07:00:00"], "ok": true}
+{"fn": "time.Parse", "args": ["MST", "UTC"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["UTC", "MST"], "ok": true}
+{"fn": "time.Parse", "args": ["MST", "-0730"], "err": "parsing time \"-0730\" as \"MST\": cannot parse \"-0730\" as \"MST\""}
+{"fn": "time.Format", "args": ["-0730", "MST"], "err": "invalid time \"-0730\""}
+{"fn": "time.Parse", "args": ["MST", "UTC"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["UTC", "MST"], "ok": true}
+{"fn": "time.Parse", "args": ["MST", "UTC"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["UTC", "MST"], "ok": true}
+{"fn": "time.Parse", "args": ["MST", "+0100"], "err": "parsing time \"+0100\" as \"MST\": cannot parse \"+0100\" as \"MST\""}
+{"fn": "time.Format", "args": ["+0100", "MST"], "err": "invalid time \"+0100\""}
+{"fn": "time.Parse", "args": ["MST", "UTC"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["UTC", "MST"], "ok": true}
+{"fn": "time.Parse", "args": ["MST", "+0545"], "err": "parsing time \"+0545\" as \"MST\": cannot parse \"+0545\" as \"MST\""}
+{"fn": "time.Format", "args": ["+0545", "MST"], "err": "invalid time \"+0545\""}
+{"fn": "time.Parse", "args": ["MST", "UTC"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["UTC", "MST"], "ok": true}
+{"fn": "time.Parse", "args": ["06 2006 6", "06 2006 6"], "ok": "2006-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["06 2006 6", "06 2006 6"], "ok": true}
+{"fn": "time.Parse", "args": ["06 2006 6", "06 2006 6"], "ok": "2006-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["06 2006 6", "06 2006 6"], "ok": true}
+{"fn": "time.Parse", "args": ["06 2006 6", "00 0000 6"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["00 0000 6", "06 2006 6"], "ok": true}
+{"fn": "time.Parse", "args": ["06 2006 6", "99 9999 6"], "ok": "9999-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["99 9999 6", "06 2006 6"], "ok": true}
+{"fn": "time.Parse", "args": ["06 2006 6", "20 2020 6"], "ok": "2020-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["20 2020 6", "06 2006 6"], "ok": true}
+{"fn": "time.Parse", "args": ["06 2006 6", "99 1999 6"], "ok": "1999-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["99 1999 6", "06 2006 6"], "ok": true}
+{"fn": "time.Parse", "args": ["06 2006 6", "21 2021 6"], "ok": "2021-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["21 2021 6", "06 2006 6"], "ok": true}
+{"fn": "time.Parse", "args": ["06 2006 6", "70 1970 6"], "ok": "1970-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["70 1970 6", "06 2006 6"], "ok": true}
+{"fn": "time.Parse", "args": ["1 01 Jan January", "1 01 Jan January"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["1 01 Jan January", "1 01 Jan January"], "ok": true}
+{"fn": "time.Parse", "args": ["1 01 Jan January", "1 01 Jan January"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["1 01 Jan January", "1 01 Jan January"], "ok": true}
+{"fn": "time.Parse", "args": ["1 01 Jan January", "1 01 Jan January"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["1 01 Jan January", "1 01 Jan January"], "ok": true}
+{"fn": "time.Parse", "args": ["1 01 Jan January", "12 12 Dec December"], "ok": "0000-12-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["12 12 Dec December", "1 01 Jan January"], "ok": true}
+{"fn": "time.Parse", "args": ["1 01 Jan January", "2 02 Feb February"], "ok": "0000-02-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["2 02 Feb February", "1 01 Jan January"], "ok": true}
+{"fn": "time.Parse", "args": ["1 01 Jan January", "12 12 Dec December"], "ok": "0000-12-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["12 12 Dec December", "1 01 Jan January"], "ok": true}
+{"fn": "time.Parse", "args": ["1 01 Jan January", "7 07 Jul July"], "ok": "0000-07-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["7 07 Jul July", "1 01 Jan January"], "ok": true}
+{"fn": "time.Parse", "args": ["1 01 Jan January", "1 01 Jan January"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["1 01 Jan January", "1 01 Jan January"], "ok": true}
+{"fn": "time.Parse", "args": ["2 02 _2", "2 02  2"], "ok": "0000-01-02T00:00:00Z"}
+{"fn": "time.Format", "args": ["2 02  2", "2 02 _2"], "ok": true}
+{"fn": "time.Parse", "args": ["2 02 _2", "2 02  2"], "ok": "0000-01-02T00:00:00Z"}
+{"fn": "time.Format", "args": ["2 02  2", "2 02 _2"], "ok": true}
+{"fn": "time.Parse", "args": ["2 02 _2", "1 01  1"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["1 01  1", "2 02 _2"], "ok": true}
+{"fn": "time.Parse", "args": ["2 02 _2", "31 31 31"], "ok": "0000-01-31T00:00:00Z"}
+{"fn": "time.Format", "args": ["31 31 31", "2 02 _2"], "ok": true}
+{"fn": "time.Parse", "args": ["2 02 _2", "29 29 29"], "ok": "0000-01-29T00:00:00Z"}
+{"fn": "time.Format", "args": ["29 29 29", "2 02 _2"], "ok": true}
+{"fn": "time.Parse", "args": ["2 02 _2", "31 31 31"], "ok": "0000-01-31T00:00:00Z"}
+{"fn": "time.Format", "args": ["31 31 31", "2 02 _2"], "ok": true}
+{"fn": "time.Parse", "args": ["2 02 _2", "4 04  4"], "ok": "0000-01-04T00:00:00Z"}
+{"fn": "time.Format", "args": ["4 04  4", "2 02 _2"], "ok": true}
+{"fn": "time.Parse", "args": ["2 02 _2", "1 01  1"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["1 01  1", "2 02 _2"], "ok": true}
+{"fn": "time.Parse", "args": ["3 03 15 PM pm", "3 03 15 PM pm"], "ok": "0000-01-01T15:00:00Z"}
+{"fn": "time.Format", "args": ["3 03 15 PM pm", "3 03 15 PM pm"], "ok": true}
+{"fn": "time.Parse", "args": ["3 03 15 PM pm", "3 03 15 PM pm"], "ok": "0000-01-01T15:00:00Z"}
+{"fn": "time.Format", "args": ["3 03 15 PM pm", "3 03 15 PM pm"], "ok": true}
+{"fn": "time.Parse", "args": ["3 03 15 PM pm", "12 12 00 AM am"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["12 12 00 AM am", "3 03 15 PM pm"], "ok": true}
+{"fn": "time.Parse", "args": ["3 03 15 PM pm", "11 11 23 PM pm"], "ok": "0000-01-01T23:00:00Z"}
+{"fn": "time.Format", "args": ["11 11 23 PM pm", "3 03 15 PM pm"], "ok": true}
+{"fn": "time.Parse", "args": ["3 03 15 PM pm", "12 12 00 AM am"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["12 12 00 AM am", "3 03 15 PM pm"], "ok": true}
+{"fn": "time.Parse", "args": ["3 03 15 PM pm", "12 12 12 PM pm"], "ok": "0000-01-01T12:00:00Z"}
+{"fn": "time.Format", "args": ["12 12 12 PM pm", "3 03 15 PM pm"], "ok": true}
+{"fn": "time.Parse", "args": ["3 03 15 PM pm", "9 09 09 AM am"], "ok": "0000-01-01T09:00:00Z"}
+{"fn": "time.Format", "args": ["9 09 09 AM am", "3 03 15 PM pm"], "ok": true}
+{"fn": "time.Parse", "args": ["3 03 15 PM pm", "12 12 00 AM am"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["12 12 00 AM am", "3 03 15 PM pm"], "ok": true}
+{"fn": "time.Parse", "args": ["4 04 5 05", "4 04 5 05"], "ok": "0000-01-01T00:04:05Z"}
+{"fn": "time.Format", "args": ["4 04 5 05", "4 04 5 05"], "ok": true}
+{"fn": "time.Parse", "args": ["4 04 5 05", "4 04 5 05"], "ok": "0000-01-01T00:04:05Z"}
+{"fn": "time.Format", "args": ["4 04 5 05", "4 04 5 05"], "ok": true}
+{"fn": "time.Parse", "args": ["4 04 5 05", "0 00 0 00"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["0 00 0 00", "4 04 5 05"], "ok": true}
+{"fn": "time.Parse", "args": ["4 04 5 05", "59 59 59 59"], "ok": "0000-01-01T00:59:59Z"}
+{"fn": "time.Format", "args": ["59 59 59 59", "4 04 5 05"], "ok": true}
+{"fn": "time.Parse", "args": ["4 04 5 05", "0 00 0 00"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["0 00 0 00", "4 04 5 05"], "ok": true}
+{"fn": "time.Parse", "args": ["4 04 5 05", "30 30 0 00"], "ok": "0000-01-01T00:30:00Z"}
+{"fn": "time.Format", "args": ["30 30 0 00", "4 04 5 05"], "ok": true}
+{"fn": "time.Parse", "args": ["4 04 5 05", "8 08 7 07"], "ok": "0000-01-01T00:08:07Z"}
+{"fn": "time.Format", "args": ["8 08 7 07", "4 04 5 05"], "ok": true}
+{"fn": "time.Parse", "args": ["4 04 5 05", "0 00 0 00"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["0 00 0 00", "4 04 5 05"], "ok": true}
+{"fn": "time.Parse", "args": ["2006-01-02T15:04:05.000Z", "2006-01-02T15:04:05.000Z"], "ok": "2006-01-02T15:04:05Z"}
+{"fn": "time.Format", "args": ["2006-01-02T15:04:05.000Z", "2006-01-02T15:04:05.000Z"], "ok": true}
+{"fn": "time.Parse", "args": ["2006-01-02T15:04:05.000Z", "2006-01-02T15:04:05.123Z"], "ok": "2006-01-02T15:04:05.123Z"}
+{"fn": "time.Format", "args": ["2006-01-02T15:04:05.123Z", "2006-01-02T15:04:05.000Z"], "ok": true}
+{"fn": "time.Parse", "args": ["2006-01-02T15:04:05.000Z", "0000-01-01T00:00:00.000Z"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["0000-01-01T00:00:00.000Z", "2006-01-02T15:04:05.000Z"], "ok": true}
+{"fn": "time.Parse", "args": ["2006-01-02T15:04:05.000Z", "9999-12-31T23:59:59.999Z"], "ok": "9999-12-31T23:59:59.999Z"}
+{"fn": "time.Format", "args": ["9999-12-31T23:59:59.999Z", "2006-01-02T15:04:05.000Z"], "ok": true}
+{"fn": "time.Parse", "args": ["2006-01-02T15:04:05.000Z", "2020-02-29T00:00:00.500Z"], "ok": "2020-02-29T00:00:00.5Z"}
+{"fn": "time.Format", "args": ["2020-02-29T00:00:00.500Z", "2006-01-02T15:04:05.000Z"], "ok": true}
+{"fn": "time.Parse", "args": ["2006-01-02T15:04:05.000Z", "1999-12-31T12:30:00.010Z"], "ok": "1999-12-31T12:30:00.01Z"}
+{"fn": "time.Format", "args": ["1999-12-31T12:30:00.010Z", "2006-01-02T15:04:05.000Z"], "ok": true}
+{"fn": "time.Parse", "args": ["2006-01-02T15:04:05.000Z", "2021-07-04T09:08:07.000Z"], "ok": "2021-07-04T09:08:07Z"}
+{"fn": "time.Format", "args": ["2021-07-04T09:08:07.000Z", "2006-01-02T15:04:05.000Z"], "ok": true}
+{"fn": "time.Parse", "args": ["2006-01-02T15:04:05.000Z", "1970-01-01T00:00:00.000Z"], "ok": "1970-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["1970-01-01T00:00:00.000Z", "2006-01-02T15:04:05.000Z"], "ok": true}
+{"fn": "time.Parse", "args": ["Mon", "Mon"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["Mon", "Mon"], "ok": true}
+{"fn": "time.Parse", "args": ["Mon", "Mon"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["Mon", "Mon"], "ok": true}
+{"fn": "time.Parse", "args": ["Mon", "Sat"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["Sat", "Mon"], "ok": true}
+{"fn": "time.Parse", "args": ["Mon", "Fri"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["Fri", "Mon"], "ok": true}
+{"fn": "time.Parse", "args": ["Mon", "Sat"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["Sat", "Mon"], "ok": true}
+{"fn": "time.Parse", "args": ["Mon", "Fri"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["Fri", "Mon"], "ok": true}
+{"fn": "time.Parse", "args": ["Mon", "Sun"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["Sun", "Mon"], "ok": true}
+{"fn": "time.Parse", "args": ["Mon", "Thu"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["Thu", "Mon"], "ok": true}
+{"fn": "time.Parse", "args": ["Monday", "Monday"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["Monday", "Monday"], "ok": true}
+{"fn": "time.Parse", "args": ["Monday", "Monday"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["Monday", "Monday"], "ok": true}
+{"fn": "time.Parse", "args": ["Monday", "Saturday"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["Saturday", "Monday"], "ok": true}
+{"fn": "time.Parse", "args": ["Monday", "Friday"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["Friday", "Monday"], "ok": true}
+{"fn": "time.Parse", "args": ["Monday", "Saturday"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["Saturday", "Monday"], "ok": true}
+{"fn": "time.Parse", "args": ["Monday", "Friday"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["Friday", "Monday"], "ok": true}
+{"fn": "time.Parse", "args": ["Monday", "Sunday"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["Sunday", "Monday"], "ok": true}
+{"fn": "time.Parse", "args": ["Monday", "Thursday"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["Thursday", "Monday"], "ok": true}
+{"fn": "time.Parse", "args": ["", ""], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["", ""], "ok": true}
+{"fn": "time.Parse", "args": ["", ""], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["", ""], "ok": true}
+{"fn": "time.Parse", "args": ["", ""], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["", ""], "ok": true}
+{"fn": "time.Parse", "args": ["", ""], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["", ""], "ok": true}
+{"fn": "time.Parse", "args": ["", ""], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["", ""], "ok": true}
+{"fn": "time.Parse", "args": ["", ""], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["", ""], "ok": true}
+{"fn": "time.Parse", "args": ["", ""], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["", ""], "ok": true}
+{"fn": "time.Parse", "args": ["", ""], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["", ""], "ok": true}
+{"fn": "time.Parse", "args": ["no layout", "no layout"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["no layout", "no layout"], "ok": true}
+{"fn": "time.Parse", "args": ["no layout", "no layout"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["no layout", "no layout"], "ok": true}
+{"fn": "time.Parse", "args": ["no layout", "no layout"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["no layout", "no layout"], "ok": true}
+{"fn": "time.Parse", "args": ["no layout", "no layout"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["no layout", "no layout"], "ok": true}
+{"fn": "time.Parse", "args": ["no layout", "no layout"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["no layout", "no layout"], "ok": true}
+{"fn": "time.Parse", "args": ["no layout", "no layout"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["no layout", "no layout"], "ok": true}
+{"fn": "time.Parse", "args": ["no layout", "no layout"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["no layout", "no layout"], "ok": true}
+{"fn": "time.Parse", "args": ["no layout", "no layout"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["no layout", "no layout"], "ok": true}
+{"fn": "time.Parse", "args": ["2006年01月02日", "2006年01月02日"], "ok": "2006-01-02T00:00:00Z"}
+{"fn": "time.Format", "args": ["2006年01月02日", "2006年01月02日"], "ok": true}
+{"fn": "time.Parse", "args": ["2006年01月02日", "2006年01月02日"], "ok": "2006-01-02T00:00:00Z"}
+{"fn": "time.Format", "args": ["2006年01月02日", "2006年01月02日"], "ok": true}
+{"fn": "time.Parse", "args": ["2006年01月02日", "0000年01月01日"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["0000年01月01日", "2006年01月02日"], "ok": true}
+{"fn": "time.Parse", "args": ["2006年01月02日", "9999年12月31日"], "ok": "9999-12-31T00:00:00Z"}
+{"fn": "time.Format", "args": ["9999年12月31日", "2006年01月02日"], "ok": true}
+{"fn": "time.Parse", "args": ["2006年01月02日", "2020年02月29日"], "ok": "2020-02-29T00:00:00Z"}
+{"fn": "time.Format", "args": ["2020年02月29日", "2006年01月02日"], "ok": true}
+{"fn": "time.Parse", "args": ["2006年01月02日", "1999年12月31日"], "ok": "1999-12-31T00:00:00Z"}
+{"fn": "time.Format", "args": ["1999年12月31日", "2006年01月02日"], "ok": true}
+{"fn": "time.Parse", "args": ["2006年01月02日", "2021年07月04日"], "ok": "2021-07-04T00:00:00Z"}
+{"fn": "time.Format", "args": ["2021年07月04日", "2006年01月02日"], "ok": true}
+{"fn": "time.Parse", "args": ["2006年01月02日", "1970年01月01日"], "ok": "1970-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["1970年01月01日", "2006年01月02日"], "ok": true}
+{"fn": "time.Parse", "args": ["20060102150405", "20060102150405"], "ok": "2006-01-02T15:04:05Z"}
+{"fn": "time.Format", "args": ["20060102150405", "20060102150405"], "ok": true}
+{"fn": "time.Parse", "args": ["20060102150405", "20060102150405"], "ok": "2006-01-02T15:04:05Z"}
+{"fn": "time.Format", "args": ["20060102150405", "20060102150405"], "ok": true}
+{"fn": "time.Parse", "args": ["20060102150405", "00000101000000"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["00000101000000", "20060102150405"], "ok": true}
+{"fn": "time.Parse", "args": ["20060102150405", "99991231235959"], "ok": "9999-12-31T23:59:59Z"}
+{"fn": "time.Format", "args": ["99991231235959", "20060102150405"], "ok": true}
+{"fn": "time.Parse", "args": ["20060102150405", "20200229000000"], "ok": "2020-02-29T00:00:00Z"}
+{"fn": "time.Format", "args": ["20200229000000", "20060102150405"], "ok": true}
+{"fn": "time.Parse", "args": ["20060102150405", "19991231123000"], "ok": "1999-12-31T12:30:00Z"}
+{"fn": "time.Format", "args": ["19991231123000", "20060102150405"], "ok": true}
+{"fn": "time.Parse", "args": ["20060102150405", "20210704090807"], "ok": "2021-07-04T09:08:07Z"}
+{"fn": "time.Format", "args": ["20210704090807", "20060102150405"], "ok": true}
+{"fn": "time.Parse", "args": ["20060102150405", "19700101000000"], "ok": "1970-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["19700101000000", "20060102150405"], "ok": true}
+{"fn": "time.Parse", "args": ["2006-01-02T15:04:05.9Z", "2006-01-02T15:04:05Z"], "ok": "2006-01-02T15:04:05Z"}
+{"fn": "time.Format", "args": ["2006-01-02T15:04:05Z", "2006-01-02T15:04:05.9Z"], "ok": true}
+{"fn": "time.Parse", "args": ["2006-01-02T15:04:05.9Z", "2006-01-02T15:04:05.1Z"], "ok": "2006-01-02T15:04:05.1Z"}
+{"fn": "time.Format", "args": ["2006-01-02T15:04:05.1Z", "2006-01-02T15:04:05.9Z"], "ok": true}
+{"fn": "time.Parse", "args": ["2006-01-02T15:04:05.9Z", "0000-01-01T00:00:00Z"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["0000-01-01T00:00:00Z", "2006-01-02T15:04:05.9Z"], "ok": true}
+{"fn": "time.Parse", "args": ["2006-01-02T15:04:05.9Z", "9999-12-31T23:59:59.9Z"], "ok": "9999-12-31T23:59:59.9Z"}
+{"fn": "time.Format", "args": ["9999-12-31T23:59:59.9Z", "2006-01-02T15:04:05.9Z"], "ok": true}
+{"fn": "time.Parse", "args": ["2006-01-02T15:04:05.9Z", "2020-02-29T00:00:00.5Z"], "ok": "2020-02-29T00:00:00.5Z"}
+{"fn": "time.Format", "args": ["2020-02-29T00:00:00.5Z", "2006-01-02T15:04:05.9Z"], "ok": true}
+{"fn": "time.Parse", "args": ["2006-01-02T15:04:05.9Z", "1999-12-31T12:30:00Z"], "ok": "1999-12-31T12:30:00Z"}
+{"fn": "time.Format", "args": ["1999-12-31T12:30:00Z", "2006-01-02T15:04:05.9Z"], "ok": true}
+{"fn": "time.Parse", "args": ["2006-01-02T15:04:05.9Z", "2021-07-04T09:08:07Z"], "ok": "2021-07-04T09:08:07Z"}
+{"fn": "time.Format", "args": ["2021-07-04T09:08:07Z", "2006-01-02T15:04:05.9Z"], "ok": true}
+{"fn": "time.Parse", "args": ["2006-01-02T15:04:05.9Z", "1970-01-01T00:00:00Z"], "ok": "1970-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["1970-01-01T00:00:00Z", "2006-01-02T15:04:05.9Z"], "ok": true}
+{"fn": "time.Parse", "args": ["2006-01-02T15:04:05,999Z07:00", "2006-01-02T15:04:05Z"], "ok": "2006-01-02T15:04:05Z"}
+{"fn": "time.Format", "args": ["2006-01-02T15:04:05Z", "2006-01-02T15:04:05,999Z07:00"], "ok": true}
+{"fn": "time.Parse", "args": ["2006-01-02T15:04:05,999Z07:00", "2006-01-02T15:04:05,123-07:30"], "ok": "2006-01-02T22:34:05.123Z"}
+{"fn": "time.Format", "args": ["2006-01-02T15:04:05,123-07:30", "2006-01-02T15:04:05,999Z07:00"], "ok": true}
+{"fn": "time.Parse", "args": ["2006-01-02T15:04:05,999Z07:00", "0000-01-01T00:00:00Z"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["0000-01-01T00:00:00Z", "2006-01-02T15:04:05,999Z07:00"], "ok": true}
+{"fn": "time.Parse", "args": ["2006-01-02T15:04:05,999Z07:00", "9999-12-31T23:59:59,999Z"], "ok": "9999-12-31T23:59:59.999Z"}
+{"fn": "time.Format", "args": ["9999-12-31T23:59:59,999Z", "2006-01-02T15:04:05,999Z07:00"], "ok": true}
+{"fn": "time.Parse", "args": ["2006-01-02T15:04:05,999Z07:00", "2020-02-29T00:00:00,5+01:00"], "ok": "2020-02-28T23:00:00.5Z"}
+{"fn": "time.Format", "args": ["2020-02-29T00:00:00,5+01:00", "2006-01-02T15:04:05,999Z07:00"], "ok": true}
+{"fn": "time.Parse", "args": ["2006-01-02T15:04:05,999Z07:00", "1999-12-31T12:30:00,01Z"], "ok": "1999-12-31T12:30:00.01Z"}
+{"fn": "time.Format", "args": ["1999-12-31T12:30:00,01Z", "2006-01-02T15:04:05,999Z07:00"], "ok": true}
+{"fn": "time.Parse", "args": ["2006-01-02T15:04:05,999Z07:00", "2021-07-04T09:08:07+05:45"], "ok": "2021-07-04T03:23:07Z"}
+{"fn": "time.Format", "args": ["2021-07-04T09:08:07+05:45", "2006-01-02T15:04:05,999Z07:00"], "ok": true}
+{"fn": "time.Parse", "args": ["2006-01-02T15:04:05,999Z07:00", "1970-01-01T00:00:00Z"], "ok": "1970-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["1970-01-01T00:00:00Z", "2006-01-02T15:04:05,999Z07:00"], "ok": true}
+{"fn": "time.Parse", "args": ["Jan Janu January Mon Mond Monday", "Jan Janu January Mon Mond Monday"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["Jan Janu January Mon Mond Monday", "Jan Janu January Mon Mond Monday"], "ok": true}
+{"fn": "time.Parse", "args": ["Jan Janu January Mon Mond Monday", "Jan Janu January Mon Mond Monday"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["Jan Janu January Mon Mond Monday", "Jan Janu January Mon Mond Monday"], "ok": true}
+{"fn": "time.Parse", "args": ["Jan Janu January Mon Mond Monday", "Jan Janu January Sat Mond Saturday"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["Jan Janu January Sat Mond Saturday", "Jan Janu January Mon Mond Monday"], "ok": true}
+{"fn": "time.Parse", "args": ["Jan Janu January Mon Mond Monday", "Dec Janu December Fri Mond Friday"], "ok": "0000-12-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["Dec Janu December Fri Mond Friday", "Jan Janu January Mon Mond Monday"], "ok": true}
+{"fn": "time.Parse", "args": ["Jan Janu January Mon Mond Monday", "Feb Janu February Sat Mond Saturday"], "ok": "0000-02-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["Feb Janu February Sat Mond Saturday", "Jan Janu January Mon Mond Monday"], "ok": true}
+{"fn": "time.Parse", "args": ["Jan Janu January Mon Mond Monday", "Dec Janu December Fri Mond Friday"], "ok": "0000-12-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["Dec Janu December Fri Mond Friday", "Jan Janu January Mon Mond Monday"], "ok": true}
+{"fn": "time.Parse", "args": ["Jan Janu January Mon Mond Monday", "Jul Janu July Sun Mond Sunday"], "ok": "0000-07-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["Jul Janu July Sun Mond Sunday", "Jan Janu January Mon Mond Monday"], "ok": true}
+{"fn": "time.Parse", "args": ["Jan Janu January Mon Mond Monday", "Jan Janu January Thu Mond Thursday"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["Jan Janu January Thu Mond Thursday", "Jan Janu January Mon Mond Monday"], "ok": true}
+{"fn": "time.Parse", "args": ["2006 2006 2006", "2006 2006 2006"], "ok": "2006-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["2006 2006 2006", "2006 2006 2006"], "ok": true}
+{"fn": "time.Parse", "args": ["2006 2006 2006", "2006 2006 2006"], "ok": "2006-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["2006 2006 2006", "2006 2006 2006"], "ok": true}
+{"fn": "time.Parse", "args": ["2006 2006 2006", "0000 0000 0000"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["0000 0000 0000", "2006 2006 2006"], "ok": true}
+{"fn": "time.Parse", "args": ["2006 2006 2006", "9999 9999 9999"], "ok": "9999-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["9999 9999 9999", "2006 2006 2006"], "ok": true}
+{"fn": "time.Parse", "args": ["2006 2006 2006", "2020 2020 2020"], "ok": "2020-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["2020 2020 2020", "2006 2006 2006"], "ok": true}
+{"fn": "time.Parse", "args": ["2006 2006 2006", "1999 1999 1999"], "ok": "1999-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["1999 1999 1999", "2006 2006 2006"], "ok": true}
+{"fn": "time.Parse", "args": ["2006 2006 2006", "2021 2021 2021"], "ok": "2021-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["2021 2021 2021", "2006 2006 2006"], "ok": true}
+{"fn": "time.Parse", "args": ["2006 2006 2006", "1970 1970 1970"], "ok": "1970-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["1970 1970 1970", "2006 2006 2006"], "ok": true}
+{"fn": "time.Parse", "args": ["-0700-07:00", "+0000+00:00"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["+0000+00:00", "-0700-07:00"], "ok": true}
+{"fn": "time.Parse", "args": ["-0700-07:00", "-0730-07:30"], "ok": "0000-01-01T07:30:00Z"}
+{"fn": "time.Format", "args": ["-0730-07:30", "-0700-07:00"], "ok": true}
+{"fn": "time.Parse", "args": ["-0700-07:00", "+0000+00:00"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["+0000+00:00", "-0700-07:00"], "ok": true}
+{"fn": "time.Parse", "args": ["-0700-07:00", "+0000+00:00"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["+0000+00:00", "-0700-07:00"], "ok": true}
+{"fn": "time.Parse", "args": ["-0700-07:00", "+0100+01:00"], "ok": "-0001-12-31T23:00:00Z"}
+{"fn": "time.Format", "args": ["+0100+01:00", "-0700-07:00"], "ok": true}
+{"fn": "time.Parse", "args": ["-0700-07:00", "+0000+00:00"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["+0000+00:00", "-0700-07:00"], "ok": true}
+{"fn": "time.Parse", "args": ["-0700-07:00", "+0545+05:45"], "ok": "-0001-12-31T18:15:00Z"}
+{"fn": "time.Format", "args": ["+0545+05:45", "-0700-07:00"], "ok": true}
+{"fn": "time.Parse", "args": ["-0700-07:00", "+0000+00:00"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["+0000+00:00", "-0700-07:00"], "ok": true}
+{"fn": "time.Parse", "args": ["Z", "Z"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["Z", "Z"], "ok": true}
+{"fn": "time.Parse", "args": ["Z", "Z"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["Z", "Z"], "ok": true}
+{"fn": "time.Parse", "args": ["Z", "Z"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["Z", "Z"], "ok": true}
+{"fn": "time.Parse", "args": ["Z", "Z"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["Z", "Z"], "ok": true}
+{"fn": "time.Parse", "args": ["Z", "Z"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["Z", "Z"], "ok": true}
+{"fn": "time.Parse", "args": ["Z", "Z"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["Z", "Z"], "ok": true}
+{"fn": "time.Parse", "args": ["Z", "Z"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["Z", "Z"], "ok": true}
+{"fn": "time.Parse", "args": ["Z", "Z"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["Z", "Z"], "ok": true}
+{"fn": "time.Parse", "args": ["15:04:05.", "15:04:05."], "ok": "0000-01-01T15:04:05Z"}
+{"fn": "time.Format", "args": ["15:04:05.", "15:04:05."], "ok": true}
+{"fn": "time.Parse", "args": ["15:04:05.", "15:04:05."], "ok": "0000-01-01T15:04:05Z"}
+{"fn": "time.Format", "args": ["15:04:05.", "15:04:05."], "ok": true}
+{"fn": "time.Parse", "args": ["15:04:05.", "00:00:00."], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["00:00:00.", "15:04:05."], "ok": true}
+{"fn": "time.Parse", "args": ["15:04:05.", "23:59:59."], "ok": "0000-01-01T23:59:59Z"}
+{"fn": "time.Format", "args": ["23:59:59.", "15:04:05."], "ok": true}
+{"fn": "time.Parse", "args": ["15:04:05.", "00:00:00."], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["00:00:00.", "15:04:05."], "ok": true}
+{"fn": "time.Parse", "args": ["15:04:05.", "12:30:00."], "ok": "0000-01-01T12:30:00Z"}
+{"fn": "time.Format", "args": ["12:30:00.", "15:04:05."], "ok": true}
+{"fn": "time.Parse", "args": ["15:04:05.", "09:08:07."], "ok": "0000-01-01T09:08:07Z"}
+{"fn": "time.Format", "args": ["09:08:07.", "15:04:05."], "ok": true}
+{"fn": "time.Parse", "args": ["15:04:05.", "00:00:00."], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["00:00:00.", "15:04:05."], "ok": true}
+{"fn": "time.Parse", "args": ["1:2:3", "1:2:3"], "ok": "0000-01-02T03:00:00Z"}
+{"fn": "time.Format", "args": ["1:2:3", "1:2:3"], "ok": true}
+{"fn": "time.Parse", "args": ["1:2:3", "1:2:3"], "ok": "0000-01-02T03:00:00Z"}
+{"fn": "time.Format", "args": ["1:2:3", "1:2:3"], "ok": true}
+{"fn": "time.Parse", "args": ["1:2:3", "1:1:12"], "ok": "0000-01-01T12:00:00Z"}
+{"fn": "time.Format", "args": ["1:1:12", "1:2:3"], "ok": true}
+{"fn": "time.Parse", "args": ["1:2:3", "12:31:11"], "ok": "0000-12-31T11:00:00Z"}
+{"fn": "time.Format", "args": ["12:31:11", "1:2:3"], "ok": true}
+{"fn": "time.Parse", "args": ["1:2:3", "2:29:12"], "ok": "0000-02-29T12:00:00Z"}
+{"fn": "time.Format", "args": ["2:29:12", "1:2:3"], "ok": true}
+{"fn": "time.Parse", "args": ["1:2:3", "12:31:12"], "ok": "0000-12-31T12:00:00Z"}
+{"fn": "time.Format", "args": ["12:31:12", "1:2:3"], "ok": true}
+{"fn": "time.Parse", "args": ["1:2:3", "7:4:9"], "ok": "0000-07-04T09:00:00Z"}
+{"fn": "time.Format", "args": ["7:4:9", "1:2:3"], "ok": true}
+{"fn": "time.Parse", "args": ["1:2:3", "1:1:12"], "ok": "0000-01-01T12:00:00Z"}
+{"fn": "time.Format", "args": ["1:1:12", "1:2:3"], "ok": true}
+{"fn": "time.Parse", "args": ["2006-01-02T15:04:05.999999999Z07:00", "2006-01-02T15:04:05Z"], "ok": "2006-01-02T15:04:05Z"}
+{"fn": "time.Format", "args": ["2006-01-02T15:04:05Z", "2006-01-02T15:04:05.999999999Z07:00"], "ok": true}
+{"fn": "time.Parse", "args": ["2006-01-02T15:04:05.999999999Z07:00", "2006-01-02T15:04:05.999999999Z"], "ok": "2006-01-02T15:04:05.999999999Z"}
+{"fn": "time.Format", "args": ["2006-01-02T15:04:05.999999999Z", "2006-01-02T15:04:05.999999999Z07:00"], "ok": true}
+{"fn": "time.Parse", "args": ["2006-01-02T15:04:05.999999999Z07:00", "2006-01-02T15:04:05.123+01:00"], "ok": "2006-01-02T14:04:05.123Z"}
+{"fn": "time.Format", "args": ["2006-01-02T15:04:05.123+01:00", "2006-01-02T15:04:05.999999999Z07:00"], "ok": true}
+{"fn": "time.Parse", "args": ["2006-01-02T15:04:05.999999999Z07:00", "2006-01-02T15:04:05-07:30"], "ok": "2006-01-02T22:34:05Z"}
+{"fn": "time.Format", "args": ["2006-01-02T15:04:05-07:30", "2006-01-02T15:04:05.999999999Z07:00"], "ok": true}
+{"fn": "time.Parse", "args": ["2006-01-02T15:04:05.999999999Z07:00", "0000-01-01T00:00:00Z"], "ok": "0000-01-01T00:00:00Z"}
+{"fn": "time.Format", "args": ["0000-01-01T00:00:00Z", "2006-01-02T15:04:05.999999999Z07:00"], "ok": true}
+{"fn": "time.Parse", "args": ["2006-01-02T15:04:05.999999999Z07:00", "9999-12-31T23:59:59.999999999Z"], "ok": "9999-12-31T23:59:59.999999999Z"}
+{"fn": "time.Format", "args": ["9999-12-31T23:59:59.999999999Z", "2006-01-02T15:04:05.999999999Z07:00"], "ok": true}
+{"fn": "time.Parse", "args": ["2006-01-02T15:04:05.999999999Z07:00", "2020-02-29T12:00:00Z"], "ok": "2020-02-29T12:00:00Z"}
+{"fn": "time.Format", "args": ["2020-02-29T12:00:00Z", "2006-01-02T15:04:05.999999999Z07:00"], "ok": true}

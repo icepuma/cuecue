@@ -1,0 +1,101 @@
+# source: cue-src/testdata/cycle/issue429.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+// Range disjunction without cycle (checks only one-way).
+#Size: {
+	res: uint | *0
+	min: >res | *(1 + res)
+	max: >min | *min
+}
+
+s0: #Size & {res: 1} @test(eq, {
+	res: 1
+	min: *2 | >1
+	max: *2 | >1 | >2
+})
+
+s1: #Size & {min: 5}  @test(eq, {
+	min: 5
+	res: *0 | >=0 & int
+	max: *5 | >5
+})
+s2: #Size & {max: 5}  @test(eq, {
+	max: 5
+	res: *0 | >=0 & int
+	min: *1 | >0
+})
+s3: #Size & {
+	min: 5
+	max: 10
+} @test(eq, {min: 5, max: 10, res: *0 | >=0 & int})
+es3: #Size & {
+	min: 10
+	max: 5
+} @test(err, code=eval,
+	suberr=(code=eval, path=max, contains="%d errors in empty disjunction:", args=[2], pos=[]),
+	suberr=(code=eval, path=max, contains="conflicting values %s and %s", args=[1, 5], pos=[-24:16, -23:15, 0:6, 2:7]),
+	suberr=(code=eval, path=max, contains="conflicting values %s and %s", args=[10, 5], pos=[-23:15, 0:6, 1:7, 2:7]),
+	suberr=(code=eval, path=max, contains="invalid value %v (out of bound %s)", args=[5, >10], pos=[-23:7, 2:7]))
+
+// Disjunctions with cycles
+// TODO: improve error message here. Logic is correct, though.
+#nonEmptyRange: {
+	min: *1 | int
+	min: <max
+	max: >min
+}
+r1: #nonEmptyRange & {
+	min: 3
+} @test(eq, {
+	min: _|_ @test(err, code=incomplete, contains="r1.min: non-concrete value max for bound < (and 2 more errors)", pos=[-3:8])
+	max: >3
+})
+r2: #nonEmptyRange & {
+	max: 5
+} @test(eq, {max: 5, min: *1 | <5 & int})
+r3: #nonEmptyRange & {
+	min: 3
+	max: 6
+} @test(eq, {min: 3, max: 6})
+
+er3: #nonEmptyRange & {
+	min: 5
+	max: 5
+} @test(err, code=eval,
+	suberr=(code=eval, path=min, contains="conflicting values %s and %s", args=[1, 5], pos=[-18:8, 0:6, 1:7]),
+	suberr=(code=eval, path=min, contains="invalid value %v (out of bound %s)", args=[5, <5], pos=[-17:7, 1:7]),
+	suberr=(code=eval, path=min, contains="invalid value %v (out of bound %s)", args=[5, <5], pos=[-17:7, 1:7]))
+-- expect/error --
+er3.min: 2 errors in empty disjunction:
+er3.min: conflicting values 1 and 5:
+    ./in.cue:40:8
+    ./in.cue:58:6
+    ./in.cue:59:7
+es3.max: 2 errors in empty disjunction:
+es3.max: 4 errors in empty disjunction:
+es3.max: conflicting values 1 and 5:
+    ./in.cue:4:16
+    ./in.cue:5:15
+    ./in.cue:28:6
+    ./in.cue:30:7
+es3.max: conflicting values 10 and 5:
+    ./in.cue:5:15
+    ./in.cue:28:6
+    ./in.cue:29:7
+    ./in.cue:30:7
+r1.max: incomplete value >3:
+    ./in.cue:42:7
+r1.min: 2 errors in empty disjunction:
+r1.min: conflicting values 1 and 3:
+    ./in.cue:40:8
+    ./in.cue:44:5
+    ./in.cue:45:7
+r1.min: non-concrete value max for bound <:
+    ./in.cue:41:8
+es3.max: invalid value 5 (out of bound >10):
+    ./in.cue:5:7
+    ./in.cue:30:7
+er3.min: invalid value 5 (out of bound <5):
+    ./in.cue:41:7
+    ./in.cue:59:7

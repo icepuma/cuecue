@@ -1,0 +1,3 @@
+exit 1
+a: parse error: illegal number start "+Inf":
+    ./y_inf.yaml:1:4

@@ -1,0 +1,125 @@
+exit 0
+k0: ""
+k1: ' '
+k2: a
+k3: "yes"
+k4: "No"
+k5: "on"
+k6: "y"
+k7: "="
+k8: ".Nan"
+k9: "true"
+k10: "null"
+k11: "~"
+k12: "Null"
+k13: "NULL"
+k14: "123"
+k15: "-1"
+k16: "+1"
+k17: "0777"
+k18: "0o17"
+k19: "0x1F"
+k20: "0b11"
+k21: "1_000"
+k22: "1e3"
+k23: "1E3"
+k24: "1.5"
+k25: ".5"
+k26: "1."
+k27: "-.inf"
+k28: ".nan"
+k29: ".NaN"
+k30: "1:30"
+k31: "2001-12-14"
+k32: "2001-12-14T21:59:43.10Z"
+k33: "12:30:45"
+k34: "1-2"
+k35: "08"
+k36: "09.5"
+k37: 'a: b'
+k38: a:b
+k39: 'a #b'
+k40: a#b
+k41: '#x'
+k42: '- a'
+k43: -a
+k44: '-'
+k45: --
+k46: "---"
+k47: '--- x'
+k48: '...'
+k49: '? a'
+k50: ?a
+k51: :a
+k52: ': a'
+k53: '[x]'
+k54: '{x}'
+k55: a,b
+k56: a[0]
+k57: '&a'
+k58: '*a'
+k59: '!a'
+k60: '|a'
+k61: '>a'
+k62: '''q'''
+k63: '"q"'
+k64: '%a'
+k65: '@a'
+k66: '`a'
+k67: a'b
+k68: a"b
+k69: ' lead'
+k70: 'trail '
+k71: "\tx"
+k72: "x\ty"
+k73: a\b
+k74: é
+k75: 日本
+k76: "\U0001F600"
+k77: "a\U0001F600"
+k78: "\x01"
+k79: "\x7F"
+k80: "\N"
+k81:  
+k82: ' '
+k83: "\uFEFF\x62\x6F\x6D"
+k84: "a\uFEFF"
+k85: "\e"
+k86: |-
+  line1
+  line2
+k87: |
+  a
+k88: |+
+  a
+
+k89: |2+
+
+k90: |2-
+
+  a
+k91: |2-
+   a
+  b
+k92: "a \nb"
+k93: |-
+  a
+   b
+k94: "a\r\nb"
+k95: "a\rb"
+k96: |-
+  x
+  	y
+k97: "\U0001F600\nx"
+k98: 'a   b'
+k99: <>&
+k100: http://x.y/z?a=b&c
+k101: C:\x
+k102: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+k103: '%'
+k104: "0.0"
+k105: "-0"
+k106: "1e+3"
+k107: Yes please
+k108: No.
+k109: off-on

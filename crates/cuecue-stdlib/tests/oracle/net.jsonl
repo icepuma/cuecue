@@ -1,0 +1,1960 @@
+{"fn": "net.IPv4", "args": ["1.2.3.4"], "ok": true}
+{"fn": "net.IPv6", "args": ["1.2.3.4"], "ok": false}
+{"fn": "net.IP", "args": ["1.2.3.4"], "ok": true}
+{"fn": "net.LoopbackIP", "args": ["1.2.3.4"], "ok": false}
+{"fn": "net.MulticastIP", "args": ["1.2.3.4"], "ok": false}
+{"fn": "net.InterfaceLocalMulticastIP", "args": ["1.2.3.4"], "ok": false}
+{"fn": "net.LinkLocalMulticastIP", "args": ["1.2.3.4"], "ok": false}
+{"fn": "net.LinkLocalUnicastIP", "args": ["1.2.3.4"], "ok": false}
+{"fn": "net.GlobalUnicastIP", "args": ["1.2.3.4"], "ok": true}
+{"fn": "net.UnspecifiedIP", "args": ["1.2.3.4"], "ok": false}
+{"fn": "net.ToIP4", "args": ["1.2.3.4"], "ok": [1, 2, 3, 4]}
+{"fn": "net.ToIP16", "args": ["1.2.3.4"], "ok": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 1, 2, 3, 4]}
+{"fn": "net.IPString", "args": ["1.2.3.4"], "ok": "1.2.3.4"}
+{"fn": "net.ParseIP", "args": ["1.2.3.4"], "ok": [1, 2, 3, 4]}
+{"fn": "net.IPv4", "args": ["0.0.0.0"], "ok": true}
+{"fn": "net.IPv6", "args": ["0.0.0.0"], "ok": false}
+{"fn": "net.IP", "args": ["0.0.0.0"], "ok": true}
+{"fn": "net.LoopbackIP", "args": ["0.0.0.0"], "ok": false}
+{"fn": "net.MulticastIP", "args": ["0.0.0.0"], "ok": false}
+{"fn": "net.InterfaceLocalMulticastIP", "args": ["0.0.0.0"], "ok": false}
+{"fn": "net.LinkLocalMulticastIP", "args": ["0.0.0.0"], "ok": false}
+{"fn": "net.LinkLocalUnicastIP", "args": ["0.0.0.0"], "ok": false}
+{"fn": "net.GlobalUnicastIP", "args": ["0.0.0.0"], "ok": false}
+{"fn": "net.UnspecifiedIP", "args": ["0.0.0.0"], "ok": true}
+{"fn": "net.ToIP4", "args": ["0.0.0.0"], "ok": [0, 0, 0, 0]}
+{"fn": "net.ToIP16", "args": ["0.0.0.0"], "ok": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 0, 0, 0, 0]}
+{"fn": "net.IPString", "args": ["0.0.0.0"], "ok": "0.0.0.0"}
+{"fn": "net.ParseIP", "args": ["0.0.0.0"], "ok": [0, 0, 0, 0]}
+{"fn": "net.IPv4", "args": ["255.255.255.255"], "ok": true}
+{"fn": "net.IPv6", "args": ["255.255.255.255"], "ok": false}
+{"fn": "net.IP", "args": ["255.255.255.255"], "ok": true}
+{"fn": "net.LoopbackIP", "args": ["255.255.255.255"], "ok": false}
+{"fn": "net.MulticastIP", "args": ["255.255.255.255"], "ok": false}
+{"fn": "net.InterfaceLocalMulticastIP", "args": ["255.255.255.255"], "ok": false}
+{"fn": "net.LinkLocalMulticastIP", "args": ["255.255.255.255"], "ok": false}
+{"fn": "net.LinkLocalUnicastIP", "args": ["255.255.255.255"], "ok": false}
+{"fn": "net.GlobalUnicastIP", "args": ["255.255.255.255"], "ok": false}
+{"fn": "net.UnspecifiedIP", "args": ["255.255.255.255"], "ok": false}
+{"fn": "net.ToIP4", "args": ["255.255.255.255"], "ok": [255, 255, 255, 255]}
+{"fn": "net.ToIP16", "args": ["255.255.255.255"], "ok": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 255, 255]}
+{"fn": "net.IPString", "args": ["255.255.255.255"], "ok": "255.255.255.255"}
+{"fn": "net.ParseIP", "args": ["255.255.255.255"], "ok": [255, 255, 255, 255]}
+{"fn": "net.IPv4", "args": ["127.0.0.1"], "ok": true}
+{"fn": "net.IPv6", "args": ["127.0.0.1"], "ok": false}
+{"fn": "net.IP", "args": ["127.0.0.1"], "ok": true}
+{"fn": "net.LoopbackIP", "args": ["127.0.0.1"], "ok": true}
+{"fn": "net.MulticastIP", "args": ["127.0.0.1"], "ok": false}
+{"fn": "net.InterfaceLocalMulticastIP", "args": ["127.0.0.1"], "ok": false}
+{"fn": "net.LinkLocalMulticastIP", "args": ["127.0.0.1"], "ok": false}
+{"fn": "net.LinkLocalUnicastIP", "args": ["127.0.0.1"], "ok": false}
+{"fn": "net.GlobalUnicastIP", "args": ["127.0.0.1"], "ok": false}
+{"fn": "net.UnspecifiedIP", "args": ["127.0.0.1"], "ok": false}
+{"fn": "net.ToIP4", "args": ["127.0.0.1"], "ok": [127, 0, 0, 1]}
+{"fn": "net.ToIP16", "args": ["127.0.0.1"], "ok": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 127, 0, 0, 1]}
+{"fn": "net.IPString", "args": ["127.0.0.1"], "ok": "127.0.0.1"}
+{"fn": "net.ParseIP", "args": ["127.0.0.1"], "ok": [127, 0, 0, 1]}
+{"fn": "net.IPv4", "args": ["127.255.0.9"], "ok": true}
+{"fn": "net.IPv6", "args": ["127.255.0.9"], "ok": false}
+{"fn": "net.IP", "args": ["127.255.0.9"], "ok": true}
+{"fn": "net.LoopbackIP", "args": ["127.255.0.9"], "ok": true}
+{"fn": "net.MulticastIP", "args": ["127.255.0.9"], "ok": false}
+{"fn": "net.InterfaceLocalMulticastIP", "args": ["127.255.0.9"], "ok": false}
+{"fn": "net.LinkLocalMulticastIP", "args": ["127.255.0.9"], "ok": false}
+{"fn": "net.LinkLocalUnicastIP", "args": ["127.255.0.9"], "ok": false}
+{"fn": "net.GlobalUnicastIP", "args": ["127.255.0.9"], "ok": false}
+{"fn": "net.UnspecifiedIP", "args": ["127.255.0.9"], "ok": false}
+{"fn": "net.ToIP4", "args": ["127.255.0.9"], "ok": [127, 255, 0, 9]}
+{"fn": "net.ToIP16", "args": ["127.255.0.9"], "ok": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 127, 255, 0, 9]}
+{"fn": "net.IPString", "args": ["127.255.0.9"], "ok": "127.255.0.9"}
+{"fn": "net.ParseIP", "args": ["127.255.0.9"], "ok": [127, 255, 0, 9]}
+{"fn": "net.IPv4", "args": ["224.0.0.1"], "ok": true}
+{"fn": "net.IPv6", "args": ["224.0.0.1"], "ok": false}
+{"fn": "net.IP", "args": ["224.0.0.1"], "ok": true}
+{"fn": "net.LoopbackIP", "args": ["224.0.0.1"], "ok": false}
+{"fn": "net.MulticastIP", "args": ["224.0.0.1"], "ok": true}
+{"fn": "net.InterfaceLocalMulticastIP", "args": ["224.0.0.1"], "ok": false}
+{"fn": "net.LinkLocalMulticastIP", "args": ["224.0.0.1"], "ok": true}
+{"fn": "net.LinkLocalUnicastIP", "args": ["224.0.0.1"], "ok": false}
+{"fn": "net.GlobalUnicastIP", "args": ["224.0.0.1"], "ok": false}
+{"fn": "net.UnspecifiedIP", "args": ["224.0.0.1"], "ok": false}
+{"fn": "net.ToIP4", "args": ["224.0.0.1"], "ok": [224, 0, 0, 1]}
+{"fn": "net.ToIP16", "args": ["224.0.0.1"], "ok": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 224, 0, 0, 1]}
+{"fn": "net.IPString", "args": ["224.0.0.1"], "ok": "224.0.0.1"}
+{"fn": "net.ParseIP", "args": ["224.0.0.1"], "ok": [224, 0, 0, 1]}
+{"fn": "net.IPv4", "args": ["224.0.1.1"], "ok": true}
+{"fn": "net.IPv6", "args": ["224.0.1.1"], "ok": false}
+{"fn": "net.IP", "args": ["224.0.1.1"], "ok": true}
+{"fn": "net.LoopbackIP", "args": ["224.0.1.1"], "ok": false}
+{"fn": "net.MulticastIP", "args": ["224.0.1.1"], "ok": true}
+{"fn": "net.InterfaceLocalMulticastIP", "args": ["224.0.1.1"], "ok": false}
+{"fn": "net.LinkLocalMulticastIP", "args": ["224.0.1.1"], "ok": false}
+{"fn": "net.LinkLocalUnicastIP", "args": ["224.0.1.1"], "ok": false}
+{"fn": "net.GlobalUnicastIP", "args": ["224.0.1.1"], "ok": false}
+{"fn": "net.UnspecifiedIP", "args": ["224.0.1.1"], "ok": false}
+{"fn": "net.ToIP4", "args": ["224.0.1.1"], "ok": [224, 0, 1, 1]}
+{"fn": "net.ToIP16", "args": ["224.0.1.1"], "ok": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 224, 0, 1, 1]}
+{"fn": "net.IPString", "args": ["224.0.1.1"], "ok": "224.0.1.1"}
+{"fn": "net.ParseIP", "args": ["224.0.1.1"], "ok": [224, 0, 1, 1]}
+{"fn": "net.IPv4", "args": ["239.1.2.3"], "ok": true}
+{"fn": "net.IPv6", "args": ["239.1.2.3"], "ok": false}
+{"fn": "net.IP", "args": ["239.1.2.3"], "ok": true}
+{"fn": "net.LoopbackIP", "args": ["239.1.2.3"], "ok": false}
+{"fn": "net.MulticastIP", "args": ["239.1.2.3"], "ok": true}
+{"fn": "net.InterfaceLocalMulticastIP", "args": ["239.1.2.3"], "ok": false}
+{"fn": "net.LinkLocalMulticastIP", "args": ["239.1.2.3"], "ok": false}
+{"fn": "net.LinkLocalUnicastIP", "args": ["239.1.2.3"], "ok": false}
+{"fn": "net.GlobalUnicastIP", "args": ["239.1.2.3"], "ok": false}
+{"fn": "net.UnspecifiedIP", "args": ["239.1.2.3"], "ok": false}
+{"fn": "net.ToIP4", "args": ["239.1.2.3"], "ok": [239, 1, 2, 3]}
+{"fn": "net.ToIP16", "args": ["239.1.2.3"], "ok": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 239, 1, 2, 3]}
+{"fn": "net.IPString", "args": ["239.1.2.3"], "ok": "239.1.2.3"}
+{"fn": "net.ParseIP", "args": ["239.1.2.3"], "ok": [239, 1, 2, 3]}
+{"fn": "net.IPv4", "args": ["169.254.1.1"], "ok": true}
+{"fn": "net.IPv6", "args": ["169.254.1.1"], "ok": false}
+{"fn": "net.IP", "args": ["169.254.1.1"], "ok": true}
+{"fn": "net.LoopbackIP", "args": ["169.254.1.1"], "ok": false}
+{"fn": "net.MulticastIP", "args": ["169.254.1.1"], "ok": false}
+{"fn": "net.InterfaceLocalMulticastIP", "args": ["169.254.1.1"], "ok": false}
+{"fn": "net.LinkLocalMulticastIP", "args": ["169.254.1.1"], "ok": false}
+{"fn": "net.LinkLocalUnicastIP", "args": ["169.254.1.1"], "ok": true}
+{"fn": "net.GlobalUnicastIP", "args": ["169.254.1.1"], "ok": false}
+{"fn": "net.UnspecifiedIP", "args": ["169.254.1.1"], "ok": false}
+{"fn": "net.ToIP4", "args": ["169.254.1.1"], "ok": [169, 254, 1, 1]}
+{"fn": "net.ToIP16", "args": ["169.254.1.1"], "ok": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 169, 254, 1, 1]}
+{"fn": "net.IPString", "args": ["169.254.1.1"], "ok": "169.254.1.1"}
+{"fn": "net.ParseIP", "args": ["169.254.1.1"], "ok": [169, 254, 1, 1]}
+{"fn": "net.IPv4", "args": ["10.0.0.1"], "ok": true}
+{"fn": "net.IPv6", "args": ["10.0.0.1"], "ok": false}
+{"fn": "net.IP", "args": ["10.0.0.1"], "ok": true}
+{"fn": "net.LoopbackIP", "args": ["10.0.0.1"], "ok": false}
+{"fn": "net.MulticastIP", "args": ["10.0.0.1"], "ok": false}
+{"fn": "net.InterfaceLocalMulticastIP", "args": ["10.0.0.1"], "ok": false}
+{"fn": "net.LinkLocalMulticastIP", "args": ["10.0.0.1"], "ok": false}
+{"fn": "net.LinkLocalUnicastIP", "args": ["10.0.0.1"], "ok": false}
+{"fn": "net.GlobalUnicastIP", "args": ["10.0.0.1"], "ok": true}
+{"fn": "net.UnspecifiedIP", "args": ["10.0.0.1"], "ok": false}
+{"fn": "net.ToIP4", "args": ["10.0.0.1"], "ok": [10, 0, 0, 1]}
+{"fn": "net.ToIP16", "args": ["10.0.0.1"], "ok": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 10, 0, 0, 1]}
+{"fn": "net.IPString", "args": ["10.0.0.1"], "ok": "10.0.0.1"}
+{"fn": "net.ParseIP", "args": ["10.0.0.1"], "ok": [10, 0, 0, 1]}
+{"fn": "net.IPv4", "args": ["192.168.1.1"], "ok": true}
+{"fn": "net.IPv6", "args": ["192.168.1.1"], "ok": false}
+{"fn": "net.IP", "args": ["192.168.1.1"], "ok": true}
+{"fn": "net.LoopbackIP", "args": ["192.168.1.1"], "ok": false}
+{"fn": "net.MulticastIP", "args": ["192.168.1.1"], "ok": false}
+{"fn": "net.InterfaceLocalMulticastIP", "args": ["192.168.1.1"], "ok": false}
+{"fn": "net.LinkLocalMulticastIP", "args": ["192.168.1.1"], "ok": false}
+{"fn": "net.LinkLocalUnicastIP", "args": ["192.168.1.1"], "ok": false}
+{"fn": "net.GlobalUnicastIP", "args": ["192.168.1.1"], "ok": true}
+{"fn": "net.UnspecifiedIP", "args": ["192.168.1.1"], "ok": false}
+{"fn": "net.ToIP4", "args": ["192.168.1.1"], "ok": [192, 168, 1, 1]}
+{"fn": "net.ToIP16", "args": ["192.168.1.1"], "ok": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 192, 168, 1, 1]}
+{"fn": "net.IPString", "args": ["192.168.1.1"], "ok": "192.168.1.1"}
+{"fn": "net.ParseIP", "args": ["192.168.1.1"], "ok": [192, 168, 1, 1]}
+{"fn": "net.IPv4", "args": ["8.8.8.8"], "ok": true}
+{"fn": "net.IPv6", "args": ["8.8.8.8"], "ok": false}
+{"fn": "net.IP", "args": ["8.8.8.8"], "ok": true}
+{"fn": "net.LoopbackIP", "args": ["8.8.8.8"], "ok": false}
+{"fn": "net.MulticastIP", "args": ["8.8.8.8"], "ok": false}
+{"fn": "net.InterfaceLocalMulticastIP", "args": ["8.8.8.8"], "ok": false}
+{"fn": "net.LinkLocalMulticastIP", "args": ["8.8.8.8"], "ok": false}
+{"fn": "net.LinkLocalUnicastIP", "args": ["8.8.8.8"], "ok": false}
+{"fn": "net.GlobalUnicastIP", "args": ["8.8.8.8"], "ok": true}
+{"fn": "net.UnspecifiedIP", "args": ["8.8.8.8"], "ok": false}
+{"fn": "net.ToIP4", "args": ["8.8.8.8"], "ok": [8, 8, 8, 8]}
+{"fn": "net.ToIP16", "args": ["8.8.8.8"], "ok": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 8, 8, 8, 8]}
+{"fn": "net.IPString", "args": ["8.8.8.8"], "ok": "8.8.8.8"}
+{"fn": "net.ParseIP", "args": ["8.8.8.8"], "ok": [8, 8, 8, 8]}
+{"fn": "net.IPv4", "args": ["::"], "ok": false}
+{"fn": "net.IPv6", "args": ["::"], "ok": true}
+{"fn": "net.IP", "args": ["::"], "ok": true}
+{"fn": "net.LoopbackIP", "args": ["::"], "ok": false}
+{"fn": "net.MulticastIP", "args": ["::"], "ok": false}
+{"fn": "net.InterfaceLocalMulticastIP", "args": ["::"], "ok": false}
+{"fn": "net.LinkLocalMulticastIP", "args": ["::"], "ok": false}
+{"fn": "net.LinkLocalUnicastIP", "args": ["::"], "ok": false}
+{"fn": "net.GlobalUnicastIP", "args": ["::"], "ok": false}
+{"fn": "net.UnspecifiedIP", "args": ["::"], "ok": true}
+{"fn": "net.ToIP4", "args": ["::"], "err": "cannot convert \"::\" to IPv4"}
+{"fn": "net.ToIP16", "args": ["::"], "ok": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}
+{"fn": "net.IPString", "args": ["::"], "ok": "::"}
+{"fn": "net.ParseIP", "args": ["::"], "ok": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}
+{"fn": "net.IPv4", "args": ["::1"], "ok": false}
+{"fn": "net.IPv6", "args": ["::1"], "ok": true}
+{"fn": "net.IP", "args": ["::1"], "ok": true}
+{"fn": "net.LoopbackIP", "args": ["::1"], "ok": true}
+{"fn": "net.MulticastIP", "args": ["::1"], "ok": false}
+{"fn": "net.InterfaceLocalMulticastIP", "args": ["::1"], "ok": false}
+{"fn": "net.LinkLocalMulticastIP", "args": ["::1"], "ok": false}
+{"fn": "net.LinkLocalUnicastIP", "args": ["::1"], "ok": false}
+{"fn": "net.GlobalUnicastIP", "args": ["::1"], "ok": false}
+{"fn": "net.UnspecifiedIP", "args": ["::1"], "ok": false}
+{"fn": "net.ToIP4", "args": ["::1"], "err": "cannot convert \"::1\" to IPv4"}
+{"fn": "net.ToIP16", "args": ["::1"], "ok": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]}
+{"fn": "net.IPString", "args": ["::1"], "ok": "::1"}
+{"fn": "net.ParseIP", "args": ["::1"], "ok": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]}
+{"fn": "net.IPv4", "args": ["::2"], "ok": false}
+{"fn": "net.IPv6", "args": ["::2"], "ok": true}
+{"fn": "net.IP", "args": ["::2"], "ok": true}
+{"fn": "net.LoopbackIP", "args": ["::2"], "ok": false}
+{"fn": "net.MulticastIP", "args": ["::2"], "ok": false}
+{"fn": "net.InterfaceLocalMulticastIP", "args": ["::2"], "ok": false}
+{"fn": "net.LinkLocalMulticastIP", "args": ["::2"], "ok": false}
+{"fn": "net.LinkLocalUnicastIP", "args": ["::2"], "ok": false}
+{"fn": "net.GlobalUnicastIP", "args": ["::2"], "ok": true}
+{"fn": "net.UnspecifiedIP", "args": ["::2"], "ok": false}
+{"fn": "net.ToIP4", "args": ["::2"], "err": "cannot convert \"::2\" to IPv4"}
+{"fn": "net.ToIP16", "args": ["::2"], "ok": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2]}
+{"fn": "net.IPString", "args": ["::2"], "ok": "::2"}
+{"fn": "net.ParseIP", "args": ["::2"], "ok": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2]}
+{"fn": "net.IPv4", "args": ["ff01::1"], "ok": false}
+{"fn": "net.IPv6", "args": ["ff01::1"], "ok": true}
+{"fn": "net.IP", "args": ["ff01::1"], "ok": true}
+{"fn": "net.LoopbackIP", "args": ["ff01::1"], "ok": false}
+{"fn": "net.MulticastIP", "args": ["ff01::1"], "ok": true}
+{"fn": "net.InterfaceLocalMulticastIP", "args": ["ff01::1"], "ok": true}
+{"fn": "net.LinkLocalMulticastIP", "args": ["ff01::1"], "ok": false}
+{"fn": "net.LinkLocalUnicastIP", "args": ["ff01::1"], "ok": false}
+{"fn": "net.GlobalUnicastIP", "args": ["ff01::1"], "ok": false}
+{"fn": "net.UnspecifiedIP", "args": ["ff01::1"], "ok": false}
+{"fn": "net.ToIP4", "args": ["ff01::1"], "err": "cannot convert \"ff01::1\" to IPv4"}
+{"fn": "net.ToIP16", "args": ["ff01::1"], "ok": [255, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]}
+{"fn": "net.IPString", "args": ["ff01::1"], "ok": "ff01::1"}
+{"fn": "net.ParseIP", "args": ["ff01::1"], "ok": [255, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]}
+{"fn": "net.IPv4", "args": ["ff02::1"], "ok": false}
+{"fn": "net.IPv6", "args": ["ff02::1"], "ok": true}
+{"fn": "net.IP", "args": ["ff02::1"], "ok": true}
+{"fn": "net.LoopbackIP", "args": ["ff02::1"], "ok": false}
+{"fn": "net.MulticastIP", "args": ["ff02::1"], "ok": true}
+{"fn": "net.InterfaceLocalMulticastIP", "args": ["ff02::1"], "ok": false}
+{"fn": "net.LinkLocalMulticastIP", "args": ["ff02::1"], "ok": true}
+{"fn": "net.LinkLocalUnicastIP", "args": ["ff02::1"], "ok": false}
+{"fn": "net.GlobalUnicastIP", "args": ["ff02::1"], "ok": false}
+{"fn": "net.UnspecifiedIP", "args": ["ff02::1"], "ok": false}
+{"fn": "net.ToIP4", "args": ["ff02::1"], "err": "cannot convert \"ff02::1\" to IPv4"}
+{"fn": "net.ToIP16", "args": ["ff02::1"], "ok": [255, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]}
+{"fn": "net.IPString", "args": ["ff02::1"], "ok": "ff02::1"}
+{"fn": "net.ParseIP", "args": ["ff02::1"], "ok": [255, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]}
+{"fn": "net.IPv4", "args": ["ff05::2"], "ok": false}
+{"fn": "net.IPv6", "args": ["ff05::2"], "ok": true}
+{"fn": "net.IP", "args": ["ff05::2"], "ok": true}
+{"fn": "net.LoopbackIP", "args": ["ff05::2"], "ok": false}
+{"fn": "net.MulticastIP", "args": ["ff05::2"], "ok": true}
+{"fn": "net.InterfaceLocalMulticastIP", "args": ["ff05::2"], "ok": false}
+{"fn": "net.LinkLocalMulticastIP", "args": ["ff05::2"], "ok": false}
+{"fn": "net.LinkLocalUnicastIP", "args": ["ff05::2"], "ok": false}
+{"fn": "net.GlobalUnicastIP", "args": ["ff05::2"], "ok": false}
+{"fn": "net.UnspecifiedIP", "args": ["ff05::2"], "ok": false}
+{"fn": "net.ToIP4", "args": ["ff05::2"], "err": "cannot convert \"ff05::2\" to IPv4"}
+{"fn": "net.ToIP16", "args": ["ff05::2"], "ok": [255, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2]}
+{"fn": "net.IPString", "args": ["ff05::2"], "ok": "ff05::2"}
+{"fn": "net.ParseIP", "args": ["ff05::2"], "ok": [255, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2]}
+{"fn": "net.IPv4", "args": ["ff11::1"], "ok": false}
+{"fn": "net.IPv6", "args": ["ff11::1"], "ok": true}
+{"fn": "net.IP", "args": ["ff11::1"], "ok": true}
+{"fn": "net.LoopbackIP", "args": ["ff11::1"], "ok": false}
+{"fn": "net.MulticastIP", "args": ["ff11::1"], "ok": true}
+{"fn": "net.InterfaceLocalMulticastIP", "args": ["ff11::1"], "ok": true}
+{"fn": "net.LinkLocalMulticastIP", "args": ["ff11::1"], "ok": false}
+{"fn": "net.LinkLocalUnicastIP", "args": ["ff11::1"], "ok": false}
+{"fn": "net.GlobalUnicastIP", "args": ["ff11::1"], "ok": false}
+{"fn": "net.UnspecifiedIP", "args": ["ff11::1"], "ok": false}
+{"fn": "net.ToIP4", "args": ["ff11::1"], "err": "cannot convert \"ff11::1\" to IPv4"}
+{"fn": "net.ToIP16", "args": ["ff11::1"], "ok": [255, 17, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]}
+{"fn": "net.IPString", "args": ["ff11::1"], "ok": "ff11::1"}
+{"fn": "net.ParseIP", "args": ["ff11::1"], "ok": [255, 17, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]}
+{"fn": "net.IPv4", "args": ["ff12::1"], "ok": false}
+{"fn": "net.IPv6", "args": ["ff12::1"], "ok": true}
+{"fn": "net.IP", "args": ["ff12::1"], "ok": true}
+{"fn": "net.LoopbackIP", "args": ["ff12::1"], "ok": false}
+{"fn": "net.MulticastIP", "args": ["ff12::1"], "ok": true}
+{"fn": "net.InterfaceLocalMulticastIP", "args": ["ff12::1"], "ok": false}
+{"fn": "net.LinkLocalMulticastIP", "args": ["ff12::1"], "ok": true}
+{"fn": "net.LinkLocalUnicastIP", "args": ["ff12::1"], "ok": false}
+{"fn": "net.GlobalUnicastIP", "args": ["ff12::1"], "ok": false}
+{"fn": "net.UnspecifiedIP", "args": ["ff12::1"], "ok": false}
+{"fn": "net.ToIP4", "args": ["ff12::1"], "err": "cannot convert \"ff12::1\" to IPv4"}
+{"fn": "net.ToIP16", "args": ["ff12::1"], "ok": [255, 18, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]}
+{"fn": "net.IPString", "args": ["ff12::1"], "ok": "ff12::1"}
+{"fn": "net.ParseIP", "args": ["ff12::1"], "ok": [255, 18, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]}
+{"fn": "net.IPv4", "args": ["fe80::1"], "ok": false}
+{"fn": "net.IPv6", "args": ["fe80::1"], "ok": true}
+{"fn": "net.IP", "args": ["fe80::1"], "ok": true}
+{"fn": "net.LoopbackIP", "args": ["fe80::1"], "ok": false}
+{"fn": "net.MulticastIP", "args": ["fe80::1"], "ok": false}
+{"fn": "net.InterfaceLocalMulticastIP", "args": ["fe80::1"], "ok": false}
+{"fn": "net.LinkLocalMulticastIP", "args": ["fe80::1"], "ok": false}
+{"fn": "net.LinkLocalUnicastIP", "args": ["fe80::1"], "ok": true}
+{"fn": "net.GlobalUnicastIP", "args": ["fe80::1"], "ok": false}
+{"fn": "net.UnspecifiedIP", "args": ["fe80::1"], "ok": false}
+{"fn": "net.ToIP4", "args": ["fe80::1"], "err": "cannot convert \"fe80::1\" to IPv4"}
+{"fn": "net.ToIP16", "args": ["fe80::1"], "ok": [254, 128, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]}
+{"fn": "net.IPString", "args": ["fe80::1"], "ok": "fe80::1"}
+{"fn": "net.ParseIP", "args": ["fe80::1"], "ok": [254, 128, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]}
+{"fn": "net.IPv4", "args": ["fe80::1%eth0"], "ok": false}
+{"fn": "net.IPv6", "args": ["fe80::1%eth0"], "ok": true}
+{"fn": "net.IP", "args": ["fe80::1%eth0"], "ok": true}
+{"fn": "net.LoopbackIP", "args": ["fe80::1%eth0"], "ok": false}
+{"fn": "net.MulticastIP", "args": ["fe80::1%eth0"], "ok": false}
+{"fn": "net.InterfaceLocalMulticastIP", "args": ["fe80::1%eth0"], "ok": false}
+{"fn": "net.LinkLocalMulticastIP", "args": ["fe80::1%eth0"], "ok": false}
+{"fn": "net.LinkLocalUnicastIP", "args": ["fe80::1%eth0"], "ok": true}
+{"fn": "net.GlobalUnicastIP", "args": ["fe80::1%eth0"], "ok": false}
+{"fn": "net.UnspecifiedIP", "args": ["fe80::1%eth0"], "ok": false}
+{"fn": "net.ToIP4", "args": ["fe80::1%eth0"], "err": "cannot convert \"fe80::1%eth0\" to IPv4"}
+{"fn": "net.ToIP16", "args": ["fe80::1%eth0"], "ok": [254, 128, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]}
+{"fn": "net.IPString", "args": ["fe80::1%eth0"], "ok": "fe80::1%eth0"}
+{"fn": "net.ParseIP", "args": ["fe80::1%eth0"], "ok": [254, 128, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]}
+{"fn": "net.IPv4", "args": ["febf::1"], "ok": false}
+{"fn": "net.IPv6", "args": ["febf::1"], "ok": true}
+{"fn": "net.IP", "args": ["febf::1"], "ok": true}
+{"fn": "net.LoopbackIP", "args": ["febf::1"], "ok": false}
+{"fn": "net.MulticastIP", "args": ["febf::1"], "ok": false}
+{"fn": "net.InterfaceLocalMulticastIP", "args": ["febf::1"], "ok": false}
+{"fn": "net.LinkLocalMulticastIP", "args": ["febf::1"], "ok": false}
+{"fn": "net.LinkLocalUnicastIP", "args": ["febf::1"], "ok": true}
+{"fn": "net.GlobalUnicastIP", "args": ["febf::1"], "ok": false}
+{"fn": "net.UnspecifiedIP", "args": ["febf::1"], "ok": false}
+{"fn": "net.ToIP4", "args": ["febf::1"], "err": "cannot convert \"febf::1\" to IPv4"}
+{"fn": "net.ToIP16", "args": ["febf::1"], "ok": [254, 191, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]}
+{"fn": "net.IPString", "args": ["febf::1"], "ok": "febf::1"}
+{"fn": "net.ParseIP", "args": ["febf::1"], "ok": [254, 191, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]}
+{"fn": "net.IPv4", "args": ["fec0::1"], "ok": false}
+{"fn": "net.IPv6", "args": ["fec0::1"], "ok": true}
+{"fn": "net.IP", "args": ["fec0::1"], "ok": true}
+{"fn": "net.LoopbackIP", "args": ["fec0::1"], "ok": false}
+{"fn": "net.MulticastIP", "args": ["fec0::1"], "ok": false}
+{"fn": "net.InterfaceLocalMulticastIP", "args": ["fec0::1"], "ok": false}
+{"fn": "net.LinkLocalMulticastIP", "args": ["fec0::1"], "ok": false}
+{"fn": "net.LinkLocalUnicastIP", "args": ["fec0::1"], "ok": false}
+{"fn": "net.GlobalUnicastIP", "args": ["fec0::1"], "ok": true}
+{"fn": "net.UnspecifiedIP", "args": ["fec0::1"], "ok": false}
+{"fn": "net.ToIP4", "args": ["fec0::1"], "err": "cannot convert \"fec0::1\" to IPv4"}
+{"fn": "net.ToIP16", "args": ["fec0::1"], "ok": [254, 192, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]}
+{"fn": "net.IPString", "args": ["fec0::1"], "ok": "fec0::1"}
+{"fn": "net.ParseIP", "args": ["fec0::1"], "ok": [254, 192, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]}
+{"fn": "net.IPv4", "args": ["2001:db8::1"], "ok": false}
+{"fn": "net.IPv6", "args": ["2001:db8::1"], "ok": true}
+{"fn": "net.IP", "args": ["2001:db8::1"], "ok": true}
+{"fn": "net.LoopbackIP", "args": ["2001:db8::1"], "ok": false}
+{"fn": "net.MulticastIP", "args": ["2001:db8::1"], "ok": false}
+{"fn": "net.InterfaceLocalMulticastIP", "args": ["2001:db8::1"], "ok": false}
+{"fn": "net.LinkLocalMulticastIP", "args": ["2001:db8::1"], "ok": false}
+{"fn": "net.LinkLocalUnicastIP", "args": ["2001:db8::1"], "ok": false}
+{"fn": "net.GlobalUnicastIP", "args": ["2001:db8::1"], "ok": true}
+{"fn": "net.UnspecifiedIP", "args": ["2001:db8::1"], "ok": false}
+{"fn": "net.ToIP4", "args": ["2001:db8::1"], "err": "cannot convert \"2001:db8::1\" to IPv4"}
+{"fn": "net.ToIP16", "args": ["2001:db8::1"], "ok": [32, 1, 13, 184, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]}
+{"fn": "net.IPString", "args": ["2001:db8::1"], "ok": "2001:db8::1"}
+{"fn": "net.ParseIP", "args": ["2001:db8::1"], "ok": [32, 1, 13, 184, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]}
+{"fn": "net.IPv4", "args": ["::ffff:1.2.3.4"], "ok": false}
+{"fn": "net.IPv6", "args": ["::ffff:1.2.3.4"], "ok": true}
+{"fn": "net.IP", "args": ["::ffff:1.2.3.4"], "ok": true}
+{"fn": "net.LoopbackIP", "args": ["::ffff:1.2.3.4"], "ok": false}
+{"fn": "net.MulticastIP", "args": ["::ffff:1.2.3.4"], "ok": false}
+{"fn": "net.InterfaceLocalMulticastIP", "args": ["::ffff:1.2.3.4"], "ok": false}
+{"fn": "net.LinkLocalMulticastIP", "args": ["::ffff:1.2.3.4"], "ok": false}
+{"fn": "net.LinkLocalUnicastIP", "args": ["::ffff:1.2.3.4"], "ok": false}
+{"fn": "net.GlobalUnicastIP", "args": ["::ffff:1.2.3.4"], "ok": true}
+{"fn": "net.UnspecifiedIP", "args": ["::ffff:1.2.3.4"], "ok": false}
+{"fn": "net.ToIP4", "args": ["::ffff:1.2.3.4"], "err": "cannot convert \"::ffff:1.2.3.4\" to IPv4"}
+{"fn": "net.ToIP16", "args": ["::ffff:1.2.3.4"], "ok": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 1, 2, 3, 4]}
+{"fn": "net.IPString", "args": ["::ffff:1.2.3.4"], "ok": "::ffff:1.2.3.4"}
+{"fn": "net.ParseIP", "args": ["::ffff:1.2.3.4"], "ok": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 1, 2, 3, 4]}
+{"fn": "net.IPv4", "args": ["::ffff:127.0.0.1"], "ok": false}
+{"fn": "net.IPv6", "args": ["::ffff:127.0.0.1"], "ok": true}
+{"fn": "net.IP", "args": ["::ffff:127.0.0.1"], "ok": true}
+{"fn": "net.LoopbackIP", "args": ["::ffff:127.0.0.1"], "ok": true}
+{"fn": "net.MulticastIP", "args": ["::ffff:127.0.0.1"], "ok": false}
+{"fn": "net.InterfaceLocalMulticastIP", "args": ["::ffff:127.0.0.1"], "ok": false}
+{"fn": "net.LinkLocalMulticastIP", "args": ["::ffff:127.0.0.1"], "ok": false}
+{"fn": "net.LinkLocalUnicastIP", "args": ["::ffff:127.0.0.1"], "ok": false}
+{"fn": "net.GlobalUnicastIP", "args": ["::ffff:127.0.0.1"], "ok": false}
+{"fn": "net.UnspecifiedIP", "args": ["::ffff:127.0.0.1"], "ok": false}
+{"fn": "net.ToIP4", "args": ["::ffff:127.0.0.1"], "err": "cannot convert \"::ffff:127.0.0.1\" to IPv4"}
+{"fn": "net.ToIP16", "args": ["::ffff:127.0.0.1"], "ok": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 127, 0, 0, 1]}
+{"fn": "net.IPString", "args": ["::ffff:127.0.0.1"], "ok": "::ffff:127.0.0.1"}
+{"fn": "net.ParseIP", "args": ["::ffff:127.0.0.1"], "ok": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 127, 0, 0, 1]}
+{"fn": "net.IPv4", "args": ["::ffff:224.0.0.5"], "ok": false}
+{"fn": "net.IPv6", "args": ["::ffff:224.0.0.5"], "ok": true}
+{"fn": "net.IP", "args": ["::ffff:224.0.0.5"], "ok": true}
+{"fn": "net.LoopbackIP", "args": ["::ffff:224.0.0.5"], "ok": false}
+{"fn": "net.MulticastIP", "args": ["::ffff:224.0.0.5"], "ok": true}
+{"fn": "net.InterfaceLocalMulticastIP", "args": ["::ffff:224.0.0.5"], "ok": false}
+{"fn": "net.LinkLocalMulticastIP", "args": ["::ffff:224.0.0.5"], "ok": true}
+{"fn": "net.LinkLocalUnicastIP", "args": ["::ffff:224.0.0.5"], "ok": false}
+{"fn": "net.GlobalUnicastIP", "args": ["::ffff:224.0.0.5"], "ok": false}
+{"fn": "net.UnspecifiedIP", "args": ["::ffff:224.0.0.5"], "ok": false}
+{"fn": "net.ToIP4", "args": ["::ffff:224.0.0.5"], "err": "cannot convert \"::ffff:224.0.0.5\" to IPv4"}
+{"fn": "net.ToIP16", "args": ["::ffff:224.0.0.5"], "ok": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 224, 0, 0, 5]}
+{"fn": "net.IPString", "args": ["::ffff:224.0.0.5"], "ok": "::ffff:224.0.0.5"}
+{"fn": "net.ParseIP", "args": ["::ffff:224.0.0.5"], "ok": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 224, 0, 0, 5]}
+{"fn": "net.IPv4", "args": ["::ffff:169.254.0.1"], "ok": false}
+{"fn": "net.IPv6", "args": ["::ffff:169.254.0.1"], "ok": true}
+{"fn": "net.IP", "args": ["::ffff:169.254.0.1"], "ok": true}
+{"fn": "net.LoopbackIP", "args": ["::ffff:169.254.0.1"], "ok": false}
+{"fn": "net.MulticastIP", "args": ["::ffff:169.254.0.1"], "ok": false}
+{"fn": "net.InterfaceLocalMulticastIP", "args": ["::ffff:169.254.0.1"], "ok": false}
+{"fn": "net.LinkLocalMulticastIP", "args": ["::ffff:169.254.0.1"], "ok": false}
+{"fn": "net.LinkLocalUnicastIP", "args": ["::ffff:169.254.0.1"], "ok": true}
+{"fn": "net.GlobalUnicastIP", "args": ["::ffff:169.254.0.1"], "ok": false}
+{"fn": "net.UnspecifiedIP", "args": ["::ffff:169.254.0.1"], "ok": false}
+{"fn": "net.ToIP4", "args": ["::ffff:169.254.0.1"], "err": "cannot convert \"::ffff:169.254.0.1\" to IPv4"}
+{"fn": "net.ToIP16", "args": ["::ffff:169.254.0.1"], "ok": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 169, 254, 0, 1]}
+{"fn": "net.IPString", "args": ["::ffff:169.254.0.1"], "ok": "::ffff:169.254.0.1"}
+{"fn": "net.ParseIP", "args": ["::ffff:169.254.0.1"], "ok": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 169, 254, 0, 1]}
+{"fn": "net.IPv4", "args": ["::ffff:0.0.0.0"], "ok": false}
+{"fn": "net.IPv6", "args": ["::ffff:0.0.0.0"], "ok": true}
+{"fn": "net.IP", "args": ["::ffff:0.0.0.0"], "ok": true}
+{"fn": "net.LoopbackIP", "args": ["::ffff:0.0.0.0"], "ok": false}
+{"fn": "net.MulticastIP", "args": ["::ffff:0.0.0.0"], "ok": false}
+{"fn": "net.InterfaceLocalMulticastIP", "args": ["::ffff:0.0.0.0"], "ok": false}
+{"fn": "net.LinkLocalMulticastIP", "args": ["::ffff:0.0.0.0"], "ok": false}
+{"fn": "net.LinkLocalUnicastIP", "args": ["::ffff:0.0.0.0"], "ok": false}
+{"fn": "net.GlobalUnicastIP", "args": ["::ffff:0.0.0.0"], "ok": false}
+{"fn": "net.UnspecifiedIP", "args": ["::ffff:0.0.0.0"], "ok": false}
+{"fn": "net.ToIP4", "args": ["::ffff:0.0.0.0"], "err": "cannot convert \"::ffff:0.0.0.0\" to IPv4"}
+{"fn": "net.ToIP16", "args": ["::ffff:0.0.0.0"], "ok": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 0, 0, 0, 0]}
+{"fn": "net.IPString", "args": ["::ffff:0.0.0.0"], "ok": "::ffff:0.0.0.0"}
+{"fn": "net.ParseIP", "args": ["::ffff:0.0.0.0"], "ok": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 0, 0, 0, 0]}
+{"fn": "net.IPv4", "args": ["::ffff:255.255.255.255"], "ok": false}
+{"fn": "net.IPv6", "args": ["::ffff:255.255.255.255"], "ok": true}
+{"fn": "net.IP", "args": ["::ffff:255.255.255.255"], "ok": true}
+{"fn": "net.LoopbackIP", "args": ["::ffff:255.255.255.255"], "ok": false}
+{"fn": "net.MulticastIP", "args": ["::ffff:255.255.255.255"], "ok": false}
+{"fn": "net.InterfaceLocalMulticastIP", "args": ["::ffff:255.255.255.255"], "ok": false}
+{"fn": "net.LinkLocalMulticastIP", "args": ["::ffff:255.255.255.255"], "ok": false}
+{"fn": "net.LinkLocalUnicastIP", "args": ["::ffff:255.255.255.255"], "ok": false}
+{"fn": "net.GlobalUnicastIP", "args": ["::ffff:255.255.255.255"], "ok": false}
+{"fn": "net.UnspecifiedIP", "args": ["::ffff:255.255.255.255"], "ok": false}
+{"fn": "net.ToIP4", "args": ["::ffff:255.255.255.255"], "err": "cannot convert \"::ffff:255.255.255.255\" to IPv4"}
+{"fn": "net.ToIP16", "args": ["::ffff:255.255.255.255"], "ok": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 255, 255]}
+{"fn": "net.IPString", "args": ["::ffff:255.255.255.255"], "ok": "::ffff:255.255.255.255"}
+{"fn": "net.ParseIP", "args": ["::ffff:255.255.255.255"], "ok": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 255, 255]}
+{"fn": "net.IPv4", "args": ["::ffff:0:0"], "ok": false}
+{"fn": "net.IPv6", "args": ["::ffff:0:0"], "ok": true}
+{"fn": "net.IP", "args": ["::ffff:0:0"], "ok": true}
+{"fn": "net.LoopbackIP", "args": ["::ffff:0:0"], "ok": false}
+{"fn": "net.MulticastIP", "args": ["::ffff:0:0"], "ok": false}
+{"fn": "net.InterfaceLocalMulticastIP", "args": ["::ffff:0:0"], "ok": false}
+{"fn": "net.LinkLocalMulticastIP", "args": ["::ffff:0:0"], "ok": false}
+{"fn": "net.LinkLocalUnicastIP", "args": ["::ffff:0:0"], "ok": false}
+{"fn": "net.GlobalUnicastIP", "args": ["::ffff:0:0"], "ok": false}
+{"fn": "net.UnspecifiedIP", "args": ["::ffff:0:0"], "ok": false}
+{"fn": "net.ToIP4", "args": ["::ffff:0:0"], "err": "cannot convert \"::ffff:0.0.0.0\" to IPv4"}
+{"fn": "net.ToIP16", "args": ["::ffff:0:0"], "ok": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 0, 0, 0, 0]}
+{"fn": "net.IPString", "args": ["::ffff:0:0"], "ok": "::ffff:0.0.0.0"}
+{"fn": "net.ParseIP", "args": ["::ffff:0:0"], "ok": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 0, 0, 0, 0]}
+{"fn": "net.IPv4", "args": ["::%x"], "ok": false}
+{"fn": "net.IPv6", "args": ["::%x"], "ok": true}
+{"fn": "net.IP", "args": ["::%x"], "ok": true}
+{"fn": "net.LoopbackIP", "args": ["::%x"], "ok": false}
+{"fn": "net.MulticastIP", "args": ["::%x"], "ok": false}
+{"fn": "net.InterfaceLocalMulticastIP", "args": ["::%x"], "ok": false}
+{"fn": "net.LinkLocalMulticastIP", "args": ["::%x"], "ok": false}
+{"fn": "net.LinkLocalUnicastIP", "args": ["::%x"], "ok": false}
+{"fn": "net.GlobalUnicastIP", "args": ["::%x"], "ok": true}
+{"fn": "net.UnspecifiedIP", "args": ["::%x"], "ok": false}
+{"fn": "net.ToIP4", "args": ["::%x"], "err": "cannot convert \"::%x\" to IPv4"}
+{"fn": "net.ToIP16", "args": ["::%x"], "ok": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}
+{"fn": "net.IPString", "args": ["::%x"], "ok": "::%x"}
+{"fn": "net.ParseIP", "args": ["::%x"], "ok": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}
+{"fn": "net.IPv4", "args": ["::1%lo"], "ok": false}
+{"fn": "net.IPv6", "args": ["::1%lo"], "ok": true}
+{"fn": "net.IP", "args": ["::1%lo"], "ok": true}
+{"fn": "net.LoopbackIP", "args": ["::1%lo"], "ok": true}
+{"fn": "net.MulticastIP", "args": ["::1%lo"], "ok": false}
+{"fn": "net.InterfaceLocalMulticastIP", "args": ["::1%lo"], "ok": false}
+{"fn": "net.LinkLocalMulticastIP", "args": ["::1%lo"], "ok": false}
+{"fn": "net.LinkLocalUnicastIP", "args": ["::1%lo"], "ok": false}
+{"fn": "net.GlobalUnicastIP", "args": ["::1%lo"], "ok": false}
+{"fn": "net.UnspecifiedIP", "args": ["::1%lo"], "ok": false}
+{"fn": "net.ToIP4", "args": ["::1%lo"], "err": "cannot convert \"::1%lo\" to IPv4"}
+{"fn": "net.ToIP16", "args": ["::1%lo"], "ok": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]}
+{"fn": "net.IPString", "args": ["::1%lo"], "ok": "::1%lo"}
+{"fn": "net.ParseIP", "args": ["::1%lo"], "ok": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]}
+{"fn": "net.IPv4", "args": ["1:2:3:4:5:6:7:8"], "ok": false}
+{"fn": "net.IPv6", "args": ["1:2:3:4:5:6:7:8"], "ok": true}
+{"fn": "net.IP", "args": ["1:2:3:4:5:6:7:8"], "ok": true}
+{"fn": "net.LoopbackIP", "args": ["1:2:3:4:5:6:7:8"], "ok": false}
+{"fn": "net.MulticastIP", "args": ["1:2:3:4:5:6:7:8"], "ok": false}
+{"fn": "net.InterfaceLocalMulticastIP", "args": ["1:2:3:4:5:6:7:8"], "ok": false}
+{"fn": "net.LinkLocalMulticastIP", "args": ["1:2:3:4:5:6:7:8"], "ok": false}
+{"fn": "net.LinkLocalUnicastIP", "args": ["1:2:3:4:5:6:7:8"], "ok": false}
+{"fn": "net.GlobalUnicastIP", "args": ["1:2:3:4:5:6:7:8"], "ok": true}
+{"fn": "net.UnspecifiedIP", "args": ["1:2:3:4:5:6:7:8"], "ok": false}
+{"fn": "net.ToIP4", "args": ["1:2:3:4:5:6:7:8"], "err": "cannot convert \"1:2:3:4:5:6:7:8\" to IPv4"}
+{"fn": "net.ToIP16", "args": ["1:2:3:4:5:6:7:8"], "ok": [0, 1, 0, 2, 0, 3, 0, 4, 0, 5, 0, 6, 0, 7, 0, 8]}
+{"fn": "net.IPString", "args": ["1:2:3:4:5:6:7:8"], "ok": "1:2:3:4:5:6:7:8"}
+{"fn": "net.ParseIP", "args": ["1:2:3:4:5:6:7:8"], "ok": [0, 1, 0, 2, 0, 3, 0, 4, 0, 5, 0, 6, 0, 7, 0, 8]}
+{"fn": "net.IPv4", "args": ["1::"], "ok": false}
+{"fn": "net.IPv6", "args": ["1::"], "ok": true}
+{"fn": "net.IP", "args": ["1::"], "ok": true}
+{"fn": "net.LoopbackIP", "args": ["1::"], "ok": false}
+{"fn": "net.MulticastIP", "args": ["1::"], "ok": false}
+{"fn": "net.InterfaceLocalMulticastIP", "args": ["1::"], "ok": false}
+{"fn": "net.LinkLocalMulticastIP", "args": ["1::"], "ok": false}
+{"fn": "net.LinkLocalUnicastIP", "args": ["1::"], "ok": false}
+{"fn": "net.GlobalUnicastIP", "args": ["1::"], "ok": true}
+{"fn": "net.UnspecifiedIP", "args": ["1::"], "ok": false}
+{"fn": "net.ToIP4", "args": ["1::"], "err": "cannot convert \"1::\" to IPv4"}
+{"fn": "net.ToIP16", "args": ["1::"], "ok": [0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}
+{"fn": "net.IPString", "args": ["1::"], "ok": "1::"}
+{"fn": "net.ParseIP", "args": ["1::"], "ok": [0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}
+{"fn": "net.IPv4", "args": ["1:0:0:2::3"], "ok": false}
+{"fn": "net.IPv6", "args": ["1:0:0:2::3"], "ok": true}
+{"fn": "net.IP", "args": ["1:0:0:2::3"], "ok": true}
+{"fn": "net.LoopbackIP", "args": ["1:0:0:2::3"], "ok": false}
+{"fn": "net.MulticastIP", "args": ["1:0:0:2::3"], "ok": false}
+{"fn": "net.InterfaceLocalMulticastIP", "args": ["1:0:0:2::3"], "ok": false}
+{"fn": "net.LinkLocalMulticastIP", "args": ["1:0:0:2::3"], "ok": false}
+{"fn": "net.LinkLocalUnicastIP", "args": ["1:0:0:2::3"], "ok": false}
+{"fn": "net.GlobalUnicastIP", "args": ["1:0:0:2::3"], "ok": true}
+{"fn": "net.UnspecifiedIP", "args": ["1:0:0:2::3"], "ok": false}
+{"fn": "net.ToIP4", "args": ["1:0:0:2::3"], "err": "cannot convert \"1:0:0:2::3\" to IPv4"}
+{"fn": "net.ToIP16", "args": ["1:0:0:2::3"], "ok": [0, 1, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 3]}
+{"fn": "net.IPString", "args": ["1:0:0:2::3"], "ok": "1:0:0:2::3"}
+{"fn": "net.ParseIP", "args": ["1:0:0:2::3"], "ok": [0, 1, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 3]}
+{"fn": "net.IPv4", "args": ["1:0:0:2:0:0:0:3"], "ok": false}
+{"fn": "net.IPv6", "args": ["1:0:0:2:0:0:0:3"], "ok": true}
+{"fn": "net.IP", "args": ["1:0:0:2:0:0:0:3"], "ok": true}
+{"fn": "net.LoopbackIP", "args": ["1:0:0:2:0:0:0:3"], "ok": false}
+{"fn": "net.MulticastIP", "args": ["1:0:0:2:0:0:0:3"], "ok": false}
+{"fn": "net.InterfaceLocalMulticastIP", "args": ["1:0:0:2:0:0:0:3"], "ok": false}
+{"fn": "net.LinkLocalMulticastIP", "args": ["1:0:0:2:0:0:0:3"], "ok": false}
+{"fn": "net.LinkLocalUnicastIP", "args": ["1:0:0:2:0:0:0:3"], "ok": false}
+{"fn": "net.GlobalUnicastIP", "args": ["1:0:0:2:0:0:0:3"], "ok": true}
+{"fn": "net.UnspecifiedIP", "args": ["1:0:0:2:0:0:0:3"], "ok": false}
+{"fn": "net.ToIP4", "args": ["1:0:0:2:0:0:0:3"], "err": "cannot convert \"1:0:0:2::3\" to IPv4"}
+{"fn": "net.ToIP16", "args": ["1:0:0:2:0:0:0:3"], "ok": [0, 1, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 3]}
+{"fn": "net.IPString", "args": ["1:0:0:2:0:0:0:3"], "ok": "1:0:0:2::3"}
+{"fn": "net.ParseIP", "args": ["1:0:0:2:0:0:0:3"], "ok": [0, 1, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 3]}
+{"fn": "net.IPv4", "args": ["0:0:1::"], "ok": false}
+{"fn": "net.IPv6", "args": ["0:0:1::"], "ok": true}
+{"fn": "net.IP", "args": ["0:0:1::"], "ok": true}
+{"fn": "net.LoopbackIP", "args": ["0:0:1::"], "ok": false}
+{"fn": "net.MulticastIP", "args": ["0:0:1::"], "ok": false}
+{"fn": "net.InterfaceLocalMulticastIP", "args": ["0:0:1::"], "ok": false}
+{"fn": "net.LinkLocalMulticastIP", "args": ["0:0:1::"], "ok": false}
+{"fn": "net.LinkLocalUnicastIP", "args": ["0:0:1::"], "ok": false}
+{"fn": "net.GlobalUnicastIP", "args": ["0:0:1::"], "ok": true}
+{"fn": "net.UnspecifiedIP", "args": ["0:0:1::"], "ok": false}
+{"fn": "net.ToIP4", "args": ["0:0:1::"], "err": "cannot convert \"0:0:1::\" to IPv4"}
+{"fn": "net.ToIP16", "args": ["0:0:1::"], "ok": [0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}
+{"fn": "net.IPString", "args": ["0:0:1::"], "ok": "0:0:1::"}
+{"fn": "net.ParseIP", "args": ["0:0:1::"], "ok": [0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}
+{"fn": "net.IPv4", "args": ["1:0::0:1"], "ok": false}
+{"fn": "net.IPv6", "args": ["1:0::0:1"], "ok": true}
+{"fn": "net.IP", "args": ["1:0::0:1"], "ok": true}
+{"fn": "net.LoopbackIP", "args": ["1:0::0:1"], "ok": false}
+{"fn": "net.MulticastIP", "args": ["1:0::0:1"], "ok": false}
+{"fn": "net.InterfaceLocalMulticastIP", "args": ["1:0::0:1"], "ok": false}
+{"fn": "net.LinkLocalMulticastIP", "args": ["1:0::0:1"], "ok": false}
+{"fn": "net.LinkLocalUnicastIP", "args": ["1:0::0:1"], "ok": false}
+{"fn": "net.GlobalUnicastIP", "args": ["1:0::0:1"], "ok": true}
+{"fn": "net.UnspecifiedIP", "args": ["1:0::0:1"], "ok": false}
+{"fn": "net.ToIP4", "args": ["1:0::0:1"], "err": "cannot convert \"1::1\" to IPv4"}
+{"fn": "net.ToIP16", "args": ["1:0::0:1"], "ok": [0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]}
+{"fn": "net.IPString", "args": ["1:0::0:1"], "ok": "1::1"}
+{"fn": "net.ParseIP", "args": ["1:0::0:1"], "ok": [0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]}
+{"fn": "net.IPv4", "args": ["a:b:c:d:e:f:1.2.3.4"], "ok": false}
+{"fn": "net.IPv6", "args": ["a:b:c:d:e:f:1.2.3.4"], "ok": true}
+{"fn": "net.IP", "args": ["a:b:c:d:e:f:1.2.3.4"], "ok": true}
+{"fn": "net.LoopbackIP", "args": ["a:b:c:d:e:f:1.2.3.4"], "ok": false}
+{"fn": "net.MulticastIP", "args": ["a:b:c:d:e:f:1.2.3.4"], "ok": false}
+{"fn": "net.InterfaceLocalMulticastIP", "args": ["a:b:c:d:e:f:1.2.3.4"], "ok": false}
+{"fn": "net.LinkLocalMulticastIP", "args": ["a:b:c:d:e:f:1.2.3.4"], "ok": false}
+{"fn": "net.LinkLocalUnicastIP", "args": ["a:b:c:d:e:f:1.2.3.4"], "ok": false}
+{"fn": "net.GlobalUnicastIP", "args": ["a:b:c:d:e:f:1.2.3.4"], "ok": true}
+{"fn": "net.UnspecifiedIP", "args": ["a:b:c:d:e:f:1.2.3.4"], "ok": false}
+{"fn": "net.ToIP4", "args": ["a:b:c:d:e:f:1.2.3.4"], "err": "cannot convert \"a:b:c:d:e:f:102:304\" to IPv4"}
+{"fn": "net.ToIP16", "args": ["a:b:c:d:e:f:1.2.3.4"], "ok": [0, 10, 0, 11, 0, 12, 0, 13, 0, 14, 0, 15, 1, 2, 3, 4]}
+{"fn": "net.IPString", "args": ["a:b:c:d:e:f:1.2.3.4"], "ok": "a:b:c:d:e:f:102:304"}
+{"fn": "net.ParseIP", "args": ["a:b:c:d:e:f:1.2.3.4"], "ok": [0, 10, 0, 11, 0, 12, 0, 13, 0, 14, 0, 15, 1, 2, 3, 4]}
+{"fn": "net.IPv4", "args": ["::1.2.3.4"], "ok": false}
+{"fn": "net.IPv6", "args": ["::1.2.3.4"], "ok": true}
+{"fn": "net.IP", "args": ["::1.2.3.4"], "ok": true}
+{"fn": "net.LoopbackIP", "args": ["::1.2.3.4"], "ok": false}
+{"fn": "net.MulticastIP", "args": ["::1.2.3.4"], "ok": false}
+{"fn": "net.InterfaceLocalMulticastIP", "args": ["::1.2.3.4"], "ok": false}
+{"fn": "net.LinkLocalMulticastIP", "args": ["::1.2.3.4"], "ok": false}
+{"fn": "net.LinkLocalUnicastIP", "args": ["::1.2.3.4"], "ok": false}
+{"fn": "net.GlobalUnicastIP", "args": ["::1.2.3.4"], "ok": true}
+{"fn": "net.UnspecifiedIP", "args": ["::1.2.3.4"], "ok": false}
+{"fn": "net.ToIP4", "args": ["::1.2.3.4"], "err": "cannot convert \"::102:304\" to IPv4"}
+{"fn": "net.ToIP16", "args": ["::1.2.3.4"], "ok": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 3, 4]}
+{"fn": "net.IPString", "args": ["::1.2.3.4"], "ok": "::102:304"}
+{"fn": "net.ParseIP", "args": ["::1.2.3.4"], "ok": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 3, 4]}
+{"fn": "net.IPv4", "args": ["2001:DB8::A"], "ok": false}
+{"fn": "net.IPv6", "args": ["2001:DB8::A"], "ok": true}
+{"fn": "net.IP", "args": ["2001:DB8::A"], "ok": true}
+{"fn": "net.LoopbackIP", "args": ["2001:DB8::A"], "ok": false}
+{"fn": "net.MulticastIP", "args": ["2001:DB8::A"], "ok": false}
+{"fn": "net.InterfaceLocalMulticastIP", "args": ["2001:DB8::A"], "ok": false}
+{"fn": "net.LinkLocalMulticastIP", "args": ["2001:DB8::A"], "ok": false}
+{"fn": "net.LinkLocalUnicastIP", "args": ["2001:DB8::A"], "ok": false}
+{"fn": "net.GlobalUnicastIP", "args": ["2001:DB8::A"], "ok": true}
+{"fn": "net.UnspecifiedIP", "args": ["2001:DB8::A"], "ok": false}
+{"fn": "net.ToIP4", "args": ["2001:DB8::A"], "err": "cannot convert \"2001:db8::a\" to IPv4"}
+{"fn": "net.ToIP16", "args": ["2001:DB8::A"], "ok": [32, 1, 13, 184, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 10]}
+{"fn": "net.IPString", "args": ["2001:DB8::A"], "ok": "2001:db8::a"}
+{"fn": "net.ParseIP", "args": ["2001:DB8::A"], "ok": [32, 1, 13, 184, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 10]}
+{"fn": "net.IPv4", "args": ["fF02::0001"], "ok": false}
+{"fn": "net.IPv6", "args": ["fF02::0001"], "ok": true}
+{"fn": "net.IP", "args": ["fF02::0001"], "ok": true}
+{"fn": "net.LoopbackIP", "args": ["fF02::0001"], "ok": false}
+{"fn": "net.MulticastIP", "args": ["fF02::0001"], "ok": true}
+{"fn": "net.InterfaceLocalMulticastIP", "args": ["fF02::0001"], "ok": false}
+{"fn": "net.LinkLocalMulticastIP", "args": ["fF02::0001"], "ok": true}
+{"fn": "net.LinkLocalUnicastIP", "args": ["fF02::0001"], "ok": false}
+{"fn": "net.GlobalUnicastIP", "args": ["fF02::0001"], "ok": false}
+{"fn": "net.UnspecifiedIP", "args": ["fF02::0001"], "ok": false}
+{"fn": "net.ToIP4", "args": ["fF02::0001"], "err": "cannot convert \"ff02::1\" to IPv4"}
+{"fn": "net.ToIP16", "args": ["fF02::0001"], "ok": [255, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]}
+{"fn": "net.IPString", "args": ["fF02::0001"], "ok": "ff02::1"}
+{"fn": "net.ParseIP", "args": ["fF02::0001"], "ok": [255, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]}
+{"fn": "net.IPv4", "args": ["1.2.3"], "err": "ParseAddr(\"1.2.3\"): IPv4 address too short"}
+{"fn": "net.IPv6", "args": ["1.2.3"], "err": "ParseAddr(\"1.2.3\"): IPv4 address too short"}
+{"fn": "net.IP", "args": ["1.2.3"], "err": "ParseAddr(\"1.2.3\"): IPv4 address too short"}
+{"fn": "net.LoopbackIP", "args": ["1.2.3"], "err": "ParseAddr(\"1.2.3\"): IPv4 address too short"}
+{"fn": "net.MulticastIP", "args": ["1.2.3"], "err": "ParseAddr(\"1.2.3\"): IPv4 address too short"}
+{"fn": "net.InterfaceLocalMulticastIP", "args": ["1.2.3"], "err": "ParseAddr(\"1.2.3\"): IPv4 address too short"}
+{"fn": "net.LinkLocalMulticastIP", "args": ["1.2.3"], "err": "ParseAddr(\"1.2.3\"): IPv4 address too short"}
+{"fn": "net.LinkLocalUnicastIP", "args": ["1.2.3"], "err": "ParseAddr(\"1.2.3\"): IPv4 address too short"}
+{"fn": "net.GlobalUnicastIP", "args": ["1.2.3"], "err": "ParseAddr(\"1.2.3\"): IPv4 address too short"}
+{"fn": "net.UnspecifiedIP", "args": ["1.2.3"], "err": "ParseAddr(\"1.2.3\"): IPv4 address too short"}
+{"fn": "net.ToIP4", "args": ["1.2.3"], "err": "ParseAddr(\"1.2.3\"): IPv4 address too short"}
+{"fn": "net.ToIP16", "args": ["1.2.3"], "err": "ParseAddr(\"1.2.3\"): IPv4 address too short"}
+{"fn": "net.IPString", "args": ["1.2.3"], "err": "ParseAddr(\"1.2.3\"): IPv4 address too short"}
+{"fn": "net.ParseIP", "args": ["1.2.3"], "err": "invalid IP address \"1.2.3\""}
+{"fn": "net.IPv4", "args": ["1.2.3.4.5"], "err": "ParseAddr(\"1.2.3.4.5\"): IPv4 address too long"}
+{"fn": "net.IPv6", "args": ["1.2.3.4.5"], "err": "ParseAddr(\"1.2.3.4.5\"): IPv4 address too long"}
+{"fn": "net.IP", "args": ["1.2.3.4.5"], "err": "ParseAddr(\"1.2.3.4.5\"): IPv4 address too long"}
+{"fn": "net.LoopbackIP", "args": ["1.2.3.4.5"], "err": "ParseAddr(\"1.2.3.4.5\"): IPv4 address too long"}
+{"fn": "net.MulticastIP", "args": ["1.2.3.4.5"], "err": "ParseAddr(\"1.2.3.4.5\"): IPv4 address too long"}
+{"fn": "net.InterfaceLocalMulticastIP", "args": ["1.2.3.4.5"], "err": "ParseAddr(\"1.2.3.4.5\"): IPv4 address too long"}
+{"fn": "net.LinkLocalMulticastIP", "args": ["1.2.3.4.5"], "err": "ParseAddr(\"1.2.3.4.5\"): IPv4 address too long"}
+{"fn": "net.LinkLocalUnicastIP", "args": ["1.2.3.4.5"], "err": "ParseAddr(\"1.2.3.4.5\"): IPv4 address too long"}
+{"fn": "net.GlobalUnicastIP", "args": ["1.2.3.4.5"], "err": "ParseAddr(\"1.2.3.4.5\"): IPv4 address too long"}
+{"fn": "net.UnspecifiedIP", "args": ["1.2.3.4.5"], "err": "ParseAddr(\"1.2.3.4.5\"): IPv4 address too long"}
+{"fn": "net.ToIP4", "args": ["1.2.3.4.5"], "err": "ParseAddr(\"1.2.3.4.5\"): IPv4 address too long"}
+{"fn": "net.ToIP16", "args": ["1.2.3.4.5"], "err": "ParseAddr(\"1.2.3.4.5\"): IPv4 address too long"}
+{"fn": "net.IPString", "args": ["1.2.3.4.5"], "err": "ParseAddr(\"1.2.3.4.5\"): IPv4 address too long"}
+{"fn": "net.ParseIP", "args": ["1.2.3.4.5"], "err": "invalid IP address \"1.2.3.4.5\""}
+{"fn": "net.IPv4", "args": ["01.2.3.4"], "err": "ParseAddr(\"01.2.3.4\"): IPv4 field has octet with leading zero"}
+{"fn": "net.IPv6", "args": ["01.2.3.4"], "err": "ParseAddr(\"01.2.3.4\"): IPv4 field has octet with leading zero"}
+{"fn": "net.IP", "args": ["01.2.3.4"], "err": "ParseAddr(\"01.2.3.4\"): IPv4 field has octet with leading zero"}
+{"fn": "net.LoopbackIP", "args": ["01.2.3.4"], "err": "ParseAddr(\"01.2.3.4\"): IPv4 field has octet with leading zero"}
+{"fn": "net.MulticastIP", "args": ["01.2.3.4"], "err": "ParseAddr(\"01.2.3.4\"): IPv4 field has octet with leading zero"}
+{"fn": "net.InterfaceLocalMulticastIP", "args": ["01.2.3.4"], "err": "ParseAddr(\"01.2.3.4\"): IPv4 field has octet with leading zero"}
+{"fn": "net.LinkLocalMulticastIP", "args": ["01.2.3.4"], "err": "ParseAddr(\"01.2.3.4\"): IPv4 field has octet with leading zero"}
+{"fn": "net.LinkLocalUnicastIP", "args": ["01.2.3.4"], "err": "ParseAddr(\"01.2.3.4\"): IPv4 field has octet with leading zero"}
+{"fn": "net.GlobalUnicastIP", "args": ["01.2.3.4"], "err": "ParseAddr(\"01.2.3.4\"): IPv4 field has octet with leading zero"}
+{"fn": "net.UnspecifiedIP", "args": ["01.2.3.4"], "err": "ParseAddr(\"01.2.3.4\"): IPv4 field has octet with leading zero"}
+{"fn": "net.ToIP4", "args": ["01.2.3.4"], "err": "ParseAddr(\"01.2.3.4\"): IPv4 field has octet with leading zero"}
+{"fn": "net.ToIP16", "args": ["01.2.3.4"], "err": "ParseAddr(\"01.2.3.4\"): IPv4 field has octet with leading zero"}
+{"fn": "net.IPString", "args": ["01.2.3.4"], "err": "ParseAddr(\"01.2.3.4\"): IPv4 field has octet with leading zero"}
+{"fn": "net.ParseIP", "args": ["01.2.3.4"], "err": "invalid IP address \"01.2.3.4\""}
+{"fn": "net.IPv4", "args": ["1.2.3.04"], "err": "ParseAddr(\"1.2.3.04\"): IPv4 field has octet with leading zero"}
+{"fn": "net.IPv6", "args": ["1.2.3.04"], "err": "ParseAddr(\"1.2.3.04\"): IPv4 field has octet with leading zero"}
+{"fn": "net.IP", "args": ["1.2.3.04"], "err": "ParseAddr(\"1.2.3.04\"): IPv4 field has octet with leading zero"}
+{"fn": "net.LoopbackIP", "args": ["1.2.3.04"], "err": "ParseAddr(\"1.2.3.04\"): IPv4 field has octet with leading zero"}
+{"fn": "net.MulticastIP", "args": ["1.2.3.04"], "err": "ParseAddr(\"1.2.3.04\"): IPv4 field has octet with leading zero"}
+{"fn": "net.InterfaceLocalMulticastIP", "args": ["1.2.3.04"], "err": "ParseAddr(\"1.2.3.04\"): IPv4 field has octet with leading zero"}
+{"fn": "net.LinkLocalMulticastIP", "args": ["1.2.3.04"], "err": "ParseAddr(\"1.2.3.04\"): IPv4 field has octet with leading zero"}
+{"fn": "net.LinkLocalUnicastIP", "args": ["1.2.3.04"], "err": "ParseAddr(\"1.2.3.04\"): IPv4 field has octet with leading zero"}
+{"fn": "net.GlobalUnicastIP", "args": ["1.2.3.04"], "err": "ParseAddr(\"1.2.3.04\"): IPv4 field has octet with leading zero"}
+{"fn": "net.UnspecifiedIP", "args": ["1.2.3.04"], "err": "ParseAddr(\"1.2.3.04\"): IPv4 field has octet with leading zero"}
+{"fn": "net.ToIP4", "args": ["1.2.3.04"], "err": "ParseAddr(\"1.2.3.04\"): IPv4 field has octet with leading zero"}
+{"fn": "net.ToIP16", "args": ["1.2.3.04"], "err": "ParseAddr(\"1.2.3.04\"): IPv4 field has octet with leading zero"}
+{"fn": "net.IPString", "args": ["1.2.3.04"], "err": "ParseAddr(\"1.2.3.04\"): IPv4 field has octet with leading zero"}
+{"fn": "net.ParseIP", "args": ["1.2.3.04"], "err": "invalid IP address \"1.2.3.04\""}
+{"fn": "net.IPv4", "args": ["0.0.0.00"], "err": "ParseAddr(\"0.0.0.00\"): IPv4 field has octet with leading zero"}
+{"fn": "net.IPv6", "args": ["0.0.0.00"], "err": "ParseAddr(\"0.0.0.00\"): IPv4 field has octet with leading zero"}
+{"fn": "net.IP", "args": ["0.0.0.00"], "err": "ParseAddr(\"0.0.0.00\"): IPv4 field has octet with leading zero"}
+{"fn": "net.LoopbackIP", "args": ["0.0.0.00"], "err": "ParseAddr(\"0.0.0.00\"): IPv4 field has octet with leading zero"}
+{"fn": "net.MulticastIP", "args": ["0.0.0.00"], "err": "ParseAddr(\"0.0.0.00\"): IPv4 field has octet with leading zero"}
+{"fn": "net.InterfaceLocalMulticastIP", "args": ["0.0.0.00"], "err": "ParseAddr(\"0.0.0.00\"): IPv4 field has octet with leading zero"}
+{"fn": "net.LinkLocalMulticastIP", "args": ["0.0.0.00"], "err": "ParseAddr(\"0.0.0.00\"): IPv4 field has octet with leading zero"}
+{"fn": "net.LinkLocalUnicastIP", "args": ["0.0.0.00"], "err": "ParseAddr(\"0.0.0.00\"): IPv4 field has octet with leading zero"}
+{"fn": "net.GlobalUnicastIP", "args": ["0.0.0.00"], "err": "ParseAddr(\"0.0.0.00\"): IPv4 field has octet with leading zero"}
+{"fn": "net.UnspecifiedIP", "args": ["0.0.0.00"], "err": "ParseAddr(\"0.0.0.00\"): IPv4 field has octet with leading zero"}
+{"fn": "net.ToIP4", "args": ["0.0.0.00"], "err": "ParseAddr(\"0.0.0.00\"): IPv4 field has octet with leading zero"}
+{"fn": "net.ToIP16", "args": ["0.0.0.00"], "err": "ParseAddr(\"0.0.0.00\"): IPv4 field has octet with leading zero"}
+{"fn": "net.IPString", "args": ["0.0.0.00"], "err": "ParseAddr(\"0.0.0.00\"): IPv4 field has octet with leading zero"}
+{"fn": "net.ParseIP", "args": ["0.0.0.00"], "err": "invalid IP address \"0.0.0.00\""}
+{"fn": "net.IPv4", "args": ["256.1.1.1"], "err": "ParseAddr(\"256.1.1.1\"): IPv4 field has value >255"}
+{"fn": "net.IPv6", "args": ["256.1.1.1"], "err": "ParseAddr(\"256.1.1.1\"): IPv4 field has value >255"}
+{"fn": "net.IP", "args": ["256.1.1.1"], "err": "ParseAddr(\"256.1.1.1\"): IPv4 field has value >255"}
+{"fn": "net.LoopbackIP", "args": ["256.1.1.1"], "err": "ParseAddr(\"256.1.1.1\"): IPv4 field has value >255"}
+{"fn": "net.MulticastIP", "args": ["256.1.1.1"], "err": "ParseAddr(\"256.1.1.1\"): IPv4 field has value >255"}
+{"fn": "net.InterfaceLocalMulticastIP", "args": ["256.1.1.1"], "err": "ParseAddr(\"256.1.1.1\"): IPv4 field has value >255"}
+{"fn": "net.LinkLocalMulticastIP", "args": ["256.1.1.1"], "err": "ParseAddr(\"256.1.1.1\"): IPv4 field has value >255"}
+{"fn": "net.LinkLocalUnicastIP", "args": ["256.1.1.1"], "err": "ParseAddr(\"256.1.1.1\"): IPv4 field has value >255"}
+{"fn": "net.GlobalUnicastIP", "args": ["256.1.1.1"], "err": "ParseAddr(\"256.1.1.1\"): IPv4 field has value >255"}
+{"fn": "net.UnspecifiedIP", "args": ["256.1.1.1"], "err": "ParseAddr(\"256.1.1.1\"): IPv4 field has value >255"}
+{"fn": "net.ToIP4", "args": ["256.1.1.1"], "err": "ParseAddr(\"256.1.1.1\"): IPv4 field has value >255"}
+{"fn": "net.ToIP16", "args": ["256.1.1.1"], "err": "ParseAddr(\"256.1.1.1\"): IPv4 field has value >255"}
+{"fn": "net.IPString", "args": ["256.1.1.1"], "err": "ParseAddr(\"256.1.1.1\"): IPv4 field has value >255"}
+{"fn": "net.ParseIP", "args": ["256.1.1.1"], "err": "invalid IP address \"256.1.1.1\""}
+{"fn": "net.IPv4", "args": ["1..2.3"], "err": "ParseAddr(\"1..2.3\"): IPv4 field must have at least one digit (at \".2.3\")"}
+{"fn": "net.IPv6", "args": ["1..2.3"], "err": "ParseAddr(\"1..2.3\"): IPv4 field must have at least one digit (at \".2.3\")"}
+{"fn": "net.IP", "args": ["1..2.3"], "err": "ParseAddr(\"1..2.3\"): IPv4 field must have at least one digit (at \".2.3\")"}
+{"fn": "net.LoopbackIP", "args": ["1..2.3"], "err": "ParseAddr(\"1..2.3\"): IPv4 field must have at least one digit (at \".2.3\")"}
+{"fn": "net.MulticastIP", "args": ["1..2.3"], "err": "ParseAddr(\"1..2.3\"): IPv4 field must have at least one digit (at \".2.3\")"}
+{"fn": "net.InterfaceLocalMulticastIP", "args": ["1..2.3"], "err": "ParseAddr(\"1..2.3\"): IPv4 field must have at least one digit (at \".2.3\")"}
+{"fn": "net.LinkLocalMulticastIP", "args": ["1..2.3"], "err": "ParseAddr(\"1..2.3\"): IPv4 field must have at least one digit (at \".2.3\")"}
+{"fn": "net.LinkLocalUnicastIP", "args": ["1..2.3"], "err": "ParseAddr(\"1..2.3\"): IPv4 field must have at least one digit (at \".2.3\")"}
+{"fn": "net.GlobalUnicastIP", "args": ["1..2.3"], "err": "ParseAddr(\"1..2.3\"): IPv4 field must have at least one digit (at \".2.3\")"}
+{"fn": "net.UnspecifiedIP", "args": ["1..2.3"], "err": "ParseAddr(\"1..2.3\"): IPv4 field must have at least one digit (at \".2.3\")"}
+{"fn": "net.ToIP4", "args": ["1..2.3"], "err": "ParseAddr(\"1..2.3\"): IPv4 field must have at least one digit (at \".2.3\")"}
+{"fn": "net.ToIP16", "args": ["1..2.3"], "err": "ParseAddr(\"1..2.3\"): IPv4 field must have at least one digit (at \".2.3\")"}
+{"fn": "net.IPString", "args": ["1..2.3"], "err": "ParseAddr(\"1..2.3\"): IPv4 field must have at least one digit (at \".2.3\")"}
+{"fn": "net.ParseIP", "args": ["1..2.3"], "err": "invalid IP address \"1..2.3\""}
+{"fn": "net.IPv4", "args": [".1.2.3"], "err": "ParseAddr(\".1.2.3\"): IPv4 field must have at least one digit (at \".1.2.3\")"}
+{"fn": "net.IPv6", "args": [".1.2.3"], "err": "ParseAddr(\".1.2.3\"): IPv4 field must have at least one digit (at \".1.2.3\")"}
+{"fn": "net.IP", "args": [".1.2.3"], "err": "ParseAddr(\".1.2.3\"): IPv4 field must have at least one digit (at \".1.2.3\")"}
+{"fn": "net.LoopbackIP", "args": [".1.2.3"], "err": "ParseAddr(\".1.2.3\"): IPv4 field must have at least one digit (at \".1.2.3\")"}
+{"fn": "net.MulticastIP", "args": [".1.2.3"], "err": "ParseAddr(\".1.2.3\"): IPv4 field must have at least one digit (at \".1.2.3\")"}
+{"fn": "net.InterfaceLocalMulticastIP", "args": [".1.2.3"], "err": "ParseAddr(\".1.2.3\"): IPv4 field must have at least one digit (at \".1.2.3\")"}
+{"fn": "net.LinkLocalMulticastIP", "args": [".1.2.3"], "err": "ParseAddr(\".1.2.3\"): IPv4 field must have at least one digit (at \".1.2.3\")"}
+{"fn": "net.LinkLocalUnicastIP", "args": [".1.2.3"], "err": "ParseAddr(\".1.2.3\"): IPv4 field must have at least one digit (at \".1.2.3\")"}
+{"fn": "net.GlobalUnicastIP", "args": [".1.2.3"], "err": "ParseAddr(\".1.2.3\"): IPv4 field must have at least one digit (at \".1.2.3\")"}
+{"fn": "net.UnspecifiedIP", "args": [".1.2.3"], "err": "ParseAddr(\".1.2.3\"): IPv4 field must have at least one digit (at \".1.2.3\")"}
+{"fn": "net.ToIP4", "args": [".1.2.3"], "err": "ParseAddr(\".1.2.3\"): IPv4 field must have at least one digit (at \".1.2.3\")"}
+{"fn": "net.ToIP16", "args": [".1.2.3"], "err": "ParseAddr(\".1.2.3\"): IPv4 field must have at least one digit (at \".1.2.3\")"}
+{"fn": "net.IPString", "args": [".1.2.3"], "err": "ParseAddr(\".1.2.3\"): IPv4 field must have at least one digit (at \".1.2.3\")"}
+{"fn": "net.ParseIP", "args": [".1.2.3"], "err": "invalid IP address \".1.2.3\""}
+{"fn": "net.IPv4", "args": ["1.2.3."], "err": "ParseAddr(\"1.2.3.\"): IPv4 field must have at least one digit (at \".\")"}
+{"fn": "net.IPv6", "args": ["1.2.3."], "err": "ParseAddr(\"1.2.3.\"): IPv4 field must have at least one digit (at \".\")"}
+{"fn": "net.IP", "args": ["1.2.3."], "err": "ParseAddr(\"1.2.3.\"): IPv4 field must have at least one digit (at \".\")"}
+{"fn": "net.LoopbackIP", "args": ["1.2.3."], "err": "ParseAddr(\"1.2.3.\"): IPv4 field must have at least one digit (at \".\")"}
+{"fn": "net.MulticastIP", "args": ["1.2.3."], "err": "ParseAddr(\"1.2.3.\"): IPv4 field must have at least one digit (at \".\")"}
+{"fn": "net.InterfaceLocalMulticastIP", "args": ["1.2.3."], "err": "ParseAddr(\"1.2.3.\"): IPv4 field must have at least one digit (at \".\")"}
+{"fn": "net.LinkLocalMulticastIP", "args": ["1.2.3."], "err": "ParseAddr(\"1.2.3.\"): IPv4 field must have at least one digit (at \".\")"}
+{"fn": "net.LinkLocalUnicastIP", "args": ["1.2.3."], "err": "ParseAddr(\"1.2.3.\"): IPv4 field must have at least one digit (at \".\")"}
+{"fn": "net.GlobalUnicastIP", "args": ["1.2.3."], "err": "ParseAddr(\"1.2.3.\"): IPv4 field must have at least one digit (at \".\")"}
+{"fn": "net.UnspecifiedIP", "args": ["1.2.3."], "err": "ParseAddr(\"1.2.3.\"): IPv4 field must have at least one digit (at \".\")"}
+{"fn": "net.ToIP4", "args": ["1.2.3."], "err": "ParseAddr(\"1.2.3.\"): IPv4 field must have at least one digit (at \".\")"}
+{"fn": "net.ToIP16", "args": ["1.2.3."], "err": "ParseAddr(\"1.2.3.\"): IPv4 field must have at least one digit (at \".\")"}
+{"fn": "net.IPString", "args": ["1.2.3."], "err": "ParseAddr(\"1.2.3.\"): IPv4 field must have at least one digit (at \".\")"}
+{"fn": "net.ParseIP", "args": ["1.2.3."], "err": "invalid IP address \"1.2.3.\""}
+{"fn": "net.IPv4", "args": ["1.2.3.a"], "err": "ParseAddr(\"1.2.3.a\"): unexpected character (at \"a\")"}
+{"fn": "net.IPv6", "args": ["1.2.3.a"], "err": "ParseAddr(\"1.2.3.a\"): unexpected character (at \"a\")"}
+{"fn": "net.IP", "args": ["1.2.3.a"], "err": "ParseAddr(\"1.2.3.a\"): unexpected character (at \"a\")"}
+{"fn": "net.LoopbackIP", "args": ["1.2.3.a"], "err": "ParseAddr(\"1.2.3.a\"): unexpected character (at \"a\")"}
+{"fn": "net.MulticastIP", "args": ["1.2.3.a"], "err": "ParseAddr(\"1.2.3.a\"): unexpected character (at \"a\")"}
+{"fn": "net.InterfaceLocalMulticastIP", "args": ["1.2.3.a"], "err": "ParseAddr(\"1.2.3.a\"): unexpected character (at \"a\")"}
+{"fn": "net.LinkLocalMulticastIP", "args": ["1.2.3.a"], "err": "ParseAddr(\"1.2.3.a\"): unexpected character (at \"a\")"}
+{"fn": "net.LinkLocalUnicastIP", "args": ["1.2.3.a"], "err": "ParseAddr(\"1.2.3.a\"): unexpected character (at \"a\")"}
+{"fn": "net.GlobalUnicastIP", "args": ["1.2.3.a"], "err": "ParseAddr(\"1.2.3.a\"): unexpected character (at \"a\")"}
+{"fn": "net.UnspecifiedIP", "args": ["1.2.3.a"], "err": "ParseAddr(\"1.2.3.a\"): unexpected character (at \"a\")"}
+{"fn": "net.ToIP4", "args": ["1.2.3.a"], "err": "ParseAddr(\"1.2.3.a\"): unexpected character (at \"a\")"}
+{"fn": "net.ToIP16", "args": ["1.2.3.a"], "err": "ParseAddr(\"1.2.3.a\"): unexpected character (at \"a\")"}
+{"fn": "net.IPString", "args": ["1.2.3.a"], "err": "ParseAddr(\"1.2.3.a\"): unexpected character (at \"a\")"}
+{"fn": "net.ParseIP", "args": ["1.2.3.a"], "err": "invalid IP address \"1.2.3.a\""}
+{"fn": "net.IPv4", "args": ["1.2.3.4 "], "err": "ParseAddr(\"1.2.3.4 \"): unexpected character (at \" \")"}
+{"fn": "net.IPv6", "args": ["1.2.3.4 "], "err": "ParseAddr(\"1.2.3.4 \"): unexpected character (at \" \")"}
+{"fn": "net.IP", "args": ["1.2.3.4 "], "err": "ParseAddr(\"1.2.3.4 \"): unexpected character (at \" \")"}
+{"fn": "net.LoopbackIP", "args": ["1.2.3.4 "], "err": "ParseAddr(\"1.2.3.4 \"): unexpected character (at \" \")"}
+{"fn": "net.MulticastIP", "args": ["1.2.3.4 "], "err": "ParseAddr(\"1.2.3.4 \"): unexpected character (at \" \")"}
+{"fn": "net.InterfaceLocalMulticastIP", "args": ["1.2.3.4 "], "err": "ParseAddr(\"1.2.3.4 \"): unexpected character (at \" \")"}
+{"fn": "net.LinkLocalMulticastIP", "args": ["1.2.3.4 "], "err": "ParseAddr(\"1.2.3.4 \"): unexpected character (at \" \")"}
+{"fn": "net.LinkLocalUnicastIP", "args": ["1.2.3.4 "], "err": "ParseAddr(\"1.2.3.4 \"): unexpected character (at \" \")"}
+{"fn": "net.GlobalUnicastIP", "args": ["1.2.3.4 "], "err": "ParseAddr(\"1.2.3.4 \"): unexpected character (at \" \")"}
+{"fn": "net.UnspecifiedIP", "args": ["1.2.3.4 "], "err": "ParseAddr(\"1.2.3.4 \"): unexpected character (at \" \")"}
+{"fn": "net.ToIP4", "args": ["1.2.3.4 "], "err": "ParseAddr(\"1.2.3.4 \"): unexpected character (at \" \")"}
+{"fn": "net.ToIP16", "args": ["1.2.3.4 "], "err": "ParseAddr(\"1.2.3.4 \"): unexpected character (at \" \")"}
+{"fn": "net.IPString", "args": ["1.2.3.4 "], "err": "ParseAddr(\"1.2.3.4 \"): unexpected character (at \" \")"}
+{"fn": "net.ParseIP", "args": ["1.2.3.4 "], "err": "invalid IP address \"1.2.3.4 \""}
+{"fn": "net.IPv4", "args": [" 1.2.3.4"], "err": "ParseAddr(\" 1.2.3.4\"): unexpected character (at \" 1.2.3.4\")"}
+{"fn": "net.IPv6", "args": [" 1.2.3.4"], "err": "ParseAddr(\" 1.2.3.4\"): unexpected character (at \" 1.2.3.4\")"}
+{"fn": "net.IP", "args": [" 1.2.3.4"], "err": "ParseAddr(\" 1.2.3.4\"): unexpected character (at \" 1.2.3.4\")"}
+{"fn": "net.LoopbackIP", "args": [" 1.2.3.4"], "err": "ParseAddr(\" 1.2.3.4\"): unexpected character (at \" 1.2.3.4\")"}
+{"fn": "net.MulticastIP", "args": [" 1.2.3.4"], "err": "ParseAddr(\" 1.2.3.4\"): unexpected character (at \" 1.2.3.4\")"}
+{"fn": "net.InterfaceLocalMulticastIP", "args": [" 1.2.3.4"], "err": "ParseAddr(\" 1.2.3.4\"): unexpected character (at \" 1.2.3.4\")"}
+{"fn": "net.LinkLocalMulticastIP", "args": [" 1.2.3.4"], "err": "ParseAddr(\" 1.2.3.4\"): unexpected character (at \" 1.2.3.4\")"}
+{"fn": "net.LinkLocalUnicastIP", "args": [" 1.2.3.4"], "err": "ParseAddr(\" 1.2.3.4\"): unexpected character (at \" 1.2.3.4\")"}
+{"fn": "net.GlobalUnicastIP", "args": [" 1.2.3.4"], "err": "ParseAddr(\" 1.2.3.4\"): unexpected character (at \" 1.2.3.4\")"}
+{"fn": "net.UnspecifiedIP", "args": [" 1.2.3.4"], "err": "ParseAddr(\" 1.2.3.4\"): unexpected character (at \" 1.2.3.4\")"}
+{"fn": "net.ToIP4", "args": [" 1.2.3.4"], "err": "ParseAddr(\" 1.2.3.4\"): unexpected character (at \" 1.2.3.4\")"}
+{"fn": "net.ToIP16", "args": [" 1.2.3.4"], "err": "ParseAddr(\" 1.2.3.4\"): unexpected character (at \" 1.2.3.4\")"}
+{"fn": "net.IPString", "args": [" 1.2.3.4"], "err": "ParseAddr(\" 1.2.3.4\"): unexpected character (at \" 1.2.3.4\")"}
+{"fn": "net.ParseIP", "args": [" 1.2.3.4"], "err": "invalid IP address \" 1.2.3.4\""}
+{"fn": "net.IPv4", "args": [""], "err": "ParseAddr(\"\"): unable to parse IP"}
+{"fn": "net.IPv6", "args": [""], "err": "ParseAddr(\"\"): unable to parse IP"}
+{"fn": "net.IP", "args": [""], "err": "ParseAddr(\"\"): unable to parse IP"}
+{"fn": "net.LoopbackIP", "args": [""], "err": "ParseAddr(\"\"): unable to parse IP"}
+{"fn": "net.MulticastIP", "args": [""], "err": "ParseAddr(\"\"): unable to parse IP"}
+{"fn": "net.InterfaceLocalMulticastIP", "args": [""], "err": "ParseAddr(\"\"): unable to parse IP"}
+{"fn": "net.LinkLocalMulticastIP", "args": [""], "err": "ParseAddr(\"\"): unable to parse IP"}
+{"fn": "net.LinkLocalUnicastIP", "args": [""], "err": "ParseAddr(\"\"): unable to parse IP"}
+{"fn": "net.GlobalUnicastIP", "args": [""], "err": "ParseAddr(\"\"): unable to parse IP"}
+{"fn": "net.UnspecifiedIP", "args": [""], "err": "ParseAddr(\"\"): unable to parse IP"}
+{"fn": "net.ToIP4", "args": [""], "err": "ParseAddr(\"\"): unable to parse IP"}
+{"fn": "net.ToIP16", "args": [""], "err": "ParseAddr(\"\"): unable to parse IP"}
+{"fn": "net.IPString", "args": [""], "err": "ParseAddr(\"\"): unable to parse IP"}
+{"fn": "net.ParseIP", "args": [""], "err": "invalid IP address \"\""}
+{"fn": "net.IPv4", "args": ["abc"], "err": "ParseAddr(\"abc\"): unable to parse IP"}
+{"fn": "net.IPv6", "args": ["abc"], "err": "ParseAddr(\"abc\"): unable to parse IP"}
+{"fn": "net.IP", "args": ["abc"], "err": "ParseAddr(\"abc\"): unable to parse IP"}
+{"fn": "net.LoopbackIP", "args": ["abc"], "err": "ParseAddr(\"abc\"): unable to parse IP"}
+{"fn": "net.MulticastIP", "args": ["abc"], "err": "ParseAddr(\"abc\"): unable to parse IP"}
+{"fn": "net.InterfaceLocalMulticastIP", "args": ["abc"], "err": "ParseAddr(\"abc\"): unable to parse IP"}
+{"fn": "net.LinkLocalMulticastIP", "args": ["abc"], "err": "ParseAddr(\"abc\"): unable to parse IP"}
+{"fn": "net.LinkLocalUnicastIP", "args": ["abc"], "err": "ParseAddr(\"abc\"): unable to parse IP"}
+{"fn": "net.GlobalUnicastIP", "args": ["abc"], "err": "ParseAddr(\"abc\"): unable to parse IP"}
+{"fn": "net.UnspecifiedIP", "args": ["abc"], "err": "ParseAddr(\"abc\"): unable to parse IP"}
+{"fn": "net.ToIP4", "args": ["abc"], "err": "ParseAddr(\"abc\"): unable to parse IP"}
+{"fn": "net.ToIP16", "args": ["abc"], "err": "ParseAddr(\"abc\"): unable to parse IP"}
+{"fn": "net.IPString", "args": ["abc"], "err": "ParseAddr(\"abc\"): unable to parse IP"}
+{"fn": "net.ParseIP", "args": ["abc"], "err": "invalid IP address \"abc\""}
+{"fn": "net.IPv4", "args": ["%eth0"], "err": "ParseAddr(\"%eth0\"): missing IPv6 address"}
+{"fn": "net.IPv6", "args": ["%eth0"], "err": "ParseAddr(\"%eth0\"): missing IPv6 address"}
+{"fn": "net.IP", "args": ["%eth0"], "err": "ParseAddr(\"%eth0\"): missing IPv6 address"}
+{"fn": "net.LoopbackIP", "args": ["%eth0"], "err": "ParseAddr(\"%eth0\"): missing IPv6 address"}
+{"fn": "net.MulticastIP", "args": ["%eth0"], "err": "ParseAddr(\"%eth0\"): missing IPv6 address"}
+{"fn": "net.InterfaceLocalMulticastIP", "args": ["%eth0"], "err": "ParseAddr(\"%eth0\"): missing IPv6 address"}
+{"fn": "net.LinkLocalMulticastIP", "args": ["%eth0"], "err": "ParseAddr(\"%eth0\"): missing IPv6 address"}
+{"fn": "net.LinkLocalUnicastIP", "args": ["%eth0"], "err": "ParseAddr(\"%eth0\"): missing IPv6 address"}
+{"fn": "net.GlobalUnicastIP", "args": ["%eth0"], "err": "ParseAddr(\"%eth0\"): missing IPv6 address"}
+{"fn": "net.UnspecifiedIP", "args": ["%eth0"], "err": "ParseAddr(\"%eth0\"): missing IPv6 address"}
+{"fn": "net.ToIP4", "args": ["%eth0"], "err": "ParseAddr(\"%eth0\"): missing IPv6 address"}
+{"fn": "net.ToIP16", "args": ["%eth0"], "err": "ParseAddr(\"%eth0\"): missing IPv6 address"}
+{"fn": "net.IPString", "args": ["%eth0"], "err": "ParseAddr(\"%eth0\"): missing IPv6 address"}
+{"fn": "net.ParseIP", "args": ["%eth0"], "err": "invalid IP address \"%eth0\""}
+{"fn": "net.IPv4", "args": ["1:2"], "err": "ParseAddr(\"1:2\"): address string too short"}
+{"fn": "net.IPv6", "args": ["1:2"], "err": "ParseAddr(\"1:2\"): address string too short"}
+{"fn": "net.IP", "args": ["1:2"], "err": "ParseAddr(\"1:2\"): address string too short"}
+{"fn": "net.LoopbackIP", "args": ["1:2"], "err": "ParseAddr(\"1:2\"): address string too short"}
+{"fn": "net.MulticastIP", "args": ["1:2"], "err": "ParseAddr(\"1:2\"): address string too short"}
+{"fn": "net.InterfaceLocalMulticastIP", "args": ["1:2"], "err": "ParseAddr(\"1:2\"): address string too short"}
+{"fn": "net.LinkLocalMulticastIP", "args": ["1:2"], "err": "ParseAddr(\"1:2\"): address string too short"}
+{"fn": "net.LinkLocalUnicastIP", "args": ["1:2"], "err": "ParseAddr(\"1:2\"): address string too short"}
+{"fn": "net.GlobalUnicastIP", "args": ["1:2"], "err": "ParseAddr(\"1:2\"): address string too short"}
+{"fn": "net.UnspecifiedIP", "args": ["1:2"], "err": "ParseAddr(\"1:2\"): address string too short"}
+{"fn": "net.ToIP4", "args": ["1:2"], "err": "ParseAddr(\"1:2\"): address string too short"}
+{"fn": "net.ToIP16", "args": ["1:2"], "err": "ParseAddr(\"1:2\"): address string too short"}
+{"fn": "net.IPString", "args": ["1:2"], "err": "ParseAddr(\"1:2\"): address string too short"}
+{"fn": "net.ParseIP", "args": ["1:2"], "err": "invalid IP address \"1:2\""}
+{"fn": "net.IPv4", "args": [":1"], "err": "ParseAddr(\":1\"): each colon-separated field must have at least one digit (at \":1\")"}
+{"fn": "net.IPv6", "args": [":1"], "err": "ParseAddr(\":1\"): each colon-separated field must have at least one digit (at \":1\")"}
+{"fn": "net.IP", "args": [":1"], "err": "ParseAddr(\":1\"): each colon-separated field must have at least one digit (at \":1\")"}
+{"fn": "net.LoopbackIP", "args": [":1"], "err": "ParseAddr(\":1\"): each colon-separated field must have at least one digit (at \":1\")"}
+{"fn": "net.MulticastIP", "args": [":1"], "err": "ParseAddr(\":1\"): each colon-separated field must have at least one digit (at \":1\")"}
+{"fn": "net.InterfaceLocalMulticastIP", "args": [":1"], "err": "ParseAddr(\":1\"): each colon-separated field must have at least one digit (at \":1\")"}
+{"fn": "net.LinkLocalMulticastIP", "args": [":1"], "err": "ParseAddr(\":1\"): each colon-separated field must have at least one digit (at \":1\")"}
+{"fn": "net.LinkLocalUnicastIP", "args": [":1"], "err": "ParseAddr(\":1\"): each colon-separated field must have at least one digit (at \":1\")"}
+{"fn": "net.GlobalUnicastIP", "args": [":1"], "err": "ParseAddr(\":1\"): each colon-separated field must have at least one digit (at \":1\")"}
+{"fn": "net.UnspecifiedIP", "args": [":1"], "err": "ParseAddr(\":1\"): each colon-separated field must have at least one digit (at \":1\")"}
+{"fn": "net.ToIP4", "args": [":1"], "err": "ParseAddr(\":1\"): each colon-separated field must have at least one digit (at \":1\")"}
+{"fn": "net.ToIP16", "args": [":1"], "err": "ParseAddr(\":1\"): each colon-separated field must have at least one digit (at \":1\")"}
+{"fn": "net.IPString", "args": [":1"], "err": "ParseAddr(\":1\"): each colon-separated field must have at least one digit (at \":1\")"}
+{"fn": "net.ParseIP", "args": [":1"], "err": "invalid IP address \":1\""}
+{"fn": "net.IPv4", "args": ["1:"], "err": "ParseAddr(\"1:\"): colon must be followed by more characters (at \":\")"}
+{"fn": "net.IPv6", "args": ["1:"], "err": "ParseAddr(\"1:\"): colon must be followed by more characters (at \":\")"}
+{"fn": "net.IP", "args": ["1:"], "err": "ParseAddr(\"1:\"): colon must be followed by more characters (at \":\")"}
+{"fn": "net.LoopbackIP", "args": ["1:"], "err": "ParseAddr(\"1:\"): colon must be followed by more characters (at \":\")"}
+{"fn": "net.MulticastIP", "args": ["1:"], "err": "ParseAddr(\"1:\"): colon must be followed by more characters (at \":\")"}
+{"fn": "net.InterfaceLocalMulticastIP", "args": ["1:"], "err": "ParseAddr(\"1:\"): colon must be followed by more characters (at \":\")"}
+{"fn": "net.LinkLocalMulticastIP", "args": ["1:"], "err": "ParseAddr(\"1:\"): colon must be followed by more characters (at \":\")"}
+{"fn": "net.LinkLocalUnicastIP", "args": ["1:"], "err": "ParseAddr(\"1:\"): colon must be followed by more characters (at \":\")"}
+{"fn": "net.GlobalUnicastIP", "args": ["1:"], "err": "ParseAddr(\"1:\"): colon must be followed by more characters (at \":\")"}
+{"fn": "net.UnspecifiedIP", "args": ["1:"], "err": "ParseAddr(\"1:\"): colon must be followed by more characters (at \":\")"}
+{"fn": "net.ToIP4", "args": ["1:"], "err": "ParseAddr(\"1:\"): colon must be followed by more characters (at \":\")"}
+{"fn": "net.ToIP16", "args": ["1:"], "err": "ParseAddr(\"1:\"): colon must be followed by more characters (at \":\")"}
+{"fn": "net.IPString", "args": ["1:"], "err": "ParseAddr(\"1:\"): colon must be followed by more characters (at \":\")"}
+{"fn": "net.ParseIP", "args": ["1:"], "err": "invalid IP address \"1:\""}
+{"fn": "net.IPv4", "args": [":::"], "err": "ParseAddr(\":::\"): each colon-separated field must have at least one digit (at \":\")"}
+{"fn": "net.IPv6", "args": [":::"], "err": "ParseAddr(\":::\"): each colon-separated field must have at least one digit (at \":\")"}
+{"fn": "net.IP", "args": [":::"], "err": "ParseAddr(\":::\"): each colon-separated field must have at least one digit (at \":\")"}
+{"fn": "net.LoopbackIP", "args": [":::"], "err": "ParseAddr(\":::\"): each colon-separated field must have at least one digit (at \":\")"}
+{"fn": "net.MulticastIP", "args": [":::"], "err": "ParseAddr(\":::\"): each colon-separated field must have at least one digit (at \":\")"}
+{"fn": "net.InterfaceLocalMulticastIP", "args": [":::"], "err": "ParseAddr(\":::\"): each colon-separated field must have at least one digit (at \":\")"}
+{"fn": "net.LinkLocalMulticastIP", "args": [":::"], "err": "ParseAddr(\":::\"): each colon-separated field must have at least one digit (at \":\")"}
+{"fn": "net.LinkLocalUnicastIP", "args": [":::"], "err": "ParseAddr(\":::\"): each colon-separated field must have at least one digit (at \":\")"}
+{"fn": "net.GlobalUnicastIP", "args": [":::"], "err": "ParseAddr(\":::\"): each colon-separated field must have at least one digit (at \":\")"}
+{"fn": "net.UnspecifiedIP", "args": [":::"], "err": "ParseAddr(\":::\"): each colon-separated field must have at least one digit (at \":\")"}
+{"fn": "net.ToIP4", "args": [":::"], "err": "ParseAddr(\":::\"): each colon-separated field must have at least one digit (at \":\")"}
+{"fn": "net.ToIP16", "args": [":::"], "err": "ParseAddr(\":::\"): each colon-separated field must have at least one digit (at \":\")"}
+{"fn": "net.IPString", "args": [":::"], "err": "ParseAddr(\":::\"): each colon-separated field must have at least one digit (at \":\")"}
+{"fn": "net.ParseIP", "args": [":::"], "err": "invalid IP address \":::\""}
+{"fn": "net.IPv4", "args": ["1:::2"], "err": "ParseAddr(\"1:::2\"): each colon-separated field must have at least one digit (at \":2\")"}
+{"fn": "net.IPv6", "args": ["1:::2"], "err": "ParseAddr(\"1:::2\"): each colon-separated field must have at least one digit (at \":2\")"}
+{"fn": "net.IP", "args": ["1:::2"], "err": "ParseAddr(\"1:::2\"): each colon-separated field must have at least one digit (at \":2\")"}
+{"fn": "net.LoopbackIP", "args": ["1:::2"], "err": "ParseAddr(\"1:::2\"): each colon-separated field must have at least one digit (at \":2\")"}
+{"fn": "net.MulticastIP", "args": ["1:::2"], "err": "ParseAddr(\"1:::2\"): each colon-separated field must have at least one digit (at \":2\")"}
+{"fn": "net.InterfaceLocalMulticastIP", "args": ["1:::2"], "err": "ParseAddr(\"1:::2\"): each colon-separated field must have at least one digit (at \":2\")"}
+{"fn": "net.LinkLocalMulticastIP", "args": ["1:::2"], "err": "ParseAddr(\"1:::2\"): each colon-separated field must have at least one digit (at \":2\")"}
+{"fn": "net.LinkLocalUnicastIP", "args": ["1:::2"], "err": "ParseAddr(\"1:::2\"): each colon-separated field must have at least one digit (at \":2\")"}
+{"fn": "net.GlobalUnicastIP", "args": ["1:::2"], "err": "ParseAddr(\"1:::2\"): each colon-separated field must have at least one digit (at \":2\")"}
+{"fn": "net.UnspecifiedIP", "args": ["1:::2"], "err": "ParseAddr(\"1:::2\"): each colon-separated field must have at least one digit (at \":2\")"}
+{"fn": "net.ToIP4", "args": ["1:::2"], "err": "ParseAddr(\"1:::2\"): each colon-separated field must have at least one digit (at \":2\")"}
+{"fn": "net.ToIP16", "args": ["1:::2"], "err": "ParseAddr(\"1:::2\"): each colon-separated field must have at least one digit (at \":2\")"}
+{"fn": "net.IPString", "args": ["1:::2"], "err": "ParseAddr(\"1:::2\"): each colon-separated field must have at least one digit (at \":2\")"}
+{"fn": "net.ParseIP", "args": ["1:::2"], "err": "invalid IP address \"1:::2\""}
+{"fn": "net.IPv4", "args": ["1::2::3"], "err": "ParseAddr(\"1::2::3\"): multiple :: in address (at \":3\")"}
+{"fn": "net.IPv6", "args": ["1::2::3"], "err": "ParseAddr(\"1::2::3\"): multiple :: in address (at \":3\")"}
+{"fn": "net.IP", "args": ["1::2::3"], "err": "ParseAddr(\"1::2::3\"): multiple :: in address (at \":3\")"}
+{"fn": "net.LoopbackIP", "args": ["1::2::3"], "err": "ParseAddr(\"1::2::3\"): multiple :: in address (at \":3\")"}
+{"fn": "net.MulticastIP", "args": ["1::2::3"], "err": "ParseAddr(\"1::2::3\"): multiple :: in address (at \":3\")"}
+{"fn": "net.InterfaceLocalMulticastIP", "args": ["1::2::3"], "err": "ParseAddr(\"1::2::3\"): multiple :: in address (at \":3\")"}
+{"fn": "net.LinkLocalMulticastIP", "args": ["1::2::3"], "err": "ParseAddr(\"1::2::3\"): multiple :: in address (at \":3\")"}
+{"fn": "net.LinkLocalUnicastIP", "args": ["1::2::3"], "err": "ParseAddr(\"1::2::3\"): multiple :: in address (at \":3\")"}
+{"fn": "net.GlobalUnicastIP", "args": ["1::2::3"], "err": "ParseAddr(\"1::2::3\"): multiple :: in address (at \":3\")"}
+{"fn": "net.UnspecifiedIP", "args": ["1::2::3"], "err": "ParseAddr(\"1::2::3\"): multiple :: in address (at \":3\")"}
+{"fn": "net.ToIP4", "args": ["1::2::3"], "err": "ParseAddr(\"1::2::3\"): multiple :: in address (at \":3\")"}
+{"fn": "net.ToIP16", "args": ["1::2::3"], "err": "ParseAddr(\"1::2::3\"): multiple :: in address (at \":3\")"}
+{"fn": "net.IPString", "args": ["1::2::3"], "err": "ParseAddr(\"1::2::3\"): multiple :: in address (at \":3\")"}
+{"fn": "net.ParseIP", "args": ["1::2::3"], "err": "invalid IP address \"1::2::3\""}
+{"fn": "net.IPv4", "args": ["12345::"], "err": "ParseAddr(\"12345::\"): each group must have 4 or less digits (at \"12345::\")"}
+{"fn": "net.IPv6", "args": ["12345::"], "err": "ParseAddr(\"12345::\"): each group must have 4 or less digits (at \"12345::\")"}
+{"fn": "net.IP", "args": ["12345::"], "err": "ParseAddr(\"12345::\"): each group must have 4 or less digits (at \"12345::\")"}
+{"fn": "net.LoopbackIP", "args": ["12345::"], "err": "ParseAddr(\"12345::\"): each group must have 4 or less digits (at \"12345::\")"}
+{"fn": "net.MulticastIP", "args": ["12345::"], "err": "ParseAddr(\"12345::\"): each group must have 4 or less digits (at \"12345::\")"}
+{"fn": "net.InterfaceLocalMulticastIP", "args": ["12345::"], "err": "ParseAddr(\"12345::\"): each group must have 4 or less digits (at \"12345::\")"}
+{"fn": "net.LinkLocalMulticastIP", "args": ["12345::"], "err": "ParseAddr(\"12345::\"): each group must have 4 or less digits (at \"12345::\")"}
+{"fn": "net.LinkLocalUnicastIP", "args": ["12345::"], "err": "ParseAddr(\"12345::\"): each group must have 4 or less digits (at \"12345::\")"}
+{"fn": "net.GlobalUnicastIP", "args": ["12345::"], "err": "ParseAddr(\"12345::\"): each group must have 4 or less digits (at \"12345::\")"}
+{"fn": "net.UnspecifiedIP", "args": ["12345::"], "err": "ParseAddr(\"12345::\"): each group must have 4 or less digits (at \"12345::\")"}
+{"fn": "net.ToIP4", "args": ["12345::"], "err": "ParseAddr(\"12345::\"): each group must have 4 or less digits (at \"12345::\")"}
+{"fn": "net.ToIP16", "args": ["12345::"], "err": "ParseAddr(\"12345::\"): each group must have 4 or less digits (at \"12345::\")"}
+{"fn": "net.IPString", "args": ["12345::"], "err": "ParseAddr(\"12345::\"): each group must have 4 or less digits (at \"12345::\")"}
+{"fn": "net.ParseIP", "args": ["12345::"], "err": "invalid IP address \"12345::\""}
+{"fn": "net.IPv4", "args": ["1:2:3:4:5:6:7:8:9"], "err": "ParseAddr(\"1:2:3:4:5:6:7:8:9\"): trailing garbage after address (at \"9\")"}
+{"fn": "net.IPv6", "args": ["1:2:3:4:5:6:7:8:9"], "err": "ParseAddr(\"1:2:3:4:5:6:7:8:9\"): trailing garbage after address (at \"9\")"}
+{"fn": "net.IP", "args": ["1:2:3:4:5:6:7:8:9"], "err": "ParseAddr(\"1:2:3:4:5:6:7:8:9\"): trailing garbage after address (at \"9\")"}
+{"fn": "net.LoopbackIP", "args": ["1:2:3:4:5:6:7:8:9"], "err": "ParseAddr(\"1:2:3:4:5:6:7:8:9\"): trailing garbage after address (at \"9\")"}
+{"fn": "net.MulticastIP", "args": ["1:2:3:4:5:6:7:8:9"], "err": "ParseAddr(\"1:2:3:4:5:6:7:8:9\"): trailing garbage after address (at \"9\")"}
+{"fn": "net.InterfaceLocalMulticastIP", "args": ["1:2:3:4:5:6:7:8:9"], "err": "ParseAddr(\"1:2:3:4:5:6:7:8:9\"): trailing garbage after address (at \"9\")"}
+{"fn": "net.LinkLocalMulticastIP", "args": ["1:2:3:4:5:6:7:8:9"], "err": "ParseAddr(\"1:2:3:4:5:6:7:8:9\"): trailing garbage after address (at \"9\")"}
+{"fn": "net.LinkLocalUnicastIP", "args": ["1:2:3:4:5:6:7:8:9"], "err": "ParseAddr(\"1:2:3:4:5:6:7:8:9\"): trailing garbage after address (at \"9\")"}
+{"fn": "net.GlobalUnicastIP", "args": ["1:2:3:4:5:6:7:8:9"], "err": "ParseAddr(\"1:2:3:4:5:6:7:8:9\"): trailing garbage after address (at \"9\")"}
+{"fn": "net.UnspecifiedIP", "args": ["1:2:3:4:5:6:7:8:9"], "err": "ParseAddr(\"1:2:3:4:5:6:7:8:9\"): trailing garbage after address (at \"9\")"}
+{"fn": "net.ToIP4", "args": ["1:2:3:4:5:6:7:8:9"], "err": "ParseAddr(\"1:2:3:4:5:6:7:8:9\"): trailing garbage after address (at \"9\")"}
+{"fn": "net.ToIP16", "args": ["1:2:3:4:5:6:7:8:9"], "err": "ParseAddr(\"1:2:3:4:5:6:7:8:9\"): trailing garbage after address (at \"9\")"}
+{"fn": "net.IPString", "args": ["1:2:3:4:5:6:7:8:9"], "err": "ParseAddr(\"1:2:3:4:5:6:7:8:9\"): trailing garbage after address (at \"9\")"}
+{"fn": "net.ParseIP", "args": ["1:2:3:4:5:6:7:8:9"], "err": "invalid IP address \"1:2:3:4:5:6:7:8:9\""}
+{"fn": "net.IPv4", "args": ["1:2:3:4:5:6:7::8"], "err": "ParseAddr(\"1:2:3:4:5:6:7::8\"): the :: must expand to at least one field of zeros"}
+{"fn": "net.IPv6", "args": ["1:2:3:4:5:6:7::8"], "err": "ParseAddr(\"1:2:3:4:5:6:7::8\"): the :: must expand to at least one field of zeros"}
+{"fn": "net.IP", "args": ["1:2:3:4:5:6:7::8"], "err": "ParseAddr(\"1:2:3:4:5:6:7::8\"): the :: must expand to at least one field of zeros"}
+{"fn": "net.LoopbackIP", "args": ["1:2:3:4:5:6:7::8"], "err": "ParseAddr(\"1:2:3:4:5:6:7::8\"): the :: must expand to at least one field of zeros"}
+{"fn": "net.MulticastIP", "args": ["1:2:3:4:5:6:7::8"], "err": "ParseAddr(\"1:2:3:4:5:6:7::8\"): the :: must expand to at least one field of zeros"}
+{"fn": "net.InterfaceLocalMulticastIP", "args": ["1:2:3:4:5:6:7::8"], "err": "ParseAddr(\"1:2:3:4:5:6:7::8\"): the :: must expand to at least one field of zeros"}
+{"fn": "net.LinkLocalMulticastIP", "args": ["1:2:3:4:5:6:7::8"], "err": "ParseAddr(\"1:2:3:4:5:6:7::8\"): the :: must expand to at least one field of zeros"}
+{"fn": "net.LinkLocalUnicastIP", "args": ["1:2:3:4:5:6:7::8"], "err": "ParseAddr(\"1:2:3:4:5:6:7::8\"): the :: must expand to at least one field of zeros"}
+{"fn": "net.GlobalUnicastIP", "args": ["1:2:3:4:5:6:7::8"], "err": "ParseAddr(\"1:2:3:4:5:6:7::8\"): the :: must expand to at least one field of zeros"}
+{"fn": "net.UnspecifiedIP", "args": ["1:2:3:4:5:6:7::8"], "err": "ParseAddr(\"1:2:3:4:5:6:7::8\"): the :: must expand to at least one field of zeros"}
+{"fn": "net.ToIP4", "args": ["1:2:3:4:5:6:7::8"], "err": "ParseAddr(\"1:2:3:4:5:6:7::8\"): the :: must expand to at least one field of zeros"}
+{"fn": "net.ToIP16", "args": ["1:2:3:4:5:6:7::8"], "err": "ParseAddr(\"1:2:3:4:5:6:7::8\"): the :: must expand to at least one field of zeros"}
+{"fn": "net.IPString", "args": ["1:2:3:4:5:6:7::8"], "err": "ParseAddr(\"1:2:3:4:5:6:7::8\"): the :: must expand to at least one field of zeros"}
+{"fn": "net.ParseIP", "args": ["1:2:3:4:5:6:7::8"], "err": "invalid IP address \"1:2:3:4:5:6:7::8\""}
+{"fn": "net.IPv4", "args": ["::1.2.3"], "err": "ParseAddr(\"::1.2.3\"): IPv4 address too short"}
+{"fn": "net.IPv6", "args": ["::1.2.3"], "err": "ParseAddr(\"::1.2.3\"): IPv4 address too short"}
+{"fn": "net.IP", "args": ["::1.2.3"], "err": "ParseAddr(\"::1.2.3\"): IPv4 address too short"}
+{"fn": "net.LoopbackIP", "args": ["::1.2.3"], "err": "ParseAddr(\"::1.2.3\"): IPv4 address too short"}
+{"fn": "net.MulticastIP", "args": ["::1.2.3"], "err": "ParseAddr(\"::1.2.3\"): IPv4 address too short"}
+{"fn": "net.InterfaceLocalMulticastIP", "args": ["::1.2.3"], "err": "ParseAddr(\"::1.2.3\"): IPv4 address too short"}
+{"fn": "net.LinkLocalMulticastIP", "args": ["::1.2.3"], "err": "ParseAddr(\"::1.2.3\"): IPv4 address too short"}
+{"fn": "net.LinkLocalUnicastIP", "args": ["::1.2.3"], "err": "ParseAddr(\"::1.2.3\"): IPv4 address too short"}
+{"fn": "net.GlobalUnicastIP", "args": ["::1.2.3"], "err": "ParseAddr(\"::1.2.3\"): IPv4 address too short"}
+{"fn": "net.UnspecifiedIP", "args": ["::1.2.3"], "err": "ParseAddr(\"::1.2.3\"): IPv4 address too short"}
+{"fn": "net.ToIP4", "args": ["::1.2.3"], "err": "ParseAddr(\"::1.2.3\"): IPv4 address too short"}
+{"fn": "net.ToIP16", "args": ["::1.2.3"], "err": "ParseAddr(\"::1.2.3\"): IPv4 address too short"}
+{"fn": "net.IPString", "args": ["::1.2.3"], "err": "ParseAddr(\"::1.2.3\"): IPv4 address too short"}
+{"fn": "net.ParseIP", "args": ["::1.2.3"], "err": "invalid IP address \"::1.2.3\""}
+{"fn": "net.IPv4", "args": ["::1.2.3.4.5"], "err": "ParseAddr(\"::1.2.3.4.5\"): IPv4 address too long"}
+{"fn": "net.IPv6", "args": ["::1.2.3.4.5"], "err": "ParseAddr(\"::1.2.3.4.5\"): IPv4 address too long"}
+{"fn": "net.IP", "args": ["::1.2.3.4.5"], "err": "ParseAddr(\"::1.2.3.4.5\"): IPv4 address too long"}
+{"fn": "net.LoopbackIP", "args": ["::1.2.3.4.5"], "err": "ParseAddr(\"::1.2.3.4.5\"): IPv4 address too long"}
+{"fn": "net.MulticastIP", "args": ["::1.2.3.4.5"], "err": "ParseAddr(\"::1.2.3.4.5\"): IPv4 address too long"}
+{"fn": "net.InterfaceLocalMulticastIP", "args": ["::1.2.3.4.5"], "err": "ParseAddr(\"::1.2.3.4.5\"): IPv4 address too long"}
+{"fn": "net.LinkLocalMulticastIP", "args": ["::1.2.3.4.5"], "err": "ParseAddr(\"::1.2.3.4.5\"): IPv4 address too long"}
+{"fn": "net.LinkLocalUnicastIP", "args": ["::1.2.3.4.5"], "err": "ParseAddr(\"::1.2.3.4.5\"): IPv4 address too long"}
+{"fn": "net.GlobalUnicastIP", "args": ["::1.2.3.4.5"], "err": "ParseAddr(\"::1.2.3.4.5\"): IPv4 address too long"}
+{"fn": "net.UnspecifiedIP", "args": ["::1.2.3.4.5"], "err": "ParseAddr(\"::1.2.3.4.5\"): IPv4 address too long"}
+{"fn": "net.ToIP4", "args": ["::1.2.3.4.5"], "err": "ParseAddr(\"::1.2.3.4.5\"): IPv4 address too long"}
+{"fn": "net.ToIP16", "args": ["::1.2.3.4.5"], "err": "ParseAddr(\"::1.2.3.4.5\"): IPv4 address too long"}
+{"fn": "net.IPString", "args": ["::1.2.3.4.5"], "err": "ParseAddr(\"::1.2.3.4.5\"): IPv4 address too long"}
+{"fn": "net.ParseIP", "args": ["::1.2.3.4.5"], "err": "invalid IP address \"::1.2.3.4.5\""}
+{"fn": "net.IPv4", "args": ["1:2:3:4:5:6:1.2.3.4"], "ok": false}
+{"fn": "net.IPv6", "args": ["1:2:3:4:5:6:1.2.3.4"], "ok": true}
+{"fn": "net.IP", "args": ["1:2:3:4:5:6:1.2.3.4"], "ok": true}
+{"fn": "net.LoopbackIP", "args": ["1:2:3:4:5:6:1.2.3.4"], "ok": false}
+{"fn": "net.MulticastIP", "args": ["1:2:3:4:5:6:1.2.3.4"], "ok": false}
+{"fn": "net.InterfaceLocalMulticastIP", "args": ["1:2:3:4:5:6:1.2.3.4"], "ok": false}
+{"fn": "net.LinkLocalMulticastIP", "args": ["1:2:3:4:5:6:1.2.3.4"], "ok": false}
+{"fn": "net.LinkLocalUnicastIP", "args": ["1:2:3:4:5:6:1.2.3.4"], "ok": false}
+{"fn": "net.GlobalUnicastIP", "args": ["1:2:3:4:5:6:1.2.3.4"], "ok": true}
+{"fn": "net.UnspecifiedIP", "args": ["1:2:3:4:5:6:1.2.3.4"], "ok": false}
+{"fn": "net.ToIP4", "args": ["1:2:3:4:5:6:1.2.3.4"], "err": "cannot convert \"1:2:3:4:5:6:102:304\" to IPv4"}
+{"fn": "net.ToIP16", "args": ["1:2:3:4:5:6:1.2.3.4"], "ok": [0, 1, 0, 2, 0, 3, 0, 4, 0, 5, 0, 6, 1, 2, 3, 4]}
+{"fn": "net.IPString", "args": ["1:2:3:4:5:6:1.2.3.4"], "ok": "1:2:3:4:5:6:102:304"}
+{"fn": "net.ParseIP", "args": ["1:2:3:4:5:6:1.2.3.4"], "ok": [0, 1, 0, 2, 0, 3, 0, 4, 0, 5, 0, 6, 1, 2, 3, 4]}
+{"fn": "net.IPv4", "args": ["1:2:3:4:5:6:7:1.2.3.4"], "err": "ParseAddr(\"1:2:3:4:5:6:7:1.2.3.4\"): embedded IPv4 address must replace the final 2 fields of the address (at \"1.2.3.4\")"}
+{"fn": "net.IPv6", "args": ["1:2:3:4:5:6:7:1.2.3.4"], "err": "ParseAddr(\"1:2:3:4:5:6:7:1.2.3.4\"): embedded IPv4 address must replace the final 2 fields of the address (at \"1.2.3.4\")"}
+{"fn": "net.IP", "args": ["1:2:3:4:5:6:7:1.2.3.4"], "err": "ParseAddr(\"1:2:3:4:5:6:7:1.2.3.4\"): embedded IPv4 address must replace the final 2 fields of the address (at \"1.2.3.4\")"}
+{"fn": "net.LoopbackIP", "args": ["1:2:3:4:5:6:7:1.2.3.4"], "err": "ParseAddr(\"1:2:3:4:5:6:7:1.2.3.4\"): embedded IPv4 address must replace the final 2 fields of the address (at \"1.2.3.4\")"}
+{"fn": "net.MulticastIP", "args": ["1:2:3:4:5:6:7:1.2.3.4"], "err": "ParseAddr(\"1:2:3:4:5:6:7:1.2.3.4\"): embedded IPv4 address must replace the final 2 fields of the address (at \"1.2.3.4\")"}
+{"fn": "net.InterfaceLocalMulticastIP", "args": ["1:2:3:4:5:6:7:1.2.3.4"], "err": "ParseAddr(\"1:2:3:4:5:6:7:1.2.3.4\"): embedded IPv4 address must replace the final 2 fields of the address (at \"1.2.3.4\")"}
+{"fn": "net.LinkLocalMulticastIP", "args": ["1:2:3:4:5:6:7:1.2.3.4"], "err": "ParseAddr(\"1:2:3:4:5:6:7:1.2.3.4\"): embedded IPv4 address must replace the final 2 fields of the address (at \"1.2.3.4\")"}
+{"fn": "net.LinkLocalUnicastIP", "args": ["1:2:3:4:5:6:7:1.2.3.4"], "err": "ParseAddr(\"1:2:3:4:5:6:7:1.2.3.4\"): embedded IPv4 address must replace the final 2 fields of the address (at \"1.2.3.4\")"}
+{"fn": "net.GlobalUnicastIP", "args": ["1:2:3:4:5:6:7:1.2.3.4"], "err": "ParseAddr(\"1:2:3:4:5:6:7:1.2.3.4\"): embedded IPv4 address must replace the final 2 fields of the address (at \"1.2.3.4\")"}
+{"fn": "net.UnspecifiedIP", "args": ["1:2:3:4:5:6:7:1.2.3.4"], "err": "ParseAddr(\"1:2:3:4:5:6:7:1.2.3.4\"): embedded IPv4 address must replace the final 2 fields of the address (at \"1.2.3.4\")"}
+{"fn": "net.ToIP4", "args": ["1:2:3:4:5:6:7:1.2.3.4"], "err": "ParseAddr(\"1:2:3:4:5:6:7:1.2.3.4\"): embedded IPv4 address must replace the final 2 fields of the address (at \"1.2.3.4\")"}
+{"fn": "net.ToIP16", "args": ["1:2:3:4:5:6:7:1.2.3.4"], "err": "ParseAddr(\"1:2:3:4:5:6:7:1.2.3.4\"): embedded IPv4 address must replace the final 2 fields of the address (at \"1.2.3.4\")"}
+{"fn": "net.IPString", "args": ["1:2:3:4:5:6:7:1.2.3.4"], "err": "ParseAddr(\"1:2:3:4:5:6:7:1.2.3.4\"): embedded IPv4 address must replace the final 2 fields of the address (at \"1.2.3.4\")"}
+{"fn": "net.ParseIP", "args": ["1:2:3:4:5:6:7:1.2.3.4"], "err": "invalid IP address \"1:2:3:4:5:6:7:1.2.3.4\""}
+{"fn": "net.IPv4", "args": ["::ffff:1.2.3.4%z"], "ok": false}
+{"fn": "net.IPv6", "args": ["::ffff:1.2.3.4%z"], "ok": true}
+{"fn": "net.IP", "args": ["::ffff:1.2.3.4%z"], "ok": true}
+{"fn": "net.LoopbackIP", "args": ["::ffff:1.2.3.4%z"], "ok": false}
+{"fn": "net.MulticastIP", "args": ["::ffff:1.2.3.4%z"], "ok": false}
+{"fn": "net.InterfaceLocalMulticastIP", "args": ["::ffff:1.2.3.4%z"], "ok": false}
+{"fn": "net.LinkLocalMulticastIP", "args": ["::ffff:1.2.3.4%z"], "ok": false}
+{"fn": "net.LinkLocalUnicastIP", "args": ["::ffff:1.2.3.4%z"], "ok": false}
+{"fn": "net.GlobalUnicastIP", "args": ["::ffff:1.2.3.4%z"], "ok": true}
+{"fn": "net.UnspecifiedIP", "args": ["::ffff:1.2.3.4%z"], "ok": false}
+{"fn": "net.ToIP4", "args": ["::ffff:1.2.3.4%z"], "err": "cannot convert \"::ffff:1.2.3.4%z\" to IPv4"}
+{"fn": "net.ToIP16", "args": ["::ffff:1.2.3.4%z"], "ok": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 1, 2, 3, 4]}
+{"fn": "net.IPString", "args": ["::ffff:1.2.3.4%z"], "ok": "::ffff:1.2.3.4%z"}
+{"fn": "net.ParseIP", "args": ["::ffff:1.2.3.4%z"], "ok": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 1, 2, 3, 4]}
+{"fn": "net.IPv4", "args": ["fe80::1%"], "err": "ParseAddr(\"fe80::1%\"): zone must be a non-empty string"}
+{"fn": "net.IPv6", "args": ["fe80::1%"], "err": "ParseAddr(\"fe80::1%\"): zone must be a non-empty string"}
+{"fn": "net.IP", "args": ["fe80::1%"], "err": "ParseAddr(\"fe80::1%\"): zone must be a non-empty string"}
+{"fn": "net.LoopbackIP", "args": ["fe80::1%"], "err": "ParseAddr(\"fe80::1%\"): zone must be a non-empty string"}
+{"fn": "net.MulticastIP", "args": ["fe80::1%"], "err": "ParseAddr(\"fe80::1%\"): zone must be a non-empty string"}
+{"fn": "net.InterfaceLocalMulticastIP", "args": ["fe80::1%"], "err": "ParseAddr(\"fe80::1%\"): zone must be a non-empty string"}
+{"fn": "net.LinkLocalMulticastIP", "args": ["fe80::1%"], "err": "ParseAddr(\"fe80::1%\"): zone must be a non-empty string"}
+{"fn": "net.LinkLocalUnicastIP", "args": ["fe80::1%"], "err": "ParseAddr(\"fe80::1%\"): zone must be a non-empty string"}
+{"fn": "net.GlobalUnicastIP", "args": ["fe80::1%"], "err": "ParseAddr(\"fe80::1%\"): zone must be a non-empty string"}
+{"fn": "net.UnspecifiedIP", "args": ["fe80::1%"], "err": "ParseAddr(\"fe80::1%\"): zone must be a non-empty string"}
+{"fn": "net.ToIP4", "args": ["fe80::1%"], "err": "ParseAddr(\"fe80::1%\"): zone must be a non-empty string"}
+{"fn": "net.ToIP16", "args": ["fe80::1%"], "err": "ParseAddr(\"fe80::1%\"): zone must be a non-empty string"}
+{"fn": "net.IPString", "args": ["fe80::1%"], "err": "ParseAddr(\"fe80::1%\"): zone must be a non-empty string"}
+{"fn": "net.ParseIP", "args": ["fe80::1%"], "err": "invalid IP address \"fe80::1%\""}
+{"fn": "net.IPv4", "args": ["x::1"], "err": "ParseAddr(\"x::1\"): each colon-separated field must have at least one digit (at \"x::1\")"}
+{"fn": "net.IPv6", "args": ["x::1"], "err": "ParseAddr(\"x::1\"): each colon-separated field must have at least one digit (at \"x::1\")"}
+{"fn": "net.IP", "args": ["x::1"], "err": "ParseAddr(\"x::1\"): each colon-separated field must have at least one digit (at \"x::1\")"}
+{"fn": "net.LoopbackIP", "args": ["x::1"], "err": "ParseAddr(\"x::1\"): each colon-separated field must have at least one digit (at \"x::1\")"}
+{"fn": "net.MulticastIP", "args": ["x::1"], "err": "ParseAddr(\"x::1\"): each colon-separated field must have at least one digit (at \"x::1\")"}
+{"fn": "net.InterfaceLocalMulticastIP", "args": ["x::1"], "err": "ParseAddr(\"x::1\"): each colon-separated field must have at least one digit (at \"x::1\")"}
+{"fn": "net.LinkLocalMulticastIP", "args": ["x::1"], "err": "ParseAddr(\"x::1\"): each colon-separated field must have at least one digit (at \"x::1\")"}
+{"fn": "net.LinkLocalUnicastIP", "args": ["x::1"], "err": "ParseAddr(\"x::1\"): each colon-separated field must have at least one digit (at \"x::1\")"}
+{"fn": "net.GlobalUnicastIP", "args": ["x::1"], "err": "ParseAddr(\"x::1\"): each colon-separated field must have at least one digit (at \"x::1\")"}
+{"fn": "net.UnspecifiedIP", "args": ["x::1"], "err": "ParseAddr(\"x::1\"): each colon-separated field must have at least one digit (at \"x::1\")"}
+{"fn": "net.ToIP4", "args": ["x::1"], "err": "ParseAddr(\"x::1\"): each colon-separated field must have at least one digit (at \"x::1\")"}
+{"fn": "net.ToIP16", "args": ["x::1"], "err": "ParseAddr(\"x::1\"): each colon-separated field must have at least one digit (at \"x::1\")"}
+{"fn": "net.IPString", "args": ["x::1"], "err": "ParseAddr(\"x::1\"): each colon-separated field must have at least one digit (at \"x::1\")"}
+{"fn": "net.ParseIP", "args": ["x::1"], "err": "invalid IP address \"x::1\""}
+{"fn": "net.IPv4", "args": ["1:2:3:4:5:6:7:"], "err": "ParseAddr(\"1:2:3:4:5:6:7:\"): colon must be followed by more characters (at \":\")"}
+{"fn": "net.IPv6", "args": ["1:2:3:4:5:6:7:"], "err": "ParseAddr(\"1:2:3:4:5:6:7:\"): colon must be followed by more characters (at \":\")"}
+{"fn": "net.IP", "args": ["1:2:3:4:5:6:7:"], "err": "ParseAddr(\"1:2:3:4:5:6:7:\"): colon must be followed by more characters (at \":\")"}
+{"fn": "net.LoopbackIP", "args": ["1:2:3:4:5:6:7:"], "err": "ParseAddr(\"1:2:3:4:5:6:7:\"): colon must be followed by more characters (at \":\")"}
+{"fn": "net.MulticastIP", "args": ["1:2:3:4:5:6:7:"], "err": "ParseAddr(\"1:2:3:4:5:6:7:\"): colon must be followed by more characters (at \":\")"}
+{"fn": "net.InterfaceLocalMulticastIP", "args": ["1:2:3:4:5:6:7:"], "err": "ParseAddr(\"1:2:3:4:5:6:7:\"): colon must be followed by more characters (at \":\")"}
+{"fn": "net.LinkLocalMulticastIP", "args": ["1:2:3:4:5:6:7:"], "err": "ParseAddr(\"1:2:3:4:5:6:7:\"): colon must be followed by more characters (at \":\")"}
+{"fn": "net.LinkLocalUnicastIP", "args": ["1:2:3:4:5:6:7:"], "err": "ParseAddr(\"1:2:3:4:5:6:7:\"): colon must be followed by more characters (at \":\")"}
+{"fn": "net.GlobalUnicastIP", "args": ["1:2:3:4:5:6:7:"], "err": "ParseAddr(\"1:2:3:4:5:6:7:\"): colon must be followed by more characters (at \":\")"}
+{"fn": "net.UnspecifiedIP", "args": ["1:2:3:4:5:6:7:"], "err": "ParseAddr(\"1:2:3:4:5:6:7:\"): colon must be followed by more characters (at \":\")"}
+{"fn": "net.ToIP4", "args": ["1:2:3:4:5:6:7:"], "err": "ParseAddr(\"1:2:3:4:5:6:7:\"): colon must be followed by more characters (at \":\")"}
+{"fn": "net.ToIP16", "args": ["1:2:3:4:5:6:7:"], "err": "ParseAddr(\"1:2:3:4:5:6:7:\"): colon must be followed by more characters (at \":\")"}
+{"fn": "net.IPString", "args": ["1:2:3:4:5:6:7:"], "err": "ParseAddr(\"1:2:3:4:5:6:7:\"): colon must be followed by more characters (at \":\")"}
+{"fn": "net.ParseIP", "args": ["1:2:3:4:5:6:7:"], "err": "invalid IP address \"1:2:3:4:5:6:7:\""}
+{"fn": "net.IPv4", "args": ["::g"], "err": "ParseAddr(\"::g\"): each colon-separated field must have at least one digit (at \"g\")"}
+{"fn": "net.IPv6", "args": ["::g"], "err": "ParseAddr(\"::g\"): each colon-separated field must have at least one digit (at \"g\")"}
+{"fn": "net.IP", "args": ["::g"], "err": "ParseAddr(\"::g\"): each colon-separated field must have at least one digit (at \"g\")"}
+{"fn": "net.LoopbackIP", "args": ["::g"], "err": "ParseAddr(\"::g\"): each colon-separated field must have at least one digit (at \"g\")"}
+{"fn": "net.MulticastIP", "args": ["::g"], "err": "ParseAddr(\"::g\"): each colon-separated field must have at least one digit (at \"g\")"}
+{"fn": "net.InterfaceLocalMulticastIP", "args": ["::g"], "err": "ParseAddr(\"::g\"): each colon-separated field must have at least one digit (at \"g\")"}
+{"fn": "net.LinkLocalMulticastIP", "args": ["::g"], "err": "ParseAddr(\"::g\"): each colon-separated field must have at least one digit (at \"g\")"}
+{"fn": "net.LinkLocalUnicastIP", "args": ["::g"], "err": "ParseAddr(\"::g\"): each colon-separated field must have at least one digit (at \"g\")"}
+{"fn": "net.GlobalUnicastIP", "args": ["::g"], "err": "ParseAddr(\"::g\"): each colon-separated field must have at least one digit (at \"g\")"}
+{"fn": "net.UnspecifiedIP", "args": ["::g"], "err": "ParseAddr(\"::g\"): each colon-separated field must have at least one digit (at \"g\")"}
+{"fn": "net.ToIP4", "args": ["::g"], "err": "ParseAddr(\"::g\"): each colon-separated field must have at least one digit (at \"g\")"}
+{"fn": "net.ToIP16", "args": ["::g"], "err": "ParseAddr(\"::g\"): each colon-separated field must have at least one digit (at \"g\")"}
+{"fn": "net.IPString", "args": ["::g"], "err": "ParseAddr(\"::g\"): each colon-separated field must have at least one digit (at \"g\")"}
+{"fn": "net.ParseIP", "args": ["::g"], "err": "invalid IP address \"::g\""}
+{"fn": "net.IPv4", "args": ["1::2:"], "err": "ParseAddr(\"1::2:\"): colon must be followed by more characters (at \":\")"}
+{"fn": "net.IPv6", "args": ["1::2:"], "err": "ParseAddr(\"1::2:\"): colon must be followed by more characters (at \":\")"}
+{"fn": "net.IP", "args": ["1::2:"], "err": "ParseAddr(\"1::2:\"): colon must be followed by more characters (at \":\")"}
+{"fn": "net.LoopbackIP", "args": ["1::2:"], "err": "ParseAddr(\"1::2:\"): colon must be followed by more characters (at \":\")"}
+{"fn": "net.MulticastIP", "args": ["1::2:"], "err": "ParseAddr(\"1::2:\"): colon must be followed by more characters (at \":\")"}
+{"fn": "net.InterfaceLocalMulticastIP", "args": ["1::2:"], "err": "ParseAddr(\"1::2:\"): colon must be followed by more characters (at \":\")"}
+{"fn": "net.LinkLocalMulticastIP", "args": ["1::2:"], "err": "ParseAddr(\"1::2:\"): colon must be followed by more characters (at \":\")"}
+{"fn": "net.LinkLocalUnicastIP", "args": ["1::2:"], "err": "ParseAddr(\"1::2:\"): colon must be followed by more characters (at \":\")"}
+{"fn": "net.GlobalUnicastIP", "args": ["1::2:"], "err": "ParseAddr(\"1::2:\"): colon must be followed by more characters (at \":\")"}
+{"fn": "net.UnspecifiedIP", "args": ["1::2:"], "err": "ParseAddr(\"1::2:\"): colon must be followed by more characters (at \":\")"}
+{"fn": "net.ToIP4", "args": ["1::2:"], "err": "ParseAddr(\"1::2:\"): colon must be followed by more characters (at \":\")"}
+{"fn": "net.ToIP16", "args": ["1::2:"], "err": "ParseAddr(\"1::2:\"): colon must be followed by more characters (at \":\")"}
+{"fn": "net.IPString", "args": ["1::2:"], "err": "ParseAddr(\"1::2:\"): colon must be followed by more characters (at \":\")"}
+{"fn": "net.ParseIP", "args": ["1::2:"], "err": "invalid IP address \"1::2:\""}
+{"fn": "net.IPv4", "args": ["é"], "err": "ParseAddr(\"é\"): unable to parse IP"}
+{"fn": "net.IPv6", "args": ["é"], "err": "ParseAddr(\"é\"): unable to parse IP"}
+{"fn": "net.IP", "args": ["é"], "err": "ParseAddr(\"é\"): unable to parse IP"}
+{"fn": "net.LoopbackIP", "args": ["é"], "err": "ParseAddr(\"é\"): unable to parse IP"}
+{"fn": "net.MulticastIP", "args": ["é"], "err": "ParseAddr(\"é\"): unable to parse IP"}
+{"fn": "net.InterfaceLocalMulticastIP", "args": ["é"], "err": "ParseAddr(\"é\"): unable to parse IP"}
+{"fn": "net.LinkLocalMulticastIP", "args": ["é"], "err": "ParseAddr(\"é\"): unable to parse IP"}
+{"fn": "net.LinkLocalUnicastIP", "args": ["é"], "err": "ParseAddr(\"é\"): unable to parse IP"}
+{"fn": "net.GlobalUnicastIP", "args": ["é"], "err": "ParseAddr(\"é\"): unable to parse IP"}
+{"fn": "net.UnspecifiedIP", "args": ["é"], "err": "ParseAddr(\"é\"): unable to parse IP"}
+{"fn": "net.ToIP4", "args": ["é"], "err": "ParseAddr(\"é\"): unable to parse IP"}
+{"fn": "net.ToIP16", "args": ["é"], "err": "ParseAddr(\"é\"): unable to parse IP"}
+{"fn": "net.IPString", "args": ["é"], "err": "ParseAddr(\"é\"): unable to parse IP"}
+{"fn": "net.ParseIP", "args": ["é"], "err": "invalid IP address \"é\""}
+{"fn": "net.IPv4", "args": ["1.2.3.é"], "err": "ParseAddr(\"1.2.3.é\"): unexpected character (at \"é\")"}
+{"fn": "net.IPv6", "args": ["1.2.3.é"], "err": "ParseAddr(\"1.2.3.é\"): unexpected character (at \"é\")"}
+{"fn": "net.IP", "args": ["1.2.3.é"], "err": "ParseAddr(\"1.2.3.é\"): unexpected character (at \"é\")"}
+{"fn": "net.LoopbackIP", "args": ["1.2.3.é"], "err": "ParseAddr(\"1.2.3.é\"): unexpected character (at \"é\")"}
+{"fn": "net.MulticastIP", "args": ["1.2.3.é"], "err": "ParseAddr(\"1.2.3.é\"): unexpected character (at \"é\")"}
+{"fn": "net.InterfaceLocalMulticastIP", "args": ["1.2.3.é"], "err": "ParseAddr(\"1.2.3.é\"): unexpected character (at \"é\")"}
+{"fn": "net.LinkLocalMulticastIP", "args": ["1.2.3.é"], "err": "ParseAddr(\"1.2.3.é\"): unexpected character (at \"é\")"}
+{"fn": "net.LinkLocalUnicastIP", "args": ["1.2.3.é"], "err": "ParseAddr(\"1.2.3.é\"): unexpected character (at \"é\")"}
+{"fn": "net.GlobalUnicastIP", "args": ["1.2.3.é"], "err": "ParseAddr(\"1.2.3.é\"): unexpected character (at \"é\")"}
+{"fn": "net.UnspecifiedIP", "args": ["1.2.3.é"], "err": "ParseAddr(\"1.2.3.é\"): unexpected character (at \"é\")"}
+{"fn": "net.ToIP4", "args": ["1.2.3.é"], "err": "ParseAddr(\"1.2.3.é\"): unexpected character (at \"é\")"}
+{"fn": "net.ToIP16", "args": ["1.2.3.é"], "err": "ParseAddr(\"1.2.3.é\"): unexpected character (at \"é\")"}
+{"fn": "net.IPString", "args": ["1.2.3.é"], "err": "ParseAddr(\"1.2.3.é\"): unexpected character (at \"é\")"}
+{"fn": "net.ParseIP", "args": ["1.2.3.é"], "err": "invalid IP address \"1.2.3.é\""}
+{"fn": "net.IPv4", "args": ["::ffff:01.2.3.4"], "err": "ParseAddr(\"::ffff:01.2.3.4\"): IPv4 field has octet with leading zero"}
+{"fn": "net.IPv6", "args": ["::ffff:01.2.3.4"], "err": "ParseAddr(\"::ffff:01.2.3.4\"): IPv4 field has octet with leading zero"}
+{"fn": "net.IP", "args": ["::ffff:01.2.3.4"], "err": "ParseAddr(\"::ffff:01.2.3.4\"): IPv4 field has octet with leading zero"}
+{"fn": "net.LoopbackIP", "args": ["::ffff:01.2.3.4"], "err": "ParseAddr(\"::ffff:01.2.3.4\"): IPv4 field has octet with leading zero"}
+{"fn": "net.MulticastIP", "args": ["::ffff:01.2.3.4"], "err": "ParseAddr(\"::ffff:01.2.3.4\"): IPv4 field has octet with leading zero"}
+{"fn": "net.InterfaceLocalMulticastIP", "args": ["::ffff:01.2.3.4"], "err": "ParseAddr(\"::ffff:01.2.3.4\"): IPv4 field has octet with leading zero"}
+{"fn": "net.LinkLocalMulticastIP", "args": ["::ffff:01.2.3.4"], "err": "ParseAddr(\"::ffff:01.2.3.4\"): IPv4 field has octet with leading zero"}
+{"fn": "net.LinkLocalUnicastIP", "args": ["::ffff:01.2.3.4"], "err": "ParseAddr(\"::ffff:01.2.3.4\"): IPv4 field has octet with leading zero"}
+{"fn": "net.GlobalUnicastIP", "args": ["::ffff:01.2.3.4"], "err": "ParseAddr(\"::ffff:01.2.3.4\"): IPv4 field has octet with leading zero"}
+{"fn": "net.UnspecifiedIP", "args": ["::ffff:01.2.3.4"], "err": "ParseAddr(\"::ffff:01.2.3.4\"): IPv4 field has octet with leading zero"}
+{"fn": "net.ToIP4", "args": ["::ffff:01.2.3.4"], "err": "ParseAddr(\"::ffff:01.2.3.4\"): IPv4 field has octet with leading zero"}
+{"fn": "net.ToIP16", "args": ["::ffff:01.2.3.4"], "err": "ParseAddr(\"::ffff:01.2.3.4\"): IPv4 field has octet with leading zero"}
+{"fn": "net.IPString", "args": ["::ffff:01.2.3.4"], "err": "ParseAddr(\"::ffff:01.2.3.4\"): IPv4 field has octet with leading zero"}
+{"fn": "net.ParseIP", "args": ["::ffff:01.2.3.4"], "err": "invalid IP address \"::ffff:01.2.3.4\""}
+{"fn": "net.IPv4", "args": ["0x1.2.3.4"], "err": "ParseAddr(\"0x1.2.3.4\"): unexpected character (at \"x1.2.3.4\")"}
+{"fn": "net.IPv6", "args": ["0x1.2.3.4"], "err": "ParseAddr(\"0x1.2.3.4\"): unexpected character (at \"x1.2.3.4\")"}
+{"fn": "net.IP", "args": ["0x1.2.3.4"], "err": "ParseAddr(\"0x1.2.3.4\"): unexpected character (at \"x1.2.3.4\")"}
+{"fn": "net.LoopbackIP", "args": ["0x1.2.3.4"], "err": "ParseAddr(\"0x1.2.3.4\"): unexpected character (at \"x1.2.3.4\")"}
+{"fn": "net.MulticastIP", "args": ["0x1.2.3.4"], "err": "ParseAddr(\"0x1.2.3.4\"): unexpected character (at \"x1.2.3.4\")"}
+{"fn": "net.InterfaceLocalMulticastIP", "args": ["0x1.2.3.4"], "err": "ParseAddr(\"0x1.2.3.4\"): unexpected character (at \"x1.2.3.4\")"}
+{"fn": "net.LinkLocalMulticastIP", "args": ["0x1.2.3.4"], "err": "ParseAddr(\"0x1.2.3.4\"): unexpected character (at \"x1.2.3.4\")"}
+{"fn": "net.LinkLocalUnicastIP", "args": ["0x1.2.3.4"], "err": "ParseAddr(\"0x1.2.3.4\"): unexpected character (at \"x1.2.3.4\")"}
+{"fn": "net.GlobalUnicastIP", "args": ["0x1.2.3.4"], "err": "ParseAddr(\"0x1.2.3.4\"): unexpected character (at \"x1.2.3.4\")"}
+{"fn": "net.UnspecifiedIP", "args": ["0x1.2.3.4"], "err": "ParseAddr(\"0x1.2.3.4\"): unexpected character (at \"x1.2.3.4\")"}
+{"fn": "net.ToIP4", "args": ["0x1.2.3.4"], "err": "ParseAddr(\"0x1.2.3.4\"): unexpected character (at \"x1.2.3.4\")"}
+{"fn": "net.ToIP16", "args": ["0x1.2.3.4"], "err": "ParseAddr(\"0x1.2.3.4\"): unexpected character (at \"x1.2.3.4\")"}
+{"fn": "net.IPString", "args": ["0x1.2.3.4"], "err": "ParseAddr(\"0x1.2.3.4\"): unexpected character (at \"x1.2.3.4\")"}
+{"fn": "net.ParseIP", "args": ["0x1.2.3.4"], "err": "invalid IP address \"0x1.2.3.4\""}
+{"fn": "net.IPv4", "args": ["1:2:3:4:5:6:7:8%a%b"], "ok": false}
+{"fn": "net.IPv6", "args": ["1:2:3:4:5:6:7:8%a%b"], "ok": true}
+{"fn": "net.IP", "args": ["1:2:3:4:5:6:7:8%a%b"], "ok": true}
+{"fn": "net.LoopbackIP", "args": ["1:2:3:4:5:6:7:8%a%b"], "ok": false}
+{"fn": "net.MulticastIP", "args": ["1:2:3:4:5:6:7:8%a%b"], "ok": false}
+{"fn": "net.InterfaceLocalMulticastIP", "args": ["1:2:3:4:5:6:7:8%a%b"], "ok": false}
+{"fn": "net.LinkLocalMulticastIP", "args": ["1:2:3:4:5:6:7:8%a%b"], "ok": false}
+{"fn": "net.LinkLocalUnicastIP", "args": ["1:2:3:4:5:6:7:8%a%b"], "ok": false}
+{"fn": "net.GlobalUnicastIP", "args": ["1:2:3:4:5:6:7:8%a%b"], "ok": true}
+{"fn": "net.UnspecifiedIP", "args": ["1:2:3:4:5:6:7:8%a%b"], "ok": false}
+{"fn": "net.ToIP4", "args": ["1:2:3:4:5:6:7:8%a%b"], "err": "cannot convert \"1:2:3:4:5:6:7:8%a%b\" to IPv4"}
+{"fn": "net.ToIP16", "args": ["1:2:3:4:5:6:7:8%a%b"], "ok": [0, 1, 0, 2, 0, 3, 0, 4, 0, 5, 0, 6, 0, 7, 0, 8]}
+{"fn": "net.IPString", "args": ["1:2:3:4:5:6:7:8%a%b"], "ok": "1:2:3:4:5:6:7:8%a%b"}
+{"fn": "net.ParseIP", "args": ["1:2:3:4:5:6:7:8%a%b"], "ok": [0, 1, 0, 2, 0, 3, 0, 4, 0, 5, 0, 6, 0, 7, 0, 8]}
+{"fn": "net.IPv4", "args": ["[::1]"], "err": "ParseAddr(\"[::1]\"): each colon-separated field must have at least one digit (at \"[::1]\")"}
+{"fn": "net.IPv6", "args": ["[::1]"], "err": "ParseAddr(\"[::1]\"): each colon-separated field must have at least one digit (at \"[::1]\")"}
+{"fn": "net.IP", "args": ["[::1]"], "err": "ParseAddr(\"[::1]\"): each colon-separated field must have at least one digit (at \"[::1]\")"}
+{"fn": "net.LoopbackIP", "args": ["[::1]"], "err": "ParseAddr(\"[::1]\"): each colon-separated field must have at least one digit (at \"[::1]\")"}
+{"fn": "net.MulticastIP", "args": ["[::1]"], "err": "ParseAddr(\"[::1]\"): each colon-separated field must have at least one digit (at \"[::1]\")"}
+{"fn": "net.InterfaceLocalMulticastIP", "args": ["[::1]"], "err": "ParseAddr(\"[::1]\"): each colon-separated field must have at least one digit (at \"[::1]\")"}
+{"fn": "net.LinkLocalMulticastIP", "args": ["[::1]"], "err": "ParseAddr(\"[::1]\"): each colon-separated field must have at least one digit (at \"[::1]\")"}
+{"fn": "net.LinkLocalUnicastIP", "args": ["[::1]"], "err": "ParseAddr(\"[::1]\"): each colon-separated field must have at least one digit (at \"[::1]\")"}
+{"fn": "net.GlobalUnicastIP", "args": ["[::1]"], "err": "ParseAddr(\"[::1]\"): each colon-separated field must have at least one digit (at \"[::1]\")"}
+{"fn": "net.UnspecifiedIP", "args": ["[::1]"], "err": "ParseAddr(\"[::1]\"): each colon-separated field must have at least one digit (at \"[::1]\")"}
+{"fn": "net.ToIP4", "args": ["[::1]"], "err": "ParseAddr(\"[::1]\"): each colon-separated field must have at least one digit (at \"[::1]\")"}
+{"fn": "net.ToIP16", "args": ["[::1]"], "err": "ParseAddr(\"[::1]\"): each colon-separated field must have at least one digit (at \"[::1]\")"}
+{"fn": "net.IPString", "args": ["[::1]"], "err": "ParseAddr(\"[::1]\"): each colon-separated field must have at least one digit (at \"[::1]\")"}
+{"fn": "net.ParseIP", "args": ["[::1]"], "err": "invalid IP address \"[::1]\""}
+{"fn": "net.IPv4", "args": ["1.2.3.4/8"], "err": "ParseAddr(\"1.2.3.4/8\"): unexpected character (at \"/8\")"}
+{"fn": "net.IPv6", "args": ["1.2.3.4/8"], "err": "ParseAddr(\"1.2.3.4/8\"): unexpected character (at \"/8\")"}
+{"fn": "net.IP", "args": ["1.2.3.4/8"], "err": "ParseAddr(\"1.2.3.4/8\"): unexpected character (at \"/8\")"}
+{"fn": "net.LoopbackIP", "args": ["1.2.3.4/8"], "err": "ParseAddr(\"1.2.3.4/8\"): unexpected character (at \"/8\")"}
+{"fn": "net.MulticastIP", "args": ["1.2.3.4/8"], "err": "ParseAddr(\"1.2.3.4/8\"): unexpected character (at \"/8\")"}
+{"fn": "net.InterfaceLocalMulticastIP", "args": ["1.2.3.4/8"], "err": "ParseAddr(\"1.2.3.4/8\"): unexpected character (at \"/8\")"}
+{"fn": "net.LinkLocalMulticastIP", "args": ["1.2.3.4/8"], "err": "ParseAddr(\"1.2.3.4/8\"): unexpected character (at \"/8\")"}
+{"fn": "net.LinkLocalUnicastIP", "args": ["1.2.3.4/8"], "err": "ParseAddr(\"1.2.3.4/8\"): unexpected character (at \"/8\")"}
+{"fn": "net.GlobalUnicastIP", "args": ["1.2.3.4/8"], "err": "ParseAddr(\"1.2.3.4/8\"): unexpected character (at \"/8\")"}
+{"fn": "net.UnspecifiedIP", "args": ["1.2.3.4/8"], "err": "ParseAddr(\"1.2.3.4/8\"): unexpected character (at \"/8\")"}
+{"fn": "net.ToIP4", "args": ["1.2.3.4/8"], "err": "ParseAddr(\"1.2.3.4/8\"): unexpected character (at \"/8\")"}
+{"fn": "net.ToIP16", "args": ["1.2.3.4/8"], "err": "ParseAddr(\"1.2.3.4/8\"): unexpected character (at \"/8\")"}
+{"fn": "net.IPString", "args": ["1.2.3.4/8"], "err": "ParseAddr(\"1.2.3.4/8\"): unexpected character (at \"/8\")"}
+{"fn": "net.ParseIP", "args": ["1.2.3.4/8"], "err": "invalid IP address \"1.2.3.4/8\""}
+{"fn": "net.IPv4", "args": [[1, 2, 3, 4]], "ok": true}
+{"fn": "net.IPv6", "args": [[1, 2, 3, 4]], "ok": false}
+{"fn": "net.IP", "args": [[1, 2, 3, 4]], "ok": true}
+{"fn": "net.LoopbackIP", "args": [[1, 2, 3, 4]], "ok": false}
+{"fn": "net.ToIP4", "args": [[1, 2, 3, 4]], "ok": [1, 2, 3, 4]}
+{"fn": "net.ToIP16", "args": [[1, 2, 3, 4]], "ok": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 1, 2, 3, 4]}
+{"fn": "net.IPString", "args": [[1, 2, 3, 4]], "ok": "1.2.3.4"}
+{"fn": "net.GlobalUnicastIP", "args": [[1, 2, 3, 4]], "ok": true}
+{"fn": "net.IPv4", "args": [[0, 0, 0, 0]], "ok": true}
+{"fn": "net.IPv6", "args": [[0, 0, 0, 0]], "ok": false}
+{"fn": "net.IP", "args": [[0, 0, 0, 0]], "ok": true}
+{"fn": "net.LoopbackIP", "args": [[0, 0, 0, 0]], "ok": false}
+{"fn": "net.ToIP4", "args": [[0, 0, 0, 0]], "ok": [0, 0, 0, 0]}
+{"fn": "net.ToIP16", "args": [[0, 0, 0, 0]], "ok": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 0, 0, 0, 0]}
+{"fn": "net.IPString", "args": [[0, 0, 0, 0]], "ok": "0.0.0.0"}
+{"fn": "net.GlobalUnicastIP", "args": [[0, 0, 0, 0]], "ok": false}
+{"fn": "net.IPv4", "args": [[127, 0, 0, 1]], "ok": true}
+{"fn": "net.IPv6", "args": [[127, 0, 0, 1]], "ok": false}
+{"fn": "net.IP", "args": [[127, 0, 0, 1]], "ok": true}
+{"fn": "net.LoopbackIP", "args": [[127, 0, 0, 1]], "ok": true}
+{"fn": "net.ToIP4", "args": [[127, 0, 0, 1]], "ok": [127, 0, 0, 1]}
+{"fn": "net.ToIP16", "args": [[127, 0, 0, 1]], "ok": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 127, 0, 0, 1]}
+{"fn": "net.IPString", "args": [[127, 0, 0, 1]], "ok": "127.0.0.1"}
+{"fn": "net.GlobalUnicastIP", "args": [[127, 0, 0, 1]], "ok": false}
+{"fn": "net.IPv4", "args": [[1, 2, 3]], "err": "invalid IP length 3"}
+{"fn": "net.IPv6", "args": [[1, 2, 3]], "err": "invalid IP length 3"}
+{"fn": "net.IP", "args": [[1, 2, 3]], "err": "invalid IP length 3"}
+{"fn": "net.LoopbackIP", "args": [[1, 2, 3]], "err": "invalid IP length 3"}
+{"fn": "net.ToIP4", "args": [[1, 2, 3]], "err": "invalid IP length 3"}
+{"fn": "net.ToIP16", "args": [[1, 2, 3]], "err": "invalid IP length 3"}
+{"fn": "net.IPString", "args": [[1, 2, 3]], "err": "invalid IP length 3"}
+{"fn": "net.GlobalUnicastIP", "args": [[1, 2, 3]], "err": "invalid IP length 3"}
+{"fn": "net.IPv4", "args": [[1, 2, 3, 256]], "err": "invalid IP byte value 256"}
+{"fn": "net.IPv6", "args": [[1, 2, 3, 256]], "err": "invalid IP byte value 256"}
+{"fn": "net.IP", "args": [[1, 2, 3, 256]], "err": "invalid IP byte value 256"}
+{"fn": "net.LoopbackIP", "args": [[1, 2, 3, 256]], "err": "invalid IP byte value 256"}
+{"fn": "net.ToIP4", "args": [[1, 2, 3, 256]], "err": "invalid IP byte value 256"}
+{"fn": "net.ToIP16", "args": [[1, 2, 3, 256]], "err": "invalid IP byte value 256"}
+{"fn": "net.IPString", "args": [[1, 2, 3, 256]], "err": "invalid IP byte value 256"}
+{"fn": "net.GlobalUnicastIP", "args": [[1, 2, 3, 256]], "err": "invalid IP byte value 256"}
+{"fn": "net.IPv4", "args": [[1, 2, 3, -1]], "err": "invalid IP byte value -1"}
+{"fn": "net.IPv6", "args": [[1, 2, 3, -1]], "err": "invalid IP byte value -1"}
+{"fn": "net.IP", "args": [[1, 2, 3, -1]], "err": "invalid IP byte value -1"}
+{"fn": "net.LoopbackIP", "args": [[1, 2, 3, -1]], "err": "invalid IP byte value -1"}
+{"fn": "net.ToIP4", "args": [[1, 2, 3, -1]], "err": "invalid IP byte value -1"}
+{"fn": "net.ToIP16", "args": [[1, 2, 3, -1]], "err": "invalid IP byte value -1"}
+{"fn": "net.IPString", "args": [[1, 2, 3, -1]], "err": "invalid IP byte value -1"}
+{"fn": "net.GlobalUnicastIP", "args": [[1, 2, 3, -1]], "err": "invalid IP byte value -1"}
+{"fn": "net.IPv4", "args": [[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]], "ok": false}
+{"fn": "net.IPv6", "args": [[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]], "ok": true}
+{"fn": "net.IP", "args": [[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]], "ok": true}
+{"fn": "net.LoopbackIP", "args": [[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]], "ok": false}
+{"fn": "net.ToIP4", "args": [[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]], "err": "cannot convert \"1:203:405:607:809:a0b:c0d:e0f\" to IPv4"}
+{"fn": "net.ToIP16", "args": [[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]], "ok": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]}
+{"fn": "net.IPString", "args": [[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]], "ok": "1:203:405:607:809:a0b:c0d:e0f"}
+{"fn": "net.GlobalUnicastIP", "args": [[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]], "ok": true}
+{"fn": "net.IPv4", "args": [[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]], "ok": false}
+{"fn": "net.IPv6", "args": [[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]], "ok": true}
+{"fn": "net.IP", "args": [[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]], "ok": true}
+{"fn": "net.LoopbackIP", "args": [[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]], "ok": true}
+{"fn": "net.ToIP4", "args": [[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]], "err": "cannot convert \"::1\" to IPv4"}
+{"fn": "net.ToIP16", "args": [[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]], "ok": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]}
+{"fn": "net.IPString", "args": [[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]], "ok": "::1"}
+{"fn": "net.GlobalUnicastIP", "args": [[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]], "ok": false}
+{"fn": "net.IPv4", "args": [[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 1, 2, 3, 4]], "ok": false}
+{"fn": "net.IPv6", "args": [[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 1, 2, 3, 4]], "ok": true}
+{"fn": "net.IP", "args": [[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 1, 2, 3, 4]], "ok": true}
+{"fn": "net.LoopbackIP", "args": [[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 1, 2, 3, 4]], "ok": false}
+{"fn": "net.ToIP4", "args": [[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 1, 2, 3, 4]], "err": "cannot convert \"::ffff:1.2.3.4\" to IPv4"}
+{"fn": "net.ToIP16", "args": [[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 1, 2, 3, 4]], "ok": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 1, 2, 3, 4]}
+{"fn": "net.IPString", "args": [[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 1, 2, 3, 4]], "ok": "::ffff:1.2.3.4"}
+{"fn": "net.GlobalUnicastIP", "args": [[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 1, 2, 3, 4]], "ok": true}
+{"fn": "net.IPv4", "args": [[]], "err": "invalid IP length 0"}
+{"fn": "net.IPv6", "args": [[]], "err": "invalid IP length 0"}
+{"fn": "net.IP", "args": [[]], "err": "invalid IP length 0"}
+{"fn": "net.LoopbackIP", "args": [[]], "err": "invalid IP length 0"}
+{"fn": "net.ToIP4", "args": [[]], "err": "invalid IP length 0"}
+{"fn": "net.ToIP16", "args": [[]], "err": "invalid IP length 0"}
+{"fn": "net.IPString", "args": [[]], "err": "invalid IP length 0"}
+{"fn": "net.GlobalUnicastIP", "args": [[]], "err": "invalid IP length 0"}
+{"fn": "net.IPv4", "args": [[255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255]], "ok": false}
+{"fn": "net.IPv6", "args": [[255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255]], "ok": true}
+{"fn": "net.IP", "args": [[255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255]], "ok": true}
+{"fn": "net.LoopbackIP", "args": [[255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255]], "ok": false}
+{"fn": "net.ToIP4", "args": [[255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255]], "err": "cannot convert \"ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff\" to IPv4"}
+{"fn": "net.ToIP16", "args": [[255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255]], "ok": [255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255]}
+{"fn": "net.IPString", "args": [[255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255]], "ok": "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff"}
+{"fn": "net.GlobalUnicastIP", "args": [[255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255]], "ok": false}
+{"fn": "net.IPv4", "args": [{"b": "312e322e332e34"}], "ok": true}
+{"fn": "net.IPString", "args": [{"b": "ff312e32"}], "err": "ParseAddr(\"\\xff1.2\"): unexpected character (at \"\\xff1.2\")"}
+{"fn": "net.IPString", "args": [{"b": "312e32ff"}], "err": "ParseAddr(\"1.2\\xff\"): unexpected character (at \"\\xff\")"}
+{"fn": "net.IPCIDR", "args": ["10.1.2.3/8"], "ok": true}
+{"fn": "net.ParseCIDR", "args": ["10.1.2.3/8"], "ok": {"prefix_mask": "255.0.0.0", "prefix_len": 8, "prefix_addr": "10.0.0.0", "broadcast_addr": "10.255.255.255"}}
+{"fn": "net.IPCIDR", "args": ["10.0.0.0/8"], "ok": true}
+{"fn": "net.ParseCIDR", "args": ["10.0.0.0/8"], "ok": {"prefix_mask": "255.0.0.0", "prefix_len": 8, "prefix_addr": "10.0.0.0", "broadcast_addr": "10.255.255.255"}}
+{"fn": "net.IPCIDR", "args": ["1.2.3.4/32"], "ok": true}
+{"fn": "net.ParseCIDR", "args": ["1.2.3.4/32"], "ok": {"prefix_mask": "255.255.255.255", "prefix_len": 32, "prefix_addr": "1.2.3.4", "broadcast_addr": "1.2.3.4"}}
+{"fn": "net.IPCIDR", "args": ["1.2.3.4/0"], "ok": true}
+{"fn": "net.ParseCIDR", "args": ["1.2.3.4/0"], "ok": {"prefix_mask": "0.0.0.0", "prefix_len": 0, "prefix_addr": "0.0.0.0", "broadcast_addr": "255.255.255.255"}}
+{"fn": "net.IPCIDR", "args": ["1.2.3.4/33"], "err": "netip.ParsePrefix(\"1.2.3.4/33\"): prefix length out of range"}
+{"fn": "net.ParseCIDR", "args": ["1.2.3.4/33"], "err": "netip.ParsePrefix(\"1.2.3.4/33\"): prefix length out of range"}
+{"fn": "net.IPCIDR", "args": ["1.2.3.4/-1"], "err": "netip.ParsePrefix(\"1.2.3.4/-1\"): bad bits after slash: \"-1\""}
+{"fn": "net.ParseCIDR", "args": ["1.2.3.4/-1"], "err": "netip.ParsePrefix(\"1.2.3.4/-1\"): bad bits after slash: \"-1\""}
+{"fn": "net.IPCIDR", "args": ["1.2.3.4/+8"], "err": "netip.ParsePrefix(\"1.2.3.4/+8\"): bad bits after slash: \"+8\""}
+{"fn": "net.ParseCIDR", "args": ["1.2.3.4/+8"], "err": "netip.ParsePrefix(\"1.2.3.4/+8\"): bad bits after slash: \"+8\""}
+{"fn": "net.IPCIDR", "args": ["1.2.3.4/08"], "err": "netip.ParsePrefix(\"1.2.3.4/08\"): bad bits after slash: \"08\""}
+{"fn": "net.ParseCIDR", "args": ["1.2.3.4/08"], "err": "netip.ParsePrefix(\"1.2.3.4/08\"): bad bits after slash: \"08\""}
+{"fn": "net.IPCIDR", "args": ["1.2.3.4/"], "err": "netip.ParsePrefix(\"1.2.3.4/\"): bad bits after slash: \"\""}
+{"fn": "net.ParseCIDR", "args": ["1.2.3.4/"], "err": "netip.ParsePrefix(\"1.2.3.4/\"): bad bits after slash: \"\""}
+{"fn": "net.IPCIDR", "args": ["1.2.3.4"], "err": "netip.ParsePrefix(\"1.2.3.4\"): no '/'"}
+{"fn": "net.ParseCIDR", "args": ["1.2.3.4"], "err": "netip.ParsePrefix(\"1.2.3.4\"): no '/'"}
+{"fn": "net.IPCIDR", "args": ["1.2.3.4/8/8"], "err": "netip.ParsePrefix(\"1.2.3.4/8/8\"): ParseAddr(\"1.2.3.4/8\"): unexpected character (at \"/8\")"}
+{"fn": "net.ParseCIDR", "args": ["1.2.3.4/8/8"], "err": "netip.ParsePrefix(\"1.2.3.4/8/8\"): ParseAddr(\"1.2.3.4/8\"): unexpected character (at \"/8\")"}
+{"fn": "net.IPCIDR", "args": ["::1/128"], "ok": true}
+{"fn": "net.ParseCIDR", "args": ["::1/128"], "ok": {"prefix_mask": "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", "prefix_len": 128, "prefix_addr": "::1"}}
+{"fn": "net.IPCIDR", "args": ["::/0"], "ok": true}
+{"fn": "net.ParseCIDR", "args": ["::/0"], "ok": {"prefix_mask": "::", "prefix_len": 0, "prefix_addr": "::"}}
+{"fn": "net.IPCIDR", "args": ["2001:db8::1/32"], "ok": true}
+{"fn": "net.ParseCIDR", "args": ["2001:db8::1/32"], "ok": {"prefix_mask": "ffff:ffff::", "prefix_len": 32, "prefix_addr": "2001:db8::"}}
+{"fn": "net.IPCIDR", "args": ["2001:db8::1/129"], "err": "netip.ParsePrefix(\"2001:db8::1/129\"): prefix length out of range"}
+{"fn": "net.ParseCIDR", "args": ["2001:db8::1/129"], "err": "netip.ParsePrefix(\"2001:db8::1/129\"): prefix length out of range"}
+{"fn": "net.IPCIDR", "args": ["fe80::1%x/64"], "err": "netip.ParsePrefix(\"fe80::1%x/64\"): IPv6 zones cannot be present in a prefix"}
+{"fn": "net.ParseCIDR", "args": ["fe80::1%x/64"], "err": "netip.ParsePrefix(\"fe80::1%x/64\"): IPv6 zones cannot be present in a prefix"}
+{"fn": "net.IPCIDR", "args": ["::ffff:1.2.3.4/96"], "ok": true}
+{"fn": "net.ParseCIDR", "args": ["::ffff:1.2.3.4/96"], "ok": {"prefix_mask": "ffff:ffff:ffff:ffff:ffff:ffff::", "prefix_len": 96, "prefix_addr": "::ffff:0.0.0.0"}}
+{"fn": "net.IPCIDR", "args": ["::ffff:1.2.3.4/120"], "ok": true}
+{"fn": "net.ParseCIDR", "args": ["::ffff:1.2.3.4/120"], "ok": {"prefix_mask": "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ff00", "prefix_len": 120, "prefix_addr": "::ffff:1.2.3.0"}}
+{"fn": "net.IPCIDR", "args": ["1.2.3/8"], "err": "netip.ParsePrefix(\"1.2.3/8\"): ParseAddr(\"1.2.3\"): IPv4 address too short"}
+{"fn": "net.ParseCIDR", "args": ["1.2.3/8"], "err": "netip.ParsePrefix(\"1.2.3/8\"): ParseAddr(\"1.2.3\"): IPv4 address too short"}
+{"fn": "net.IPCIDR", "args": ["1.2.3.4/9999999999999999999"], "err": "netip.ParsePrefix(\"1.2.3.4/9999999999999999999\"): bad bits after slash: \"9999999999999999999\""}
+{"fn": "net.ParseCIDR", "args": ["1.2.3.4/9999999999999999999"], "err": "netip.ParsePrefix(\"1.2.3.4/9999999999999999999\"): bad bits after slash: \"9999999999999999999\""}
+{"fn": "net.IPCIDR", "args": ["/8"], "err": "netip.ParsePrefix(\"/8\"): ParseAddr(\"\"): unable to parse IP"}
+{"fn": "net.ParseCIDR", "args": ["/8"], "err": "netip.ParsePrefix(\"/8\"): ParseAddr(\"\"): unable to parse IP"}
+{"fn": "net.IPCIDR", "args": ["1.2.3.4/a"], "err": "netip.ParsePrefix(\"1.2.3.4/a\"): bad bits after slash: \"a\""}
+{"fn": "net.ParseCIDR", "args": ["1.2.3.4/a"], "err": "netip.ParsePrefix(\"1.2.3.4/a\"): bad bits after slash: \"a\""}
+{"fn": "net.IPCIDR", "args": ["10.10.10.10/31"], "ok": true}
+{"fn": "net.ParseCIDR", "args": ["10.10.10.10/31"], "ok": {"prefix_mask": "255.255.255.254", "prefix_len": 31, "prefix_addr": "10.10.10.10", "broadcast_addr": "10.10.10.11"}}
+{"fn": "net.IPCIDR", "args": ["192.168.1.130/25"], "ok": true}
+{"fn": "net.ParseCIDR", "args": ["192.168.1.130/25"], "ok": {"prefix_mask": "255.255.255.128", "prefix_len": 25, "prefix_addr": "192.168.1.128", "broadcast_addr": "192.168.1.255"}}
+{"fn": "net.IPCIDR", "args": ["172.16.5.4/12"], "ok": true}
+{"fn": "net.ParseCIDR", "args": ["172.16.5.4/12"], "ok": {"prefix_mask": "255.240.0.0", "prefix_len": 12, "prefix_addr": "172.16.0.0", "broadcast_addr": "172.31.255.255"}}
+{"fn": "net.IPCIDR", "args": ["2001:db8:1:2:3:4:5:6/64"], "ok": true}
+{"fn": "net.ParseCIDR", "args": ["2001:db8:1:2:3:4:5:6/64"], "ok": {"prefix_mask": "ffff:ffff:ffff:ffff::", "prefix_len": 64, "prefix_addr": "2001:db8:1:2::"}}
+{"fn": "net.IPCIDR", "args": ["1.2.3.4/1 "], "err": "netip.ParsePrefix(\"1.2.3.4/1 \"): bad bits after slash: \"1 \""}
+{"fn": "net.ParseCIDR", "args": ["1.2.3.4/1 "], "err": "netip.ParsePrefix(\"1.2.3.4/1 \"): bad bits after slash: \"1 \""}
+{"fn": "net.IPCIDR", "args": ["é/8"], "err": "netip.ParsePrefix(\"é/8\"): ParseAddr(\"é\"): unable to parse IP"}
+{"fn": "net.ParseCIDR", "args": ["é/8"], "err": "netip.ParsePrefix(\"é/8\"): ParseAddr(\"é\"): unable to parse IP"}
+{"fn": "net.IPCIDR", "args": [{"b": "31302e302e302e302f38"}], "ok": true}
+{"fn": "net.ParseCIDR", "args": ["1.2.3.4/͸"], "err": "netip.ParsePrefix(\"1.2.3.4/\\u0378\"): bad bits after slash: \"\\u0378\""}
+{"fn": "net.ParseCIDR", "args": ["1.2.3.4/é"], "err": "netip.ParsePrefix(\"1.2.3.4/é\"): bad bits after slash: \"é\""}
+{"fn": "net.InCIDR", "args": ["10.1.2.3", "10.0.0.0/8"], "ok": true}
+{"fn": "net.InCIDR", "args": ["11.1.2.3", "10.0.0.0/8"], "ok": false}
+{"fn": "net.InCIDR", "args": ["10.1.2.3", "10.1.2.3/32"], "ok": true}
+{"fn": "net.InCIDR", "args": ["1.2.3.4", "0.0.0.0/0"], "ok": true}
+{"fn": "net.InCIDR", "args": ["::ffff:10.1.2.3", "10.0.0.0/8"], "ok": false}
+{"fn": "net.InCIDR", "args": ["10.1.2.3", "::ffff:10.0.0.0/104"], "ok": false}
+{"fn": "net.InCIDR", "args": ["2001:db8::5", "2001:db8::/32"], "ok": true}
+{"fn": "net.InCIDR", "args": ["2001:db9::5", "2001:db8::/32"], "ok": false}
+{"fn": "net.InCIDR", "args": ["fe80::1%eth0", "fe80::/10"], "ok": false}
+{"fn": "net.InCIDR", "args": ["fe80::1", "fe80::/10"], "ok": true}
+{"fn": "net.InCIDR", "args": ["10.1.2.3", "bad"], "err": "netip.ParsePrefix(\"bad\"): no '/'"}
+{"fn": "net.InCIDR", "args": ["bad", "10.0.0.0/8"], "err": "ParseAddr(\"bad\"): unable to parse IP"}
+{"fn": "net.InCIDR", "args": [[10, 1, 2, 3], "10.0.0.0/8"], "ok": true}
+{"fn": "net.InCIDR", "args": ["::", "::/0"], "ok": true}
+{"fn": "net.InCIDR", "args": ["1.2.3.4", "1.2.3.5/31"], "ok": true}
+{"fn": "net.CompareIP", "args": ["1.2.3.4", "1.2.3.4"], "ok": 0}
+{"fn": "net.CompareIP", "args": ["1.2.3.4", "1.2.3.5"], "ok": -1}
+{"fn": "net.CompareIP", "args": ["1.2.3.4", "::1"], "ok": -1}
+{"fn": "net.CompareIP", "args": ["1.2.3.4", "::2"], "ok": -1}
+{"fn": "net.CompareIP", "args": ["1.2.3.4", "::ffff:1.2.3.4"], "ok": -1}
+{"fn": "net.CompareIP", "args": ["1.2.3.4", "fe80::1%a"], "ok": -1}
+{"fn": "net.CompareIP", "args": ["1.2.3.4", "fe80::1%b"], "ok": -1}
+{"fn": "net.CompareIP", "args": ["1.2.3.4", "fe80::1"], "ok": -1}
+{"fn": "net.CompareIP", "args": ["1.2.3.4", "bad"], "err": "ParseAddr(\"bad\"): unable to parse IP"}
+{"fn": "net.CompareIP", "args": ["1.2.3.5", "1.2.3.4"], "ok": 1}
+{"fn": "net.CompareIP", "args": ["1.2.3.5", "1.2.3.5"], "ok": 0}
+{"fn": "net.CompareIP", "args": ["1.2.3.5", "::1"], "ok": -1}
+{"fn": "net.CompareIP", "args": ["1.2.3.5", "::2"], "ok": -1}
+{"fn": "net.CompareIP", "args": ["1.2.3.5", "::ffff:1.2.3.4"], "ok": -1}
+{"fn": "net.CompareIP", "args": ["1.2.3.5", "fe80::1%a"], "ok": -1}
+{"fn": "net.CompareIP", "args": ["1.2.3.5", "fe80::1%b"], "ok": -1}
+{"fn": "net.CompareIP", "args": ["1.2.3.5", "fe80::1"], "ok": -1}
+{"fn": "net.CompareIP", "args": ["1.2.3.5", "bad"], "err": "ParseAddr(\"bad\"): unable to parse IP"}
+{"fn": "net.CompareIP", "args": ["::1", "1.2.3.4"], "ok": 1}
+{"fn": "net.CompareIP", "args": ["::1", "1.2.3.5"], "ok": 1}
+{"fn": "net.CompareIP", "args": ["::1", "::1"], "ok": 0}
+{"fn": "net.CompareIP", "args": ["::1", "::2"], "ok": -1}
+{"fn": "net.CompareIP", "args": ["::1", "::ffff:1.2.3.4"], "ok": -1}
+{"fn": "net.CompareIP", "args": ["::1", "fe80::1%a"], "ok": -1}
+{"fn": "net.CompareIP", "args": ["::1", "fe80::1%b"], "ok": -1}
+{"fn": "net.CompareIP", "args": ["::1", "fe80::1"], "ok": -1}
+{"fn": "net.CompareIP", "args": ["::1", "bad"], "err": "ParseAddr(\"bad\"): unable to parse IP"}
+{"fn": "net.CompareIP", "args": ["::2", "1.2.3.4"], "ok": 1}
+{"fn": "net.CompareIP", "args": ["::2", "1.2.3.5"], "ok": 1}
+{"fn": "net.CompareIP", "args": ["::2", "::1"], "ok": 1}
+{"fn": "net.CompareIP", "args": ["::2", "::2"], "ok": 0}
+{"fn": "net.CompareIP", "args": ["::2", "::ffff:1.2.3.4"], "ok": -1}
+{"fn": "net.CompareIP", "args": ["::2", "fe80::1%a"], "ok": -1}
+{"fn": "net.CompareIP", "args": ["::2", "fe80::1%b"], "ok": -1}
+{"fn": "net.CompareIP", "args": ["::2", "fe80::1"], "ok": -1}
+{"fn": "net.CompareIP", "args": ["::2", "bad"], "err": "ParseAddr(\"bad\"): unable to parse IP"}
+{"fn": "net.CompareIP", "args": ["::ffff:1.2.3.4", "1.2.3.4"], "ok": 1}
+{"fn": "net.CompareIP", "args": ["::ffff:1.2.3.4", "1.2.3.5"], "ok": 1}
+{"fn": "net.CompareIP", "args": ["::ffff:1.2.3.4", "::1"], "ok": 1}
+{"fn": "net.CompareIP", "args": ["::ffff:1.2.3.4", "::2"], "ok": 1}
+{"fn": "net.CompareIP", "args": ["::ffff:1.2.3.4", "::ffff:1.2.3.4"], "ok": 0}
+{"fn": "net.CompareIP", "args": ["::ffff:1.2.3.4", "fe80::1%a"], "ok": -1}
+{"fn": "net.CompareIP", "args": ["::ffff:1.2.3.4", "fe80::1%b"], "ok": -1}
+{"fn": "net.CompareIP", "args": ["::ffff:1.2.3.4", "fe80::1"], "ok": -1}
+{"fn": "net.CompareIP", "args": ["::ffff:1.2.3.4", "bad"], "err": "ParseAddr(\"bad\"): unable to parse IP"}
+{"fn": "net.CompareIP", "args": ["fe80::1%a", "1.2.3.4"], "ok": 1}
+{"fn": "net.CompareIP", "args": ["fe80::1%a", "1.2.3.5"], "ok": 1}
+{"fn": "net.CompareIP", "args": ["fe80::1%a", "::1"], "ok": 1}
+{"fn": "net.CompareIP", "args": ["fe80::1%a", "::2"], "ok": 1}
+{"fn": "net.CompareIP", "args": ["fe80::1%a", "::ffff:1.2.3.4"], "ok": 1}
+{"fn": "net.CompareIP", "args": ["fe80::1%a", "fe80::1%a"], "ok": 0}
+{"fn": "net.CompareIP", "args": ["fe80::1%a", "fe80::1%b"], "ok": -1}
+{"fn": "net.CompareIP", "args": ["fe80::1%a", "fe80::1"], "ok": 1}
+{"fn": "net.CompareIP", "args": ["fe80::1%a", "bad"], "err": "ParseAddr(\"bad\"): unable to parse IP"}
+{"fn": "net.CompareIP", "args": ["fe80::1%b", "1.2.3.4"], "ok": 1}
+{"fn": "net.CompareIP", "args": ["fe80::1%b", "1.2.3.5"], "ok": 1}
+{"fn": "net.CompareIP", "args": ["fe80::1%b", "::1"], "ok": 1}
+{"fn": "net.CompareIP", "args": ["fe80::1%b", "::2"], "ok": 1}
+{"fn": "net.CompareIP", "args": ["fe80::1%b", "::ffff:1.2.3.4"], "ok": 1}
+{"fn": "net.CompareIP", "args": ["fe80::1%b", "fe80::1%a"], "ok": 1}
+{"fn": "net.CompareIP", "args": ["fe80::1%b", "fe80::1%b"], "ok": 0}
+{"fn": "net.CompareIP", "args": ["fe80::1%b", "fe80::1"], "ok": 1}
+{"fn": "net.CompareIP", "args": ["fe80::1%b", "bad"], "err": "ParseAddr(\"bad\"): unable to parse IP"}
+{"fn": "net.CompareIP", "args": ["fe80::1", "1.2.3.4"], "ok": 1}
+{"fn": "net.CompareIP", "args": ["fe80::1", "1.2.3.5"], "ok": 1}
+{"fn": "net.CompareIP", "args": ["fe80::1", "::1"], "ok": 1}
+{"fn": "net.CompareIP", "args": ["fe80::1", "::2"], "ok": 1}
+{"fn": "net.CompareIP", "args": ["fe80::1", "::ffff:1.2.3.4"], "ok": 1}
+{"fn": "net.CompareIP", "args": ["fe80::1", "fe80::1%a"], "ok": -1}
+{"fn": "net.CompareIP", "args": ["fe80::1", "fe80::1%b"], "ok": -1}
+{"fn": "net.CompareIP", "args": ["fe80::1", "fe80::1"], "ok": 0}
+{"fn": "net.CompareIP", "args": ["fe80::1", "bad"], "err": "ParseAddr(\"bad\"): unable to parse IP"}
+{"fn": "net.CompareIP", "args": ["bad", "1.2.3.4"], "err": "ParseAddr(\"bad\"): unable to parse IP"}
+{"fn": "net.CompareIP", "args": ["bad", "1.2.3.5"], "err": "ParseAddr(\"bad\"): unable to parse IP"}
+{"fn": "net.CompareIP", "args": ["bad", "::1"], "err": "ParseAddr(\"bad\"): unable to parse IP"}
+{"fn": "net.CompareIP", "args": ["bad", "::2"], "err": "ParseAddr(\"bad\"): unable to parse IP"}
+{"fn": "net.CompareIP", "args": ["bad", "::ffff:1.2.3.4"], "err": "ParseAddr(\"bad\"): unable to parse IP"}
+{"fn": "net.CompareIP", "args": ["bad", "fe80::1%a"], "err": "ParseAddr(\"bad\"): unable to parse IP"}
+{"fn": "net.CompareIP", "args": ["bad", "fe80::1%b"], "err": "ParseAddr(\"bad\"): unable to parse IP"}
+{"fn": "net.CompareIP", "args": ["bad", "fe80::1"], "err": "ParseAddr(\"bad\"): unable to parse IP"}
+{"fn": "net.CompareIP", "args": ["bad", "bad"], "err": "ParseAddr(\"bad\"): unable to parse IP"}
+{"fn": "net.AddIP", "args": ["1.2.3.4", 0], "ok": "1.2.3.4"}
+{"fn": "net.AddIP", "args": ["1.2.3.4", 1], "ok": "1.2.3.5"}
+{"fn": "net.AddIP", "args": ["1.2.3.4", -1], "ok": "1.2.3.3"}
+{"fn": "net.AddIP", "args": ["1.2.3.4", 255], "ok": "1.2.4.3"}
+{"fn": "net.AddIP", "args": ["1.2.3.4", 256], "ok": "1.2.4.4"}
+{"fn": "net.AddIP", "args": ["1.2.3.4", -4], "ok": "1.2.3.0"}
+{"fn": "net.AddIP", "args": ["1.2.3.4", 4294967296], "err": "IP address arithmetic resulted in out-of-range address (overflow)"}
+{"fn": "net.AddIP", "args": ["1.2.3.4", 4294967295], "err": "IP address arithmetic resulted in out-of-range address (overflow)"}
+{"fn": "net.AddIP", "args": ["1.2.3.4", -1099511627776], "err": "IP address arithmetic resulted in out-of-range address (underflow)"}
+{"fn": "net.AddIP", "args": ["1.2.3.4", 340282366920938463463374607431768211456], "err": "IP address arithmetic resulted in out-of-range address (overflow)"}
+{"fn": "net.AddIP", "args": ["1.2.3.4", 340282366920938463463374607431768211455], "err": "IP address arithmetic resulted in out-of-range address (overflow)"}
+{"fn": "net.AddIP", "args": ["1.2.3.4", 18446744073709551623], "err": "IP address arithmetic resulted in out-of-range address (overflow)"}
+{"fn": "net.AddIP", "args": ["255.255.255.255", 0], "ok": "255.255.255.255"}
+{"fn": "net.AddIP", "args": ["255.255.255.255", 1], "err": "IP address arithmetic resulted in out-of-range address (overflow)"}
+{"fn": "net.AddIP", "args": ["255.255.255.255", -1], "ok": "255.255.255.254"}
+{"fn": "net.AddIP", "args": ["255.255.255.255", 255], "err": "IP address arithmetic resulted in out-of-range address (overflow)"}
+{"fn": "net.AddIP", "args": ["255.255.255.255", 256], "err": "IP address arithmetic resulted in out-of-range address (overflow)"}
+{"fn": "net.AddIP", "args": ["255.255.255.255", -4], "ok": "255.255.255.251"}
+{"fn": "net.AddIP", "args": ["255.255.255.255", 4294967296], "err": "IP address arithmetic resulted in out-of-range address (overflow)"}
+{"fn": "net.AddIP", "args": ["255.255.255.255", 4294967295], "err": "IP address arithmetic resulted in out-of-range address (overflow)"}
+{"fn": "net.AddIP", "args": ["255.255.255.255", -1099511627776], "err": "IP address arithmetic resulted in out-of-range address (underflow)"}
+{"fn": "net.AddIP", "args": ["255.255.255.255", 340282366920938463463374607431768211456], "err": "IP address arithmetic resulted in out-of-range address (overflow)"}
+{"fn": "net.AddIP", "args": ["255.255.255.255", 340282366920938463463374607431768211455], "err": "IP address arithmetic resulted in out-of-range address (overflow)"}
+{"fn": "net.AddIP", "args": ["255.255.255.255", 18446744073709551623], "err": "IP address arithmetic resulted in out-of-range address (overflow)"}
+{"fn": "net.AddIP", "args": ["0.0.0.0", 0], "ok": "0.0.0.0"}
+{"fn": "net.AddIP", "args": ["0.0.0.0", 1], "ok": "0.0.0.1"}
+{"fn": "net.AddIP", "args": ["0.0.0.0", -1], "err": "IP address arithmetic resulted in out-of-range address (underflow)"}
+{"fn": "net.AddIP", "args": ["0.0.0.0", 255], "ok": "0.0.0.255"}
+{"fn": "net.AddIP", "args": ["0.0.0.0", 256], "ok": "0.0.1.0"}
+{"fn": "net.AddIP", "args": ["0.0.0.0", -4], "err": "IP address arithmetic resulted in out-of-range address (underflow)"}
+{"fn": "net.AddIP", "args": ["0.0.0.0", 4294967296], "err": "IP address arithmetic resulted in out-of-range address (overflow)"}
+{"fn": "net.AddIP", "args": ["0.0.0.0", 4294967295], "ok": "255.255.255.255"}
+{"fn": "net.AddIP", "args": ["0.0.0.0", -1099511627776], "err": "IP address arithmetic resulted in out-of-range address (underflow)"}
+{"fn": "net.AddIP", "args": ["0.0.0.0", 340282366920938463463374607431768211456], "err": "IP address arithmetic resulted in out-of-range address (overflow)"}
+{"fn": "net.AddIP", "args": ["0.0.0.0", 340282366920938463463374607431768211455], "err": "IP address arithmetic resulted in out-of-range address (overflow)"}
+{"fn": "net.AddIP", "args": ["0.0.0.0", 18446744073709551623], "err": "IP address arithmetic resulted in out-of-range address (overflow)"}
+{"fn": "net.AddIP", "args": ["::", 0], "ok": "::"}
+{"fn": "net.AddIP", "args": ["::", 1], "ok": "::1"}
+{"fn": "net.AddIP", "args": ["::", -1], "err": "IP address arithmetic resulted in out-of-range address (underflow)"}
+{"fn": "net.AddIP", "args": ["::", 255], "ok": "::ff"}
+{"fn": "net.AddIP", "args": ["::", 256], "ok": "::100"}
+{"fn": "net.AddIP", "args": ["::", -4], "err": "IP address arithmetic resulted in out-of-range address (underflow)"}
+{"fn": "net.AddIP", "args": ["::", 4294967296], "ok": "::1:0:0"}
+{"fn": "net.AddIP", "args": ["::", 4294967295], "ok": "::ffff:ffff"}
+{"fn": "net.AddIP", "args": ["::", -1099511627776], "err": "IP address arithmetic resulted in out-of-range address (underflow)"}
+{"fn": "net.AddIP", "args": ["::", 340282366920938463463374607431768211456], "err": "IP address arithmetic resulted in out-of-range address (overflow)"}
+{"fn": "net.AddIP", "args": ["::", 340282366920938463463374607431768211455], "ok": "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff"}
+{"fn": "net.AddIP", "args": ["::", 18446744073709551623], "ok": "::1:0:0:0:7"}
+{"fn": "net.AddIP", "args": ["::1", 0], "ok": "::1"}
+{"fn": "net.AddIP", "args": ["::1", 1], "ok": "::2"}
+{"fn": "net.AddIP", "args": ["::1", -1], "ok": "::"}
+{"fn": "net.AddIP", "args": ["::1", 255], "ok": "::100"}
+{"fn": "net.AddIP", "args": ["::1", 256], "ok": "::101"}
+{"fn": "net.AddIP", "args": ["::1", -4], "err": "IP address arithmetic resulted in out-of-range address (underflow)"}
+{"fn": "net.AddIP", "args": ["::1", 4294967296], "ok": "::1:0:1"}
+{"fn": "net.AddIP", "args": ["::1", 4294967295], "ok": "::1:0:0"}
+{"fn": "net.AddIP", "args": ["::1", -1099511627776], "err": "IP address arithmetic resulted in out-of-range address (underflow)"}
+{"fn": "net.AddIP", "args": ["::1", 340282366920938463463374607431768211456], "err": "IP address arithmetic resulted in out-of-range address (overflow)"}
+{"fn": "net.AddIP", "args": ["::1", 340282366920938463463374607431768211455], "err": "IP address arithmetic resulted in out-of-range address (overflow)"}
+{"fn": "net.AddIP", "args": ["::1", 18446744073709551623], "ok": "::1:0:0:0:8"}
+{"fn": "net.AddIP", "args": ["ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", 0], "ok": "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff"}
+{"fn": "net.AddIP", "args": ["ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", 1], "err": "IP address arithmetic resulted in out-of-range address (overflow)"}
+{"fn": "net.AddIP", "args": ["ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", -1], "ok": "ffff:ffff:ffff:ffff:ffff:ffff:ffff:fffe"}
+{"fn": "net.AddIP", "args": ["ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", 255], "err": "IP address arithmetic resulted in out-of-range address (overflow)"}
+{"fn": "net.AddIP", "args": ["ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", 256], "err": "IP address arithmetic resulted in out-of-range address (overflow)"}
+{"fn": "net.AddIP", "args": ["ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", -4], "ok": "ffff:ffff:ffff:ffff:ffff:ffff:ffff:fffb"}
+{"fn": "net.AddIP", "args": ["ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", 4294967296], "err": "IP address arithmetic resulted in out-of-range address (overflow)"}
+{"fn": "net.AddIP", "args": ["ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", 4294967295], "err": "IP address arithmetic resulted in out-of-range address (overflow)"}
+{"fn": "net.AddIP", "args": ["ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", -1099511627776], "ok": "ffff:ffff:ffff:ffff:ffff:feff:ffff:ffff"}
+{"fn": "net.AddIP", "args": ["ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", 340282366920938463463374607431768211456], "err": "IP address arithmetic resulted in out-of-range address (overflow)"}
+{"fn": "net.AddIP", "args": ["ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", 340282366920938463463374607431768211455], "err": "IP address arithmetic resulted in out-of-range address (overflow)"}
+{"fn": "net.AddIP", "args": ["ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", 18446744073709551623], "err": "IP address arithmetic resulted in out-of-range address (overflow)"}
+{"fn": "net.AddIP", "args": ["::ffff:1.2.3.4", 0], "ok": "::ffff:1.2.3.4"}
+{"fn": "net.AddIP", "args": ["::ffff:1.2.3.4", 1], "ok": "::ffff:1.2.3.5"}
+{"fn": "net.AddIP", "args": ["::ffff:1.2.3.4", -1], "ok": "::ffff:1.2.3.3"}
+{"fn": "net.AddIP", "args": ["::ffff:1.2.3.4", 255], "ok": "::ffff:1.2.4.3"}
+{"fn": "net.AddIP", "args": ["::ffff:1.2.3.4", 256], "ok": "::ffff:1.2.4.4"}
+{"fn": "net.AddIP", "args": ["::ffff:1.2.3.4", -4], "ok": "::ffff:1.2.3.0"}
+{"fn": "net.AddIP", "args": ["::ffff:1.2.3.4", 4294967296], "ok": "::1:0:102:304"}
+{"fn": "net.AddIP", "args": ["::ffff:1.2.3.4", 4294967295], "ok": "::1:0:102:303"}
+{"fn": "net.AddIP", "args": ["::ffff:1.2.3.4", -1099511627776], "ok": "::feff:102:304"}
+{"fn": "net.AddIP", "args": ["::ffff:1.2.3.4", 340282366920938463463374607431768211456], "err": "IP address arithmetic resulted in out-of-range address (overflow)"}
+{"fn": "net.AddIP", "args": ["::ffff:1.2.3.4", 340282366920938463463374607431768211455], "err": "IP address arithmetic resulted in out-of-range address (overflow)"}
+{"fn": "net.AddIP", "args": ["::ffff:1.2.3.4", 18446744073709551623], "ok": "::1:0:ffff:102:30b"}
+{"fn": "net.AddIP", "args": ["fe80::1%eth0", 0], "ok": "fe80::1"}
+{"fn": "net.AddIP", "args": ["fe80::1%eth0", 1], "ok": "fe80::2"}
+{"fn": "net.AddIP", "args": ["fe80::1%eth0", -1], "ok": "fe80::"}
+{"fn": "net.AddIP", "args": ["fe80::1%eth0", 255], "ok": "fe80::100"}
+{"fn": "net.AddIP", "args": ["fe80::1%eth0", 256], "ok": "fe80::101"}
+{"fn": "net.AddIP", "args": ["fe80::1%eth0", -4], "ok": "fe7f:ffff:ffff:ffff:ffff:ffff:ffff:fffd"}
+{"fn": "net.AddIP", "args": ["fe80::1%eth0", 4294967296], "ok": "fe80::1:0:1"}
+{"fn": "net.AddIP", "args": ["fe80::1%eth0", 4294967295], "ok": "fe80::1:0:0"}
+{"fn": "net.AddIP", "args": ["fe80::1%eth0", -1099511627776], "ok": "fe7f:ffff:ffff:ffff:ffff:ff00:0:1"}
+{"fn": "net.AddIP", "args": ["fe80::1%eth0", 340282366920938463463374607431768211456], "err": "IP address arithmetic resulted in out-of-range address (overflow)"}
+{"fn": "net.AddIP", "args": ["fe80::1%eth0", 340282366920938463463374607431768211455], "err": "IP address arithmetic resulted in out-of-range address (overflow)"}
+{"fn": "net.AddIP", "args": ["fe80::1%eth0", 18446744073709551623], "ok": "fe80:0:0:1::8"}
+{"fn": "net.AddIP", "args": ["10.1.2.3/8", 0], "ok": "10.1.2.3/8"}
+{"fn": "net.AddIP", "args": ["10.1.2.3/8", 1], "ok": "10.1.2.4/8"}
+{"fn": "net.AddIP", "args": ["10.1.2.3/8", -1], "ok": "10.1.2.2/8"}
+{"fn": "net.AddIP", "args": ["10.1.2.3/8", 255], "ok": "10.1.3.2/8"}
+{"fn": "net.AddIP", "args": ["10.1.2.3/8", 256], "ok": "10.1.3.3/8"}
+{"fn": "net.AddIP", "args": ["10.1.2.3/8", -4], "ok": "10.1.1.255/8"}
+{"fn": "net.AddIP", "args": ["10.1.2.3/8", 4294967296], "err": "IP address arithmetic resulted in out-of-range address (overflow)"}
+{"fn": "net.AddIP", "args": ["10.1.2.3/8", 4294967295], "err": "IP address arithmetic resulted in out-of-range address (overflow)"}
+{"fn": "net.AddIP", "args": ["10.1.2.3/8", -1099511627776], "err": "IP address arithmetic resulted in out-of-range address (underflow)"}
+{"fn": "net.AddIP", "args": ["10.1.2.3/8", 340282366920938463463374607431768211456], "err": "IP address arithmetic resulted in out-of-range address (overflow)"}
+{"fn": "net.AddIP", "args": ["10.1.2.3/8", 340282366920938463463374607431768211455], "err": "IP address arithmetic resulted in out-of-range address (overflow)"}
+{"fn": "net.AddIP", "args": ["10.1.2.3/8", 18446744073709551623], "err": "IP address arithmetic resulted in out-of-range address (overflow)"}
+{"fn": "net.AddIP", "args": ["2001:db8::/32", 0], "ok": "2001:db8::/32"}
+{"fn": "net.AddIP", "args": ["2001:db8::/32", 1], "ok": "2001:db8::1/32"}
+{"fn": "net.AddIP", "args": ["2001:db8::/32", -1], "ok": "2001:db7:ffff:ffff:ffff:ffff:ffff:ffff/32"}
+{"fn": "net.AddIP", "args": ["2001:db8::/32", 255], "ok": "2001:db8::ff/32"}
+{"fn": "net.AddIP", "args": ["2001:db8::/32", 256], "ok": "2001:db8::100/32"}
+{"fn": "net.AddIP", "args": ["2001:db8::/32", -4], "ok": "2001:db7:ffff:ffff:ffff:ffff:ffff:fffc/32"}
+{"fn": "net.AddIP", "args": ["2001:db8::/32", 4294967296], "ok": "2001:db8::1:0:0/32"}
+{"fn": "net.AddIP", "args": ["2001:db8::/32", 4294967295], "ok": "2001:db8::ffff:ffff/32"}
+{"fn": "net.AddIP", "args": ["2001:db8::/32", -1099511627776], "ok": "2001:db7:ffff:ffff:ffff:ff00::/32"}
+{"fn": "net.AddIP", "args": ["2001:db8::/32", 340282366920938463463374607431768211456], "err": "IP address arithmetic resulted in out-of-range address (overflow)"}
+{"fn": "net.AddIP", "args": ["2001:db8::/32", 340282366920938463463374607431768211455], "err": "IP address arithmetic resulted in out-of-range address (overflow)"}
+{"fn": "net.AddIP", "args": ["2001:db8::/32", 18446744073709551623], "ok": "2001:db8:0:1::7/32"}
+{"fn": "net.AddIP", "args": ["1.2.3.4/32", 0], "ok": "1.2.3.4/32"}
+{"fn": "net.AddIP", "args": ["1.2.3.4/32", 1], "ok": "1.2.3.5/32"}
+{"fn": "net.AddIP", "args": ["1.2.3.4/32", -1], "ok": "1.2.3.3/32"}
+{"fn": "net.AddIP", "args": ["1.2.3.4/32", 255], "ok": "1.2.4.3/32"}
+{"fn": "net.AddIP", "args": ["1.2.3.4/32", 256], "ok": "1.2.4.4/32"}
+{"fn": "net.AddIP", "args": ["1.2.3.4/32", -4], "ok": "1.2.3.0/32"}
+{"fn": "net.AddIP", "args": ["1.2.3.4/32", 4294967296], "err": "IP address arithmetic resulted in out-of-range address (overflow)"}
+{"fn": "net.AddIP", "args": ["1.2.3.4/32", 4294967295], "err": "IP address arithmetic resulted in out-of-range address (overflow)"}
+{"fn": "net.AddIP", "args": ["1.2.3.4/32", -1099511627776], "err": "IP address arithmetic resulted in out-of-range address (underflow)"}
+{"fn": "net.AddIP", "args": ["1.2.3.4/32", 340282366920938463463374607431768211456], "err": "IP address arithmetic resulted in out-of-range address (overflow)"}
+{"fn": "net.AddIP", "args": ["1.2.3.4/32", 340282366920938463463374607431768211455], "err": "IP address arithmetic resulted in out-of-range address (overflow)"}
+{"fn": "net.AddIP", "args": ["1.2.3.4/32", 18446744073709551623], "err": "IP address arithmetic resulted in out-of-range address (overflow)"}
+{"fn": "net.AddIP", "args": [[1, 2, 3, 4], 0], "ok": "1.2.3.4"}
+{"fn": "net.AddIP", "args": [[1, 2, 3, 4], 1], "ok": "1.2.3.5"}
+{"fn": "net.AddIP", "args": [[1, 2, 3, 4], -1], "ok": "1.2.3.3"}
+{"fn": "net.AddIP", "args": [[1, 2, 3, 4], 255], "ok": "1.2.4.3"}
+{"fn": "net.AddIP", "args": [[1, 2, 3, 4], 256], "ok": "1.2.4.4"}
+{"fn": "net.AddIP", "args": [[1, 2, 3, 4], -4], "ok": "1.2.3.0"}
+{"fn": "net.AddIP", "args": [[1, 2, 3, 4], 4294967296], "err": "IP address arithmetic resulted in out-of-range address (overflow)"}
+{"fn": "net.AddIP", "args": [[1, 2, 3, 4], 4294967295], "err": "IP address arithmetic resulted in out-of-range address (overflow)"}
+{"fn": "net.AddIP", "args": [[1, 2, 3, 4], -1099511627776], "err": "IP address arithmetic resulted in out-of-range address (underflow)"}
+{"fn": "net.AddIP", "args": [[1, 2, 3, 4], 340282366920938463463374607431768211456], "err": "IP address arithmetic resulted in out-of-range address (overflow)"}
+{"fn": "net.AddIP", "args": [[1, 2, 3, 4], 340282366920938463463374607431768211455], "err": "IP address arithmetic resulted in out-of-range address (overflow)"}
+{"fn": "net.AddIP", "args": [[1, 2, 3, 4], 18446744073709551623], "err": "IP address arithmetic resulted in out-of-range address (overflow)"}
+{"fn": "net.AddIP", "args": ["bad", 0], "err": "ParseAddr(\"bad\"): unable to parse IP"}
+{"fn": "net.AddIP", "args": ["bad", 1], "err": "ParseAddr(\"bad\"): unable to parse IP"}
+{"fn": "net.AddIP", "args": ["bad", -1], "err": "ParseAddr(\"bad\"): unable to parse IP"}
+{"fn": "net.AddIP", "args": ["bad", 255], "err": "ParseAddr(\"bad\"): unable to parse IP"}
+{"fn": "net.AddIP", "args": ["bad", 256], "err": "ParseAddr(\"bad\"): unable to parse IP"}
+{"fn": "net.AddIP", "args": ["bad", -4], "err": "ParseAddr(\"bad\"): unable to parse IP"}
+{"fn": "net.AddIP", "args": ["bad", 4294967296], "err": "ParseAddr(\"bad\"): unable to parse IP"}
+{"fn": "net.AddIP", "args": ["bad", 4294967295], "err": "ParseAddr(\"bad\"): unable to parse IP"}
+{"fn": "net.AddIP", "args": ["bad", -1099511627776], "err": "ParseAddr(\"bad\"): unable to parse IP"}
+{"fn": "net.AddIP", "args": ["bad", 340282366920938463463374607431768211456], "err": "ParseAddr(\"bad\"): unable to parse IP"}
+{"fn": "net.AddIP", "args": ["bad", 340282366920938463463374607431768211455], "err": "ParseAddr(\"bad\"): unable to parse IP"}
+{"fn": "net.AddIP", "args": ["bad", 18446744073709551623], "err": "ParseAddr(\"bad\"): unable to parse IP"}
+{"fn": "net.AddIP", "args": ["::ffff:255.255.255.255", 0], "ok": "::ffff:255.255.255.255"}
+{"fn": "net.AddIP", "args": ["::ffff:255.255.255.255", 1], "ok": "::1:0:0:0"}
+{"fn": "net.AddIP", "args": ["::ffff:255.255.255.255", -1], "ok": "::ffff:255.255.255.254"}
+{"fn": "net.AddIP", "args": ["::ffff:255.255.255.255", 255], "ok": "::1:0:0:fe"}
+{"fn": "net.AddIP", "args": ["::ffff:255.255.255.255", 256], "ok": "::1:0:0:ff"}
+{"fn": "net.AddIP", "args": ["::ffff:255.255.255.255", -4], "ok": "::ffff:255.255.255.251"}
+{"fn": "net.AddIP", "args": ["::ffff:255.255.255.255", 4294967296], "ok": "::1:0:ffff:ffff"}
+{"fn": "net.AddIP", "args": ["::ffff:255.255.255.255", 4294967295], "ok": "::1:0:ffff:fffe"}
+{"fn": "net.AddIP", "args": ["::ffff:255.255.255.255", -1099511627776], "ok": "::feff:ffff:ffff"}
+{"fn": "net.AddIP", "args": ["::ffff:255.255.255.255", 340282366920938463463374607431768211456], "err": "IP address arithmetic resulted in out-of-range address (overflow)"}
+{"fn": "net.AddIP", "args": ["::ffff:255.255.255.255", 340282366920938463463374607431768211455], "err": "IP address arithmetic resulted in out-of-range address (overflow)"}
+{"fn": "net.AddIP", "args": ["::ffff:255.255.255.255", 18446744073709551623], "ok": "::1:1:0:0:6"}
+{"fn": "net.AddIPCIDR", "args": ["10.0.0.0/8", 0], "ok": "10.0.0.0/8"}
+{"fn": "net.AddIPCIDR", "args": ["10.0.0.0/8", 1], "ok": "11.0.0.0/8"}
+{"fn": "net.AddIPCIDR", "args": ["10.0.0.0/8", -1], "ok": "9.0.0.0/8"}
+{"fn": "net.AddIPCIDR", "args": ["10.0.0.0/8", 2], "ok": "12.0.0.0/8"}
+{"fn": "net.AddIPCIDR", "args": ["10.0.0.0/8", 245], "ok": "255.0.0.0/8"}
+{"fn": "net.AddIPCIDR", "args": ["10.0.0.0/8", 246], "err": "IP address arithmetic resulted in out-of-range address (overflow)"}
+{"fn": "net.AddIPCIDR", "args": ["10.0.0.0/8", 16777216], "err": "IP address arithmetic resulted in out-of-range address (overflow)"}
+{"fn": "net.AddIPCIDR", "args": ["10.0.0.0/8", -11], "err": "IP address arithmetic resulted in out-of-range address (underflow)"}
+{"fn": "net.AddIPCIDR", "args": ["10.0.0.0/8", 18446744073709551616], "err": "IP address arithmetic resulted in out-of-range address (overflow)"}
+{"fn": "net.AddIPCIDR", "args": ["10.1.2.3/8", 0], "ok": "10.1.2.3/8"}
+{"fn": "net.AddIPCIDR", "args": ["10.1.2.3/8", 1], "ok": "11.1.2.3/8"}
+{"fn": "net.AddIPCIDR", "args": ["10.1.2.3/8", -1], "ok": "9.1.2.3/8"}
+{"fn": "net.AddIPCIDR", "args": ["10.1.2.3/8", 2], "ok": "12.1.2.3/8"}
+{"fn": "net.AddIPCIDR", "args": ["10.1.2.3/8", 245], "ok": "255.1.2.3/8"}
+{"fn": "net.AddIPCIDR", "args": ["10.1.2.3/8", 246], "err": "IP address arithmetic resulted in out-of-range address (overflow)"}
+{"fn": "net.AddIPCIDR", "args": ["10.1.2.3/8", 16777216], "err": "IP address arithmetic resulted in out-of-range address (overflow)"}
+{"fn": "net.AddIPCIDR", "args": ["10.1.2.3/8", -11], "err": "IP address arithmetic resulted in out-of-range address (underflow)"}
+{"fn": "net.AddIPCIDR", "args": ["10.1.2.3/8", 18446744073709551616], "err": "IP address arithmetic resulted in out-of-range address (overflow)"}
+{"fn": "net.AddIPCIDR", "args": ["10.0.0.0/32", 0], "ok": "10.0.0.0/32"}
+{"fn": "net.AddIPCIDR", "args": ["10.0.0.0/32", 1], "ok": "10.0.0.1/32"}
+{"fn": "net.AddIPCIDR", "args": ["10.0.0.0/32", -1], "ok": "9.255.255.255/32"}
+{"fn": "net.AddIPCIDR", "args": ["10.0.0.0/32", 2], "ok": "10.0.0.2/32"}
+{"fn": "net.AddIPCIDR", "args": ["10.0.0.0/32", 245], "ok": "10.0.0.245/32"}
+{"fn": "net.AddIPCIDR", "args": ["10.0.0.0/32", 246], "ok": "10.0.0.246/32"}
+{"fn": "net.AddIPCIDR", "args": ["10.0.0.0/32", 16777216], "ok": "11.0.0.0/32"}
+{"fn": "net.AddIPCIDR", "args": ["10.0.0.0/32", -11], "ok": "9.255.255.245/32"}
+{"fn": "net.AddIPCIDR", "args": ["10.0.0.0/32", 18446744073709551616], "err": "IP address arithmetic resulted in out-of-range address (overflow)"}
+{"fn": "net.AddIPCIDR", "args": ["0.0.0.0/0", 0], "ok": "0.0.0.0/0"}
+{"fn": "net.AddIPCIDR", "args": ["0.0.0.0/0", 1], "err": "IP address arithmetic resulted in out-of-range address (overflow)"}
+{"fn": "net.AddIPCIDR", "args": ["0.0.0.0/0", -1], "err": "IP address arithmetic resulted in out-of-range address (underflow)"}
+{"fn": "net.AddIPCIDR", "args": ["0.0.0.0/0", 2], "err": "IP address arithmetic resulted in out-of-range address (overflow)"}
+{"fn": "net.AddIPCIDR", "args": ["0.0.0.0/0", 245], "err": "IP address arithmetic resulted in out-of-range address (overflow)"}
+{"fn": "net.AddIPCIDR", "args": ["0.0.0.0/0", 246], "err": "IP address arithmetic resulted in out-of-range address (overflow)"}
+{"fn": "net.AddIPCIDR", "args": ["0.0.0.0/0", 16777216], "err": "IP address arithmetic resulted in out-of-range address (overflow)"}
+{"fn": "net.AddIPCIDR", "args": ["0.0.0.0/0", -11], "err": "IP address arithmetic resulted in out-of-range address (underflow)"}
+{"fn": "net.AddIPCIDR", "args": ["0.0.0.0/0", 18446744073709551616], "err": "IP address arithmetic resulted in out-of-range address (overflow)"}
+{"fn": "net.AddIPCIDR", "args": ["192.168.0.0/24", 0], "ok": "192.168.0.0/24"}
+{"fn": "net.AddIPCIDR", "args": ["192.168.0.0/24", 1], "ok": "192.168.1.0/24"}
+{"fn": "net.AddIPCIDR", "args": ["192.168.0.0/24", -1], "ok": "192.167.255.0/24"}
+{"fn": "net.AddIPCIDR", "args": ["192.168.0.0/24", 2], "ok": "192.168.2.0/24"}
+{"fn": "net.AddIPCIDR", "args": ["192.168.0.0/24", 245], "ok": "192.168.245.0/24"}
+{"fn": "net.AddIPCIDR", "args": ["192.168.0.0/24", 246], "ok": "192.168.246.0/24"}
+{"fn": "net.AddIPCIDR", "args": ["192.168.0.0/24", 16777216], "err": "IP address arithmetic resulted in out-of-range address (overflow)"}
+{"fn": "net.AddIPCIDR", "args": ["192.168.0.0/24", -11], "ok": "192.167.245.0/24"}
+{"fn": "net.AddIPCIDR", "args": ["192.168.0.0/24", 18446744073709551616], "err": "IP address arithmetic resulted in out-of-range address (overflow)"}
+{"fn": "net.AddIPCIDR", "args": ["2001:db8::/32", 0], "ok": "2001:db8::/32"}
+{"fn": "net.AddIPCIDR", "args": ["2001:db8::/32", 1], "ok": "2001:db9::/32"}
+{"fn": "net.AddIPCIDR", "args": ["2001:db8::/32", -1], "ok": "2001:db7::/32"}
+{"fn": "net.AddIPCIDR", "args": ["2001:db8::/32", 2], "ok": "2001:dba::/32"}
+{"fn": "net.AddIPCIDR", "args": ["2001:db8::/32", 245], "ok": "2001:ead::/32"}
+{"fn": "net.AddIPCIDR", "args": ["2001:db8::/32", 246], "ok": "2001:eae::/32"}
+{"fn": "net.AddIPCIDR", "args": ["2001:db8::/32", 16777216], "ok": "2101:db8::/32"}
+{"fn": "net.AddIPCIDR", "args": ["2001:db8::/32", -11], "ok": "2001:dad::/32"}
+{"fn": "net.AddIPCIDR", "args": ["2001:db8::/32", 18446744073709551616], "err": "IP address arithmetic resulted in out-of-range address (overflow)"}
+{"fn": "net.AddIPCIDR", "args": ["::/0", 0], "ok": "::/0"}
+{"fn": "net.AddIPCIDR", "args": ["::/0", 1], "err": "IP address arithmetic resulted in out-of-range address (overflow)"}
+{"fn": "net.AddIPCIDR", "args": ["::/0", -1], "err": "IP address arithmetic resulted in out-of-range address (underflow)"}
+{"fn": "net.AddIPCIDR", "args": ["::/0", 2], "err": "IP address arithmetic resulted in out-of-range address (overflow)"}
+{"fn": "net.AddIPCIDR", "args": ["::/0", 245], "err": "IP address arithmetic resulted in out-of-range address (overflow)"}
+{"fn": "net.AddIPCIDR", "args": ["::/0", 246], "err": "IP address arithmetic resulted in out-of-range address (overflow)"}
+{"fn": "net.AddIPCIDR", "args": ["::/0", 16777216], "err": "IP address arithmetic resulted in out-of-range address (overflow)"}
+{"fn": "net.AddIPCIDR", "args": ["::/0", -11], "err": "IP address arithmetic resulted in out-of-range address (underflow)"}
+{"fn": "net.AddIPCIDR", "args": ["::/0", 18446744073709551616], "err": "IP address arithmetic resulted in out-of-range address (overflow)"}
+{"fn": "net.AddIPCIDR", "args": ["::ffff:10.0.0.0/104", 0], "ok": "::ffff:10.0.0.0/104"}
+{"fn": "net.AddIPCIDR", "args": ["::ffff:10.0.0.0/104", 1], "ok": "::ffff:11.0.0.0/104"}
+{"fn": "net.AddIPCIDR", "args": ["::ffff:10.0.0.0/104", -1], "ok": "::ffff:9.0.0.0/104"}
+{"fn": "net.AddIPCIDR", "args": ["::ffff:10.0.0.0/104", 2], "ok": "::ffff:12.0.0.0/104"}
+{"fn": "net.AddIPCIDR", "args": ["::ffff:10.0.0.0/104", 245], "ok": "::ffff:255.0.0.0/104"}
+{"fn": "net.AddIPCIDR", "args": ["::ffff:10.0.0.0/104", 246], "ok": "::1:0:0:0/104"}
+{"fn": "net.AddIPCIDR", "args": ["::ffff:10.0.0.0/104", 16777216], "ok": "::1:ffff:a00:0/104"}
+{"fn": "net.AddIPCIDR", "args": ["::ffff:10.0.0.0/104", -11], "ok": "::fffe:ff00:0/104"}
+{"fn": "net.AddIPCIDR", "args": ["::ffff:10.0.0.0/104", 18446744073709551616], "ok": "::100:0:0:ffff:a00:0/104"}
+{"fn": "net.AddIPCIDR", "args": ["1.2.3.4", 0], "err": "netip.ParsePrefix(\"1.2.3.4\"): no '/'"}
+{"fn": "net.AddIPCIDR", "args": ["1.2.3.4", 1], "err": "netip.ParsePrefix(\"1.2.3.4\"): no '/'"}
+{"fn": "net.AddIPCIDR", "args": ["1.2.3.4", -1], "err": "netip.ParsePrefix(\"1.2.3.4\"): no '/'"}
+{"fn": "net.AddIPCIDR", "args": ["1.2.3.4", 2], "err": "netip.ParsePrefix(\"1.2.3.4\"): no '/'"}
+{"fn": "net.AddIPCIDR", "args": ["1.2.3.4", 245], "err": "netip.ParsePrefix(\"1.2.3.4\"): no '/'"}
+{"fn": "net.AddIPCIDR", "args": ["1.2.3.4", 246], "err": "netip.ParsePrefix(\"1.2.3.4\"): no '/'"}
+{"fn": "net.AddIPCIDR", "args": ["1.2.3.4", 16777216], "err": "netip.ParsePrefix(\"1.2.3.4\"): no '/'"}
+{"fn": "net.AddIPCIDR", "args": ["1.2.3.4", -11], "err": "netip.ParsePrefix(\"1.2.3.4\"): no '/'"}
+{"fn": "net.AddIPCIDR", "args": ["1.2.3.4", 18446744073709551616], "err": "netip.ParsePrefix(\"1.2.3.4\"): no '/'"}
+{"fn": "net.AddIPCIDR", "args": ["fe80::/64", 0], "ok": "fe80::/64"}
+{"fn": "net.AddIPCIDR", "args": ["fe80::/64", 1], "ok": "fe80:0:0:1::/64"}
+{"fn": "net.AddIPCIDR", "args": ["fe80::/64", -1], "ok": "fe7f:ffff:ffff:ffff::/64"}
+{"fn": "net.AddIPCIDR", "args": ["fe80::/64", 2], "ok": "fe80:0:0:2::/64"}
+{"fn": "net.AddIPCIDR", "args": ["fe80::/64", 245], "ok": "fe80:0:0:f5::/64"}
+{"fn": "net.AddIPCIDR", "args": ["fe80::/64", 246], "ok": "fe80:0:0:f6::/64"}
+{"fn": "net.AddIPCIDR", "args": ["fe80::/64", 16777216], "ok": "fe80:0:100::/64"}
+{"fn": "net.AddIPCIDR", "args": ["fe80::/64", -11], "ok": "fe7f:ffff:ffff:fff5::/64"}
+{"fn": "net.AddIPCIDR", "args": ["fe80::/64", 18446744073709551616], "err": "IP address arithmetic resulted in out-of-range address (overflow)"}
+{"fn": "net.SplitHostPort", "args": ["host:80"], "ok": ["host", "80"]}
+{"fn": "net.SplitHostPort", "args": ["host:"], "ok": ["host", ""]}
+{"fn": "net.SplitHostPort", "args": [":80"], "ok": ["", "80"]}
+{"fn": "net.SplitHostPort", "args": ["[::1]:80"], "ok": ["::1", "80"]}
+{"fn": "net.SplitHostPort", "args": ["[::1]"], "err": "address [::1]: missing port in address"}
+{"fn": "net.SplitHostPort", "args": ["::1"], "err": "address ::1: too many colons in address"}
+{"fn": "net.SplitHostPort", "args": ["host"], "err": "address host: missing port in address"}
+{"fn": "net.SplitHostPort", "args": ["[host]:80"], "ok": ["host", "80"]}
+{"fn": "net.SplitHostPort", "args": ["[a:b]:c:d"], "err": "address [a:b]:c:d: too many colons in address"}
+{"fn": "net.SplitHostPort", "args": ["[a]b:80"], "err": "address [a]b:80: missing port in address"}
+{"fn": "net.SplitHostPort", "args": ["a]:80"], "err": "address a]:80: unexpected ']' in address"}
+{"fn": "net.SplitHostPort", "args": ["[a:80"], "err": "address [a:80: missing ']' in address"}
+{"fn": "net.SplitHostPort", "args": ["a[b:80"], "err": "address a[b:80: unexpected '[' in address"}
+{"fn": "net.SplitHostPort", "args": ["[a]]:80"], "err": "address [a]]:80: missing port in address"}
+{"fn": "net.SplitHostPort", "args": ["[[a]:80"], "err": "address [[a]:80: unexpected '[' in address"}
+{"fn": "net.SplitHostPort", "args": ["h:p:q"], "err": "address h:p:q: too many colons in address"}
+{"fn": "net.SplitHostPort", "args": ["[::1%eth0]:443"], "ok": ["::1%eth0", "443"]}
+{"fn": "net.SplitHostPort", "args": [""], "err": "missing port in address"}
+{"fn": "net.SplitHostPort", "args": [":"], "ok": ["", ""]}
+{"fn": "net.SplitHostPort", "args": ["[]:"], "ok": ["", ""]}
+{"fn": "net.JoinHostPort", "args": ["host", "80"], "ok": "host:80"}
+{"fn": "net.JoinHostPort", "args": ["::1", "80"], "ok": "[::1]:80"}
+{"fn": "net.JoinHostPort", "args": ["host", 80], "ok": "host:80"}
+{"fn": "net.JoinHostPort", "args": ["h", -1], "ok": "h:-1"}
+{"fn": "net.JoinHostPort", "args": [[1, 2, 3, 4], 8080], "ok": "1.2.3.4:8080"}
+{"fn": "net.JoinHostPort", "args": [[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1], "x"], "ok": "[::1]:x"}
+{"fn": "net.JoinHostPort", "args": [{"b": "68"}, {"b": "70"}], "ok": "h:p"}
+{"fn": "net.JoinHostPort", "args": ["", ""], "ok": ":"}
+{"fn": "net.JoinHostPort", "args": [[1, 2, 3], 1], "err": "invalid host [1, 2, 3]"}
+{"fn": "net.JoinHostPort", "args": ["fe80::1%z", ""], "ok": "[fe80::1%z]:"}
+{"fn": "net.FQDN", "args": ["example.com"], "ok": true}
+{"fn": "net.FQDN", "args": ["example.com."], "ok": true}
+{"fn": "net.FQDN", "args": ["example.com.."], "ok": false}
+{"fn": "net.FQDN", "args": ["."], "ok": false}
+{"fn": "net.FQDN", "args": [""], "ok": false}
+{"fn": "net.FQDN", "args": [".."], "ok": false}
+{"fn": "net.FQDN", "args": ["a"], "ok": true}
+{"fn": "net.FQDN", "args": ["a.b"], "ok": true}
+{"fn": "net.FQDN", "args": ["-a.com"], "ok": false}
+{"fn": "net.FQDN", "args": ["a-.com"], "ok": false}
+{"fn": "net.FQDN", "args": ["a--b.com"], "ok": true}
+{"fn": "net.FQDN", "args": ["ab--c.com"], "ok": false}
+{"fn": "net.FQDN", "args": ["xn--bcher-kva.ch"], "ok": true}
+{"fn": "net.FQDN", "args": ["XN--BCHER-KVA.CH"], "ok": true}
+{"fn": "net.FQDN", "args": ["xn--bcher-kva-.ch"], "ok": false}
+{"fn": "net.FQDN", "args": ["xn--.com"], "ok": false}
+{"fn": "net.FQDN", "args": ["xn--abc"], "ok": false}
+{"fn": "net.FQDN", "args": ["xn--abc-"], "ok": false}
+{"fn": "net.FQDN", "args": ["xn---abc"], "ok": false}
+{"fn": "net.FQDN", "args": ["xn--zz"], "ok": false}
+{"fn": "net.FQDN", "args": ["Example.COM"], "ok": true}
+{"fn": "net.FQDN", "args": ["a_b.com"], "ok": false}
+{"fn": "net.FQDN", "args": ["a b.com"], "ok": false}
+{"fn": "net.FQDN", "args": ["a!b"], "ok": false}
+{"fn": "net.FQDN", "args": ["123.com"], "ok": true}
+{"fn": "net.FQDN", "args": ["1.2.3.4"], "ok": true}
+{"fn": "net.FQDN", "args": ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.com"], "ok": true}
+{"fn": "net.FQDN", "args": ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.com"], "ok": false}
+{"fn": "net.FQDN", "args": ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"], "ok": true}
+{"fn": "net.FQDN", "args": ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"], "ok": false}
+{"fn": "net.FQDN", "args": ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa."], "ok": true}
+{"fn": "net.FQDN", "args": ["bücher.ch"], "ok": false}
+{"fn": "net.FQDN", "args": ["a.-b"], "ok": false}
+{"fn": "net.FQDN", "args": ["a..b"], "ok": false}
+{"fn": "net.FQDN", "args": [".a"], "ok": false}
+{"fn": "net.FQDN", "args": ["xn--mnchen-3ya.de"], "ok": true}
+{"fn": "net.FQDN", "args": ["xn--n3h.com"], "ok": true}
+{"fn": "net.FQDN", "args": ["xn--ls8h.la"], "ok": true}
+{"fn": "net.FQDN", "args": ["xn--a.com"], "ok": false}
+{"fn": "net.FQDN", "args": ["xn--ab--c.com"], "ok": false}
+{"fn": "net.FQDN", "args": ["xn--4ca.com"], "ok": true}
+{"fn": "net.FQDN", "args": ["xn--tda.com"], "ok": true}
+{"fn": "net.FQDN", "args": ["xn--0ca.com"], "ok": true}
+{"fn": "net.FQDN", "args": ["xn--8ca.com"], "ok": true}
+{"fn": "net.FQDN", "args": ["xn--1ug.com"], "ok": false}
+{"fn": "net.FQDN", "args": ["xn--wgv71a119e.jp"], "ok": true}
+{"fn": "net.FQDN", "args": ["xn--a-ecp.ru"], "ok": false}
+{"fn": "net.FQDN", "args": ["zz--x.com"], "ok": false}
+{"fn": "net.FQDN", "args": ["xn--bcher-kva.xn--bcher-kva"], "ok": true}
+{"fn": "net.FQDN", "args": ["xn--ex-8tb.com"], "ok": false}
+{"fn": "net.FQDN", "args": ["xn--a-wbb.com"], "ok": false}
+{"fn": "net.FQDN", "args": ["xn--11b2ezcs70k.in"], "ok": true}
+{"fn": "net.FQDN", "args": ["xn--ab-j1t.com"], "ok": false}
+{"fn": "net.FQDN", "args": ["xn--a-pib.com"], "ok": false}
+{"fn": "net.FQDN", "args": ["xn--9ca68h.com"], "ok": true}
+{"fn": "net.FQDN", "args": ["xn--aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-xbb.com"], "ok": false}
+{"fn": "net.URL", "args": ["http://example.com"], "ok": true}
+{"fn": "net.AbsURL", "args": ["http://example.com"], "ok": true}
+{"fn": "net.URL", "args": ["https://user:pass@host:8080/p/a/t/h?query=string#hash"], "ok": true}
+{"fn": "net.AbsURL", "args": ["https://user:pass@host:8080/p/a/t/h?query=string#hash"], "ok": true}
+{"fn": "net.URL", "args": ["/relative/path"], "ok": true}
+{"fn": "net.AbsURL", "args": ["/relative/path"], "err": "URL is not absolute"}
+{"fn": "net.URL", "args": ["relative"], "ok": true}
+{"fn": "net.AbsURL", "args": ["relative"], "err": "URL is not absolute"}
+{"fn": "net.URL", "args": [""], "ok": true}
+{"fn": "net.AbsURL", "args": [""], "err": "URL is not absolute"}
+{"fn": "net.URL", "args": ["*"], "ok": true}
+{"fn": "net.AbsURL", "args": ["*"], "err": "URL is not absolute"}
+{"fn": "net.URL", "args": ["mailto:x@y.z"], "ok": true}
+{"fn": "net.AbsURL", "args": ["mailto:x@y.z"], "ok": true}
+{"fn": "net.URL", "args": ["http://[::1]:80/"], "ok": true}
+{"fn": "net.AbsURL", "args": ["http://[::1]:80/"], "ok": true}
+{"fn": "net.URL", "args": ["http://[::1%25eth0]/"], "ok": true}
+{"fn": "net.AbsURL", "args": ["http://[::1%25eth0]/"], "ok": true}
+{"fn": "net.URL", "args": ["http://[fe80::1%25en0]:8080/"], "ok": true}
+{"fn": "net.AbsURL", "args": ["http://[fe80::1%25en0]:8080/"], "ok": true}
+{"fn": "net.URL", "args": ["http://[1.2.3.4]/"], "err": "parse \"http://[1.2.3.4]/\": invalid IP-literal"}
+{"fn": "net.AbsURL", "args": ["http://[1.2.3.4]/"], "err": "parse \"http://[1.2.3.4]/\": invalid IP-literal"}
+{"fn": "net.URL", "args": ["http://[::1/"], "err": "parse \"http://[::1/\": missing ']' in host"}
+{"fn": "net.AbsURL", "args": ["http://[::1/"], "err": "parse \"http://[::1/\": missing ']' in host"}
+{"fn": "net.URL", "args": ["http://[::1]x/"], "err": "parse \"http://[::1]x/\": invalid port \"x\" after host"}
+{"fn": "net.AbsURL", "args": ["http://[::1]x/"], "err": "parse \"http://[::1]x/\": invalid port \"x\" after host"}
+{"fn": "net.URL", "args": ["http://a[b]/"], "err": "parse \"http://a[b]/\": invalid IP-literal"}
+{"fn": "net.AbsURL", "args": ["http://a[b]/"], "err": "parse \"http://a[b]/\": invalid IP-literal"}
+{"fn": "net.URL", "args": ["http://host:port/"], "err": "parse \"http://host:port/\": invalid port \":port\" after host"}
+{"fn": "net.AbsURL", "args": ["http://host:port/"], "err": "parse \"http://host:port/\": invalid port \":port\" after host"}
+{"fn": "net.URL", "args": ["http://host:80:90/"], "err": "parse \"http://host:80:90/\": invalid port \":80:90\" after host"}
+{"fn": "net.AbsURL", "args": ["http://host:80:90/"], "err": "parse \"http://host:80:90/\": invalid port \":80:90\" after host"}
+{"fn": "net.URL", "args": ["foo://host:80:90/"], "ok": true}
+{"fn": "net.AbsURL", "args": ["foo://host:80:90/"], "ok": true}
+{"fn": "net.URL", "args": ["http://h:/"], "ok": true}
+{"fn": "net.AbsURL", "args": ["http://h:/"], "ok": true}
+{"fn": "net.URL", "args": ["http://%41:8080/"], "err": "parse \"http://%41:8080/\": invalid URL escape \"%41\""}
+{"fn": "net.AbsURL", "args": ["http://%41:8080/"], "err": "parse \"http://%41:8080/\": invalid URL escape \"%41\""}
+{"fn": "net.URL", "args": ["http://%zz/"], "err": "parse \"http://%zz/\": invalid URL escape \"%zz\""}
+{"fn": "net.AbsURL", "args": ["http://%zz/"], "err": "parse \"http://%zz/\": invalid URL escape \"%zz\""}
+{"fn": "net.URL", "args": ["http://a%2/"], "err": "parse \"http://a%2/\": invalid URL escape \"%2\""}
+{"fn": "net.AbsURL", "args": ["http://a%2/"], "err": "parse \"http://a%2/\": invalid URL escape \"%2\""}
+{"fn": "net.URL", "args": ["/%zz"], "err": "parse \"/%zz\": invalid URL escape \"%zz\""}
+{"fn": "net.AbsURL", "args": ["/%zz"], "err": "parse \"/%zz\": invalid URL escape \"%zz\""}
+{"fn": "net.URL", "args": ["/a%"], "err": "parse \"/a%\": invalid URL escape \"%\""}
+{"fn": "net.AbsURL", "args": ["/a%"], "err": "parse \"/a%\": invalid URL escape \"%\""}
+{"fn": "net.URL", "args": ["?a=%zz"], "ok": true}
+{"fn": "net.AbsURL", "args": ["?a=%zz"], "err": "URL is not absolute"}
+{"fn": "net.URL", "args": ["#%zz"], "err": "parse \"#%zz\": invalid URL escape \"%zz\""}
+{"fn": "net.AbsURL", "args": ["#%zz"], "err": "parse \"#%zz\": invalid URL escape \"%zz\""}
+{"fn": "net.URL", "args": ["http://x/#a%2"], "err": "parse \"http://x/#a%2\": invalid URL escape \"%2\""}
+{"fn": "net.AbsURL", "args": ["http://x/#a%2"], "err": "parse \"http://x/#a%2\": invalid URL escape \"%2\""}
+{"fn": "net.URL", "args": ["http://x\u0000/"], "err": "parse \"http://x\\x00/\": net/url: invalid control character in URL"}
+{"fn": "net.AbsURL", "args": ["http://x\u0000/"], "err": "parse \"http://x\\x00/\": net/url: invalid control character in URL"}
+{"fn": "net.URL", "args": ["http://x"], "err": "parse \"http://x\\x7f\": net/url: invalid control character in URL"}
+{"fn": "net.AbsURL", "args": ["http://x"], "err": "parse \"http://x\\x7f\": net/url: invalid control character in URL"}
+{"fn": "net.URL", "args": [":foo"], "err": "parse \":foo\": missing protocol scheme"}
+{"fn": "net.AbsURL", "args": [":foo"], "err": "parse \":foo\": missing protocol scheme"}
+{"fn": "net.URL", "args": ["1http://x"], "err": "parse \"1http://x\": first path segment in URL cannot contain colon"}
+{"fn": "net.AbsURL", "args": ["1http://x"], "err": "parse \"1http://x\": first path segment in URL cannot contain colon"}
+{"fn": "net.URL", "args": ["a:b"], "ok": true}
+{"fn": "net.AbsURL", "args": ["a:b"], "ok": true}
+{"fn": "net.URL", "args": ["a:b/c"], "ok": true}
+{"fn": "net.AbsURL", "args": ["a:b/c"], "ok": true}
+{"fn": "net.URL", "args": ["./a:b"], "ok": true}
+{"fn": "net.AbsURL", "args": ["./a:b"], "err": "URL is not absolute"}
+{"fn": "net.URL", "args": ["a/b:c"], "ok": true}
+{"fn": "net.AbsURL", "args": ["a/b:c"], "err": "URL is not absolute"}
+{"fn": "net.URL", "args": ["//host/path"], "ok": true}
+{"fn": "net.AbsURL", "args": ["//host/path"], "err": "URL is not absolute"}
+{"fn": "net.URL", "args": ["///path"], "ok": true}
+{"fn": "net.AbsURL", "args": ["///path"], "err": "URL is not absolute"}
+{"fn": "net.URL", "args": ["http:///path"], "ok": true}
+{"fn": "net.AbsURL", "args": ["http:///path"], "ok": true}
+{"fn": "net.URL", "args": ["http://user@host"], "ok": true}
+{"fn": "net.AbsURL", "args": ["http://user@host"], "ok": true}
+{"fn": "net.URL", "args": ["http://us%er@host"], "err": "parse \"http://us%er@host\": invalid URL escape \"%er\""}
+{"fn": "net.AbsURL", "args": ["http://us%er@host"], "err": "parse \"http://us%er@host\": invalid URL escape \"%er\""}
+{"fn": "net.URL", "args": ["http://us er@host"], "err": "parse \"http://us er@host\": net/url: invalid userinfo"}
+{"fn": "net.AbsURL", "args": ["http://us er@host"], "err": "parse \"http://us er@host\": net/url: invalid userinfo"}
+{"fn": "net.URL", "args": ["http://user:p@ss@host"], "ok": true}
+{"fn": "net.AbsURL", "args": ["http://user:p@ss@host"], "ok": true}
+{"fn": "net.URL", "args": ["http://a b.com/"], "err": "parse \"http://a b.com/\": invalid character \" \" in host name"}
+{"fn": "net.AbsURL", "args": ["http://a b.com/"], "err": "parse \"http://a b.com/\": invalid character \" \" in host name"}
+{"fn": "net.URL", "args": ["http://a<b.com/"], "ok": true}
+{"fn": "net.AbsURL", "args": ["http://a<b.com/"], "ok": true}
+{"fn": "net.URL", "args": ["http://[::1]:8a/"], "err": "parse \"http://[::1]:8a/\": invalid port \":8a\" after host"}
+{"fn": "net.AbsURL", "args": ["http://[::1]:8a/"], "err": "parse \"http://[::1]:8a/\": invalid port \":8a\" after host"}
+{"fn": "net.URL", "args": ["http://[fe80::1%25%41]/"], "ok": true}
+{"fn": "net.AbsURL", "args": ["http://[fe80::1%25%41]/"], "ok": true}
+{"fn": "net.URL", "args": ["http://[fe80::1%25%2]/"], "err": "parse \"http://[fe80::1%25%2]/\": invalid URL escape \"%2\""}
+{"fn": "net.AbsURL", "args": ["http://[fe80::1%25%2]/"], "err": "parse \"http://[fe80::1%25%2]/\": invalid URL escape \"%2\""}
+{"fn": "net.URL", "args": ["http://[fe80::1%25 ]/"], "err": "parse \"http://[fe80::1%25 ]/\": invalid character \" \" in host name"}
+{"fn": "net.AbsURL", "args": ["http://[fe80::1%25 ]/"], "err": "parse \"http://[fe80::1%25 ]/\": invalid character \" \" in host name"}
+{"fn": "net.URL", "args": ["http://[::ffff:1.2.3.4]/"], "ok": true}
+{"fn": "net.AbsURL", "args": ["http://[::ffff:1.2.3.4]/"], "ok": true}
+{"fn": "net.URL", "args": ["HTTP://X/"], "ok": true}
+{"fn": "net.AbsURL", "args": ["HTTP://X/"], "ok": true}
+{"fn": "net.URL", "args": ["x+y-z.w://a"], "ok": true}
+{"fn": "net.AbsURL", "args": ["x+y-z.w://a"], "ok": true}
+{"fn": "net.URL", "args": ["http://a/b c"], "ok": true}
+{"fn": "net.AbsURL", "args": ["http://a/b c"], "ok": true}
+{"fn": "net.URL", "args": ["http://a/b?c d#e f"], "ok": true}
+{"fn": "net.AbsURL", "args": ["http://a/b?c d#e f"], "ok": true}
+{"fn": "net.URL", "args": ["http://é.com/"], "ok": true}
+{"fn": "net.AbsURL", "args": ["http://é.com/"], "ok": true}
+{"fn": "net.URL", "args": ["http://x/é"], "ok": true}
+{"fn": "net.AbsURL", "args": ["http://x/é"], "ok": true}
+{"fn": "net.URL", "args": ["http://%30/"], "err": "parse \"http://%30/\": invalid URL escape \"%30\""}
+{"fn": "net.AbsURL", "args": ["http://%30/"], "err": "parse \"http://%30/\": invalid URL escape \"%30\""}
+{"fn": "net.URL", "args": ["http://%C3%A9/"], "ok": true}
+{"fn": "net.AbsURL", "args": ["http://%C3%A9/"], "ok": true}
+{"fn": "net.URL", "args": ["http://[::1]:/"], "ok": true}
+{"fn": "net.AbsURL", "args": ["http://[::1]:/"], "ok": true}
+{"fn": "net.URL", "args": ["http://h?x"], "ok": true}
+{"fn": "net.AbsURL", "args": ["http://h?x"], "ok": true}
+{"fn": "net.URL", "args": ["http://h#x"], "ok": true}
+{"fn": "net.AbsURL", "args": ["http://h#x"], "ok": true}
+{"fn": "net.URL", "args": ["a?b:c"], "ok": true}
+{"fn": "net.AbsURL", "args": ["a?b:c"], "err": "URL is not absolute"}
+{"fn": "net.URL", "args": ["foo?"], "ok": true}
+{"fn": "net.AbsURL", "args": ["foo?"], "err": "URL is not absolute"}
+{"fn": "net.URL", "args": ["http://x:8080?"], "ok": true}
+{"fn": "net.AbsURL", "args": ["http://x:8080?"], "ok": true}
+{"fn": "net.PathEscape", "args": [""], "ok": ""}
+{"fn": "net.QueryEscape", "args": [""], "ok": ""}
+{"fn": "net.PathEscape", "args": ["abc"], "ok": "abc"}
+{"fn": "net.QueryEscape", "args": ["abc"], "ok": "abc"}
+{"fn": "net.PathEscape", "args": ["a b"], "ok": "a%20b"}
+{"fn": "net.QueryEscape", "args": ["a b"], "ok": "a+b"}
+{"fn": "net.PathEscape", "args": ["a+b"], "ok": "a+b"}
+{"fn": "net.QueryEscape", "args": ["a+b"], "ok": "a%2Bb"}
+{"fn": "net.PathEscape", "args": ["a/b?c=d&e#f"], "ok": "a%2Fb%3Fc=d&e%23f"}
+{"fn": "net.QueryEscape", "args": ["a/b?c=d&e#f"], "ok": "a%2Fb%3Fc%3Dd%26e%23f"}
+{"fn": "net.PathEscape", "args": ["é"], "ok": "%C3%A9"}
+{"fn": "net.QueryEscape", "args": ["é"], "ok": "%C3%A9"}
+{"fn": "net.PathEscape", "args": ["~-._"], "ok": "~-._"}
+{"fn": "net.QueryEscape", "args": ["~-._"], "ok": "~-._"}
+{"fn": "net.PathEscape", "args": ["!$&'()*+,;=:@"], "ok": "%21$&%27%28%29%2A+%2C%3B=:@"}
+{"fn": "net.QueryEscape", "args": ["!$&'()*+,;=:@"], "ok": "%21%24%26%27%28%29%2A%2B%2C%3B%3D%3A%40"}
+{"fn": "net.PathEscape", "args": ["%"], "ok": "%25"}
+{"fn": "net.QueryEscape", "args": ["%"], "ok": "%25"}
+{"fn": "net.PathEscape", "args": ["a%20b"], "ok": "a%2520b"}
+{"fn": "net.QueryEscape", "args": ["a%20b"], "ok": "a%2520b"}
+{"fn": "net.PathEscape", "args": ["\u0000"], "ok": "%00%7F"}
+{"fn": "net.QueryEscape", "args": ["\u0000"], "ok": "%00%7F"}
+{"fn": "net.PathEscape", "args": ["100%"], "ok": "100%25"}
+{"fn": "net.QueryEscape", "args": ["100%"], "ok": "100%25"}
+{"fn": "net.PathUnescape", "args": [""], "ok": ""}
+{"fn": "net.QueryUnescape", "args": [""], "ok": ""}
+{"fn": "net.PathUnescape", "args": ["abc"], "ok": "abc"}
+{"fn": "net.QueryUnescape", "args": ["abc"], "ok": "abc"}
+{"fn": "net.PathUnescape", "args": ["a+b"], "ok": "a+b"}
+{"fn": "net.QueryUnescape", "args": ["a+b"], "ok": "a b"}
+{"fn": "net.PathUnescape", "args": ["a%20b"], "ok": "a b"}
+{"fn": "net.QueryUnescape", "args": ["a%20b"], "ok": "a b"}
+{"fn": "net.PathUnescape", "args": ["a%2"], "err": "invalid URL escape \"%2\""}
+{"fn": "net.QueryUnescape", "args": ["a%2"], "err": "invalid URL escape \"%2\""}
+{"fn": "net.PathUnescape", "args": ["%"], "err": "invalid URL escape \"%\""}
+{"fn": "net.QueryUnescape", "args": ["%"], "err": "invalid URL escape \"%\""}
+{"fn": "net.PathUnescape", "args": ["%zz"], "err": "invalid URL escape \"%zz\""}
+{"fn": "net.QueryUnescape", "args": ["%zz"], "err": "invalid URL escape \"%zz\""}
+{"fn": "net.PathUnescape", "args": ["%e2%82%ac"], "ok": "€"}
+{"fn": "net.QueryUnescape", "args": ["%e2%82%ac"], "ok": "€"}
+{"fn": "net.PathUnescape", "args": ["%E2%82%AC"], "ok": "€"}
+{"fn": "net.QueryUnescape", "args": ["%E2%82%AC"], "ok": "€"}
+{"fn": "net.PathUnescape", "args": ["%2B"], "ok": "+"}
+{"fn": "net.QueryUnescape", "args": ["%2B"], "ok": "+"}
+{"fn": "net.PathUnescape", "args": ["a%2Fb"], "ok": "a/b"}
+{"fn": "net.QueryUnescape", "args": ["a%2Fb"], "ok": "a/b"}
+{"fn": "net.PathUnescape", "args": ["%00"], "ok": "\u0000"}
+{"fn": "net.QueryUnescape", "args": ["%00"], "ok": "\u0000"}
+{"fn": "net.PathUnescape", "args": ["%g0"], "err": "invalid URL escape \"%g0\""}
+{"fn": "net.QueryUnescape", "args": ["%g0"], "err": "invalid URL escape \"%g0\""}
+{"fn": "net.PathUnescape", "args": ["x%41"], "ok": "xA"}
+{"fn": "net.QueryUnescape", "args": ["x%41"], "ok": "xA"}
+{"fn": "net.PathUnescape", "args": ["%4"], "err": "invalid URL escape \"%4\""}
+{"fn": "net.QueryUnescape", "args": ["%4"], "err": "invalid URL escape \"%4\""}
+{"fn": "net.PathUnescape", "args": ["%41%42%43"], "ok": "ABC"}
+{"fn": "net.QueryUnescape", "args": ["%41%42%43"], "ok": "ABC"}

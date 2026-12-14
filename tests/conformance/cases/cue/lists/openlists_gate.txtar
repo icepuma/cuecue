@@ -1,0 +1,28 @@
+# source: cue-src/testdata/lists/openlists_gate.txtar
+cmd: export
+-- in/cue.mod/module.cue --
+module: "test.com"
+language: version: "v0.18.0"
+-- in/a.cue --
+package p
+
+import "list"
+
+// This file does not enable the experiment, so the result of the builtin
+// call is closed.
+c: list.Concat([[1], [2]])
+-- in/b.cue --
+@experiment(openlists)
+
+package p
+
+import "list"
+
+// This file enables the experiment, so the result of the builtin call is
+// open data.
+d: list.Concat([[1], [2]])
+
+cc: c & [_, _, 3] @test(err, contains="incompatible list lengths")
+dd: d & [_, _, 3] @test(eq, [1, 2, 3])
+-- expect/error --
+cc: incompatible list lengths (2 and 3)

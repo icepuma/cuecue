@@ -1,0 +1,47 @@
+# source: https://github.com/cue-lang/cue/issues/4422
+# comprehension hang in v0.17
+arg: in.cue
+-- in/in.cue --
+@experiment(aliasv2)
+
+import (
+	"net"
+	"list"
+)
+
+definitions: {}
+#Environment: {
+	let this = self
+	settings: servicemap: {
+		let _domain = {}
+		x: *"\(_domain)" | net.FQDN
+	}
+	components: [string]: [string]: {
+		#EnvSettings:     _
+		update_strategy!: string
+		if update_strategy == "single" {host_count: 1}
+	}
+	for c, cv in self.components
+	for s, sv in cv {
+		components: (c): (s): cluster_hosts: [
+			for id in list.Range(1, sv.host_count + 1, 1) {
+				"\(self.settings.hostname_prefix)\(id)"
+			},
+		]
+	}
+	for c, cv in self.components
+	for s, sv in cv
+	for host in sv.cluster_hosts {
+		hosts: (host): servicemap: *settings.servicemap | definitions.#Servicemap
+	}
+	for host, _ in this.hosts {}
+
+	components: {
+		clients: admin:       {update_strategy: "rolling", host_count: 2}
+		artefactstore: store: {update_strategy: "single"}
+	}
+	components: [_]: [_]~(_,data): {
+		#EnvSettings: settings
+		data
+	}
+}

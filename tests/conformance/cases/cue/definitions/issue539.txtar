@@ -1,0 +1,29 @@
+# source: cue-src/testdata/definitions/issue539.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+#Schema: {
+	...
+}
+
+Component: {
+	hostname: string | *"localhost"
+
+	_#foo: {
+		hello: "world"
+	}
+}
+
+hello: #Schema & Component @test(closed) @test(eq, {
+	hostname: *"localhost" | string
+	_#foo: {hello: "world"}
+})
+-- expect/export.json --
+{
+    "Component": {
+        "hostname": "localhost"
+    },
+    "hello": {
+        "hostname": "localhost"
+    }
+}

@@ -1,0 +1,6 @@
+a: !!str 12
+b: !!int "1&a2"
+c: !!float 1
+d: !!float 1.5 !!bool yes
+f: !!str true
+!

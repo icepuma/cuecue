@@ -1,0 +1,17 @@
+# source: cue-src/testdata/definitions/root7.txtar
+cmd: export
+arg: in.cue
+-- in/cue.mod/module.cue --
+module: "mod.test"
+language: version: "v0.17.0"
+-- in/in.cue --
+root: input: #deps: root: {}
+{root.input.#deps}
+
+@test(eq, { root: input: #deps: root: {} })
+-- expect/export.json --
+{
+    "root": {
+        "input": {}
+    }
+}

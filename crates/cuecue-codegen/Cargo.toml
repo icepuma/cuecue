@@ -1,0 +1,28 @@
+[package]
+name = "cuecue-codegen"
+description = "CUE <-> Rust: #[derive(CueSchema)] runtime and Rust type generation from CUE definitions"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+default = ["derive", "generate"]
+## `#[derive(CueSchema)]`.
+derive = ["dep:cuecue-derive"]
+## `Builder`: Rust types from CUE definitions (pulls in the evaluator).
+generate = ["dep:cuecue"]
+
+[dependencies]
+cuecue = { path = "../cuecue", optional = true }
+cuecue-derive = { path = "../cuecue-derive", optional = true }
+cuecue-format = { path = "../cuecue-format" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+trybuild = { workspace = true }
+
+[lints]
+workspace = true

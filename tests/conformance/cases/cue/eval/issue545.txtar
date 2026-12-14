@@ -1,0 +1,86 @@
+# source: cue-src/testdata/eval/issue545.txtar
+cmd: export
+-- in/in.cue --
+package main
+
+import (
+	"strings"
+	"time"
+)
+
+t1: {
+	#Test: {
+		#HTTP:  =~"^http://"
+		#SSH:   !~"^ssh://"
+		#USER:  strings.MinRunes(3)
+		source: #HTTP | #SSH | #USER | #Test
+	}
+
+	foo: #Test & {
+		source: "http://blablabla"
+	}
+
+	bar: #Test & {
+		source: foo
+	}
+	@test(eq, {
+		#Test: {
+			#HTTP: =~"^http://"
+			#SSH: !~"^ssh://"
+			#USER: strings.MinRunes(3)
+			source: =~"^http://" | !~"^ssh://" | strings.MinRunes(3)
+		}
+		foo: {
+			source: "http://blablabla"
+			#HTTP: =~"^http://"
+			#SSH: !~"^ssh://"
+			#USER: strings.MinRunes(3)
+		}
+		bar: {
+			source: {
+				source: "http://blablabla"
+				#HTTP: =~"^http://"
+				#SSH: !~"^ssh://"
+				#USER: strings.MinRunes(3)
+			}
+			#HTTP: =~"^http://"
+			#SSH: !~"^ssh://"
+			#USER: strings.MinRunes(3)
+		}
+	})
+}
+
+t2: {
+	str: "foo"
+	a:   =~str
+	b:   =~"foo"
+	c:   a & b & a & b
+
+	d: time.Time
+	e: time.Time()
+	f: d & e & d & e
+	@test(eq, {
+		str: "foo"
+		a: =~"foo"
+		b: =~"foo"
+		c: =~"foo"
+		d: time.Time()
+		e: time.Time()
+		f: time.Time()
+	})
+}
+-- expect/error --
+t2.a: incomplete value =~"foo":
+    ./in.cue:52:7
+t2.b: incomplete value =~"foo":
+    ./in.cue:53:7
+t2.c: incomplete value =~"foo":
+    ./in.cue:53:7
+    ./in.cue:54:7
+t2.d: incomplete value time.Time():
+    ./in.cue:56:5
+t2.e: incomplete value time.Time():
+    ./in.cue:57:5
+t2.f: incomplete value time.Time():
+    ./in.cue:57:5
+    ./in.cue:58:5

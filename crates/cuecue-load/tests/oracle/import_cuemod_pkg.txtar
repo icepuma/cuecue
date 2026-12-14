@@ -1,0 +1,16 @@
+args: .
+-- cue.mod/module.cue --
+module: "mod.com"
+language: version: "v0.18.0"
+-- root.cue --
+package root
+import "ext.org/z"
+root: z.z
+-- cue.mod/pkg/ext.org/z/z.cue --
+package z
+z: 1
+-- cue.mod/usr/ext.org/z/u.cue --
+package z
+zu: 1
+-- expect --
+root

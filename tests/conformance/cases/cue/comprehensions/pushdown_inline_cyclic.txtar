@@ -1,0 +1,59 @@
+# source: cue-src/testdata/comprehensions/pushdown_inline_cyclic.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+import "list"
+
+#NS: [string]~(KIND,_): [string]: {
+	mon: list.Contains(["sm"], KIND)
+	n:   "\(mon)"
+}
+
+#Foo: {
+	A:   _
+	IMP: _
+	out: [
+		for _, obj in A
+		for a, _ in (#NS & {sm: (obj.n): {}}).sm {a},
+		for _, obj in ({} & IMP).x.out {obj},
+	]
+}
+
+_fake: x: #Foo & {
+	A: obj: (#NS & {dep: obj: {}}).dep.obj
+	IMP: x: out: []
+}
+
+export: #Foo & {A: {}, IMP: _fake}
+
+result: export.out @test(eq, ["false"])
+-- expect/export.json --
+{
+    "export": {
+        "A": {},
+        "IMP": {
+            "x": {
+                "A": {
+                    "obj": {
+                        "mon": false,
+                        "n": "false"
+                    }
+                },
+                "IMP": {
+                    "x": {
+                        "out": []
+                    }
+                },
+                "out": [
+                    "false"
+                ]
+            }
+        },
+        "out": [
+            "false"
+        ]
+    },
+    "result": [
+        "false"
+    ]
+}

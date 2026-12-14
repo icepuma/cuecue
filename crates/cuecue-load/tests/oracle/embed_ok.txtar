@@ -1,0 +1,22 @@
+args: .
+-- cue.mod/module.cue --
+module: "mod.com"
+language: version: "v0.18.0"
+-- a.cue --
+@extern(embed)
+package a
+j: _ @embed(file="d/x.json")
+g: _ @embed(glob="d/*.yaml")
+t: _ @embed(file="d/t.txt", type=text)
+-- d/x.json --
+{"x": 1}
+-- d/a.yaml --
+a: 1
+-- d/b.yaml --
+b: 2
+-- d/.c.yaml --
+c: 3
+-- d/t.txt --
+hello
+-- expect --
+g j t

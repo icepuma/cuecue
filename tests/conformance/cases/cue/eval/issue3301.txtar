@@ -1,0 +1,35 @@
+# source: cue-src/testdata/eval/issue3301.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+object: #Leaf & {} @test(eq, {extra?: {}, more?: int}) @test(closed)
+
+#Base: {
+	extra?: {...}
+	@test(eq, {extra?: {}})
+	@test(closed)
+}
+
+#Mid: {
+	#Base
+	@test(eq, {extra?: {}})
+	@test(closed)
+}
+
+#Leaf: {
+	// #Mid is spread, as more is not one of its fields.
+	#Mid...
+	extra?:  {...}
+	more?: int
+	if extra.foo != _|_ {
+		if more != _|_ {
+			foo: "bar"
+		}
+	}
+	@test(eq, {extra?: {}, more?: int})
+	@test(closed)
+}
+-- expect/export.json --
+{
+    "object": {}
+}

@@ -1,0 +1,14 @@
+# source: https://github.com/cue-lang/cue/issues/4528
+# explicitopen through a regular field
+arg: x.cue
+-- in/x.cue --
+@experiment(explicitopen)
+
+package p
+
+#B: {x: 2}
+#C: {x: 2}
+
+#D: c: (#B & #C)...
+d: #D
+m: d.c & {y: 3}

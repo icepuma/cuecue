@@ -1,0 +1,13 @@
+# source: cue-src/testdata/eval/v0.7errorprop.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+a: #A
+a: c: 1 @test(err, code=eval,
+		contains="field not allowed",
+		pos=[in.cue:2:4],
+		hint="more positions may be allowed, see out/todo.txt for details")
+#A: {} @test(eq, {})
+-- expect/error --
+a.c: field not allowed:
+    ./in.cue:2:4

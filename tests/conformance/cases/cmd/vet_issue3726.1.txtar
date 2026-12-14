@@ -1,0 +1,25 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/vet_issue3726.txtar
+cmd: export
+arg: .:A
+arg: b_only.yaml
+arg: -d
+arg: #B
+arg: -d
+arg: #C
+-- in/a.cue --
+package A
+
+#C: X: number & <1000
+#B: X: number & >100
+-- in/b_only.yaml --
+X: 4200
+-- in/both.yaml --
+X: 500
+-- in/err --
+X: invalid value 4200 (out of bound <1000):
+    ./a.cue:3:17
+    ./b_only.yaml:1:4
+-- expect/error --
+X: invalid value 4200 (out of bound <1000):
+    ./a.cue:3:17
+    ./b_only.yaml:1:4

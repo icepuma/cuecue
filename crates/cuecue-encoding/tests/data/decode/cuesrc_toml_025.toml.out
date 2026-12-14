@@ -1,0 +1,3 @@
+exit 1
+duplicate key: point.x:
+    ./cuesrc_toml_025.toml:2:29

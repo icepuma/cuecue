@@ -1,0 +1,2 @@
+exit 1
+goyaml_node_009.yaml:1: cannot unmarshal tag "!tag:something"

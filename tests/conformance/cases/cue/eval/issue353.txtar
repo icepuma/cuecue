@@ -1,0 +1,22 @@
+# source: cue-src/testdata/eval/issue353.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+e: #Example
+e: {
+	a: "hello"
+	@test(eq, {a: "hello", value?: string} | {a: "hello", externalValue?: string})
+}
+
+#Example: {
+	a: string
+	{
+		value?: string
+	} | {
+		externalValue?: string
+	}
+}
+-- expect/error --
+e: incomplete value {a:"hello",value?:string} | {a:"hello",externalValue?:string}:
+    ./in.cue:1:4
+    ./in.cue:2:4

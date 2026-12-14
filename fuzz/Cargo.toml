@@ -1,0 +1,48 @@
+# cargo-fuzz targets (nightly): `cargo +nightly fuzz run parse`. A separate
+# workspace, excluded from the main one. Seed corpora: `python3 fuzz/seed.py`.
+# Without nightly, `RUSTC_BOOTSTRAP=1 cargo fuzz run parse` works on the pinned stable.
+[package]
+name = "cuecue-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+members = ["."]
+
+[dependencies]
+libfuzzer-sys = "0.4"
+cuecue = { path = "../crates/cuecue" }
+cuecue-format = { path = "../crates/cuecue-format" }
+cuecue-syntax = { path = "../crates/cuecue-syntax" }
+
+[[bin]]
+name = "parse"
+path = "fuzz_targets/parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "eval"
+path = "fuzz_targets/eval.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "export_roundtrip"
+path = "fuzz_targets/export_roundtrip.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "format_idempotent"
+path = "fuzz_targets/format_idempotent.rs"
+test = false
+doc = false
+bench = false

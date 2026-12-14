@@ -1,0 +1,23 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/eval_tags.txtar
+cmd: export
+arg: -t
+arg: env=staging
+arg: -t
+arg: name=bar
+-- in/tags.cue --
+package tags
+
+
+var: env: "prod" | "staging" @tag(env,short=prod|staging)
+var: name: string @tag(name)
+
+// This is prohibited as for now.
+// foo: [string]: string @tag(all)
+// foo: bar: string
+-- expect/export.json --
+{
+    "var": {
+        "env": "staging",
+        "name": "bar"
+    }
+}

@@ -1,0 +1,3 @@
+exit 1
+invalid JSON: invalid character 'x' after array element:
+    ./bad_hex.json:1:3

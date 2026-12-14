@@ -1,0 +1,2 @@
+exit 1
+y_key_map.yaml:1: invalid map key: !!map

@@ -1,0 +1,7 @@
+
+			foo = "foo value"
+			[middle]
+			middle = "to ensure we don't rely on the last key"
+			[[foo]]
+			baz = "baz value"
+			

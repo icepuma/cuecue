@@ -1,0 +1,3 @@
+exit 1
+duplicate key: a:
+    ./t_dup.toml:2:1

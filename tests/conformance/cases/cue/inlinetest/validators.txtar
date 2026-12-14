@@ -1,0 +1,25 @@
+# source: cue-src/testdata/inlinetest/validators.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+import "struct"
+
+// Validator equality: a value produced by applying a builtin validator
+// can be compared with @test(eq, <validator-expr>).
+
+// Standalone validator: BaseValue of the vertex is the BuiltinValidator
+// itself, so equalTerminal is called directly with two BuiltinValidators.
+rawMax: struct.MaxFields(2) @test(eq, struct.MaxFields(2))
+rawMin: struct.MinFields(3) @test(eq, struct.MinFields(3))
+
+intMixDirect: int & <=1  @test(eq, <=1 & int)
+intMixEmbed: {int & <=1}  @test(eq, {<=1 & int})
+-- expect/error --
+intMixDirect: incomplete value <=1 & int:
+    ./in.cue:11:15
+intMixEmbed: incomplete value <=1 & int:
+    ./in.cue:12:14
+rawMax: incomplete value struct.MaxFields(2):
+    ./in.cue:8:9
+rawMin: incomplete value struct.MinFields(3):
+    ./in.cue:9:9

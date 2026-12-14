@@ -1,0 +1,5 @@
+exit 1
+conflicting values null and {a:"b"} (mismatched types null and struct):
+    ./cuesrc_166.yaml:2:1
+    ./cuesrc_166.yaml:3:1
+    ./cuesrc_166.yaml:4:1

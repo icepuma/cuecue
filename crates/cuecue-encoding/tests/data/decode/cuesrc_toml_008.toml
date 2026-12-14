@@ -1,0 +1,5 @@
+
+			"1.2.3" = "quoted dots"
+			"foo bar" = "quoted space"
+			'foo "bar"' = "nested quotes"
+			

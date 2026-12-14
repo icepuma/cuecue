@@ -1,0 +1,61 @@
+# source: cue-src/testdata/definitions/issue491.txtar
+cmd: export
+-- in/in.cue --
+package x
+
+#Prestep: {
+	Args: *null | _
+}
+
+#PrestepNewUser: #Prestep & {
+	Args: #NewUser
+}
+
+#NewUser: {
+	Repos: [...#Repo]
+}
+
+#Repo: {
+	Var:     string
+	Pattern: *"*" | string
+}
+
+x: [...#Repo]
+x: [{
+	Var: "REPO1"
+}]  @test(eq, [{Var: "REPO1", Pattern: *"*" | string}])
+
+y: #Repo & {
+	Var: "REPO1"
+} @test(eq, {Var: "REPO1", Pattern: *"*" | string})
+
+z: #PrestepNewUser & {
+	Args: {
+		Repos: [{
+			Var: "REPO1"
+		}]
+	}
+} @test(eq, {Args: {Repos: [{Var: "REPO1", Pattern: *"*" | string}]}})
+-- expect/export.json --
+{
+    "x": [
+        {
+            "Var": "REPO1",
+            "Pattern": "*"
+        }
+    ],
+    "y": {
+        "Var": "REPO1",
+        "Pattern": "*"
+    },
+    "z": {
+        "Args": {
+            "Repos": [
+                {
+                    "Var": "REPO1",
+                    "Pattern": "*"
+                }
+            ]
+        }
+    }
+}

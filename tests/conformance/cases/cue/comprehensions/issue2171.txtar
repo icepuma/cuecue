@@ -1,0 +1,18 @@
+# source: cue-src/testdata/comprehensions/issue2171.txtar
+cmd: export
+-- in/in.cue --
+package x
+
+do: {
+	hello: {
+	}
+}
+
+for k, v in do {do: (k): v}
+@test(eq, {do: hello: {}})
+-- expect/export.json --
+{
+    "do": {
+        "hello": {}
+    }
+}

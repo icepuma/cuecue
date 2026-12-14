@@ -1,0 +1,40 @@
+# source: cue-src/testdata/resolve/029_non-closed_definition_carries_over_closedness_to_enclosed_template.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+#S: {
+	[string]: {a: int}
+} @test(eq, {}) @test(closed)
+a: #S & {
+	v: {b: int}
+} @test(err, code=eval, at=v.b, contains="field not allowed", pos=[1:6])
+#Q: {
+	[string]: {a: int} | {b: int}
+} @test(eq, {}) @test(closed)
+b: #Q & {
+	w: {c: int}
+} @test(err, code=eval, at=w, contains="field not allowed", pos=[1:6])
+// NOTE: the above test is marked at w, not w.c, because it fails both
+// disjunctions. We probably want to record it at c, or at least give a better
+// error message.
+@test(err:todo, code=eval, at=b.w.c, contains="field not allowed")
+
+#R: {
+	[string]: [{a: int}, {b: int}]
+} @test(eq, {}) @test(closed)
+c: #R & {
+	w: [{d: int}, ...]
+} @test(err, code=eval, at=w.0.d, contains="field not allowed", pos=[1:7])
+-- expect/error --
+a.v.a: incomplete value int:
+    ./in.cue:2:16
+a.v.b: field not allowed:
+    ./in.cue:5:6
+b.w.c: field not allowed:
+    ./in.cue:11:6
+c.w.0.a: incomplete value int:
+    ./in.cue:19:17
+c.w.0.d: field not allowed:
+    ./in.cue:22:7
+c.w.1.b: incomplete value int:
+    ./in.cue:19:27

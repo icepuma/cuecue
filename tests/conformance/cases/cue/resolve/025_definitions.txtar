@@ -1,0 +1,62 @@
+# source: cue-src/testdata/resolve/025_definitions.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+#Foo: {
+	field: int
+	recursive: {
+		field: string
+	}
+
+	@test(eq, {field: int, recursive: {field: string}})
+	@test(closed)
+}
+
+// Allowed
+#Foo1: {field: int}
+#Foo1: {field2: string} @test(eq, {field: int, field2: string}) @test(closed)
+
+foo: #Foo
+foo: {feild: 2} @test(err, code=eval, contains="field not allowed", pos=[0:7])
+
+foo1: #Foo
+foo1: {
+	field: 2 @test(eq, 2)
+	recursive: {
+		feild: 2 @test(err, code=eval, contains="field not allowed", pos=[0:3])
+	}
+}
+
+#Bar: {
+	field: int
+	{[_]~(A,_): int}
+
+	@test(eq, {field: int, [_]: int})
+	@test(closed)
+}
+bar: #Bar
+bar: {feild: 2} @test(eq, {feild: 2, field: int})
+
+#Mixed: string
+Mixed:  string
+
+mixedRec: {#Mixed: string}
+mixedRec: {Mixed: string} @test(eq, {#Mixed: string, Mixed: string})
+-- expect/error --
+Mixed: incomplete value string:
+    ./in.cue:37:9
+bar.field: incomplete value int:
+    ./in.cue:27:9
+    ./in.cue:28:14
+foo.feild: field not allowed:
+    ./in.cue:16:7
+foo.field: incomplete value int:
+    ./in.cue:2:9
+foo.recursive.field: incomplete value string:
+    ./in.cue:4:10
+foo1.recursive.feild: field not allowed:
+    ./in.cue:22:3
+foo1.recursive.field: incomplete value string:
+    ./in.cue:4:10
+mixedRec.Mixed: incomplete value string:
+    ./in.cue:40:19

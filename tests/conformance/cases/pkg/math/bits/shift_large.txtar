@@ -1,0 +1,17 @@
+# cuecue: math/bits shifts past 2^32 bits (Go: Rsh gives 0 or -1, Lsh of 0 allocates nothing)
+cmd: export
+arg: in.cue
+-- in/in.cue --
+import "math/bits"
+
+a: bits.Lsh(0, 4611686018427387904)
+b: bits.Rsh(5, 4611686018427387904)
+c: bits.Rsh(-5, 4611686018427387904)
+d: bits.Rsh(-5, 18446744073709551615)
+-- expect/export.json --
+{
+    "a": 0,
+    "b": 0,
+    "c": -1,
+    "d": -1
+}

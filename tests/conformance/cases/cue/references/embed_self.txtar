@@ -1,0 +1,11 @@
+# source: cue-src/testdata/references/embed_self.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+Foo: {} @test(eq, {})
+
+Foo
+-- expect/export.json --
+{
+    "Foo": {}
+}

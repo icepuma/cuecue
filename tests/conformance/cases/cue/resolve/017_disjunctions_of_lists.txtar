@@ -1,0 +1,11 @@
+# source: cue-src/testdata/resolve/017_disjunctions_of_lists.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+l: [ int, int] | [ string, string] @test(eq, [int, int] | [string, string])
+
+l1: ["a", "b"]      @test(eq, ["a", "b"])
+l2: l & ["c", "d"]  @test(eq, ["c", "d"])
+-- expect/error --
+l: incomplete value [int,int] | [string,string]:
+    ./in.cue:1:4

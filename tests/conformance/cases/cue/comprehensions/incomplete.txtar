@@ -1,0 +1,22 @@
+# source: cue-src/testdata/comprehensions/incomplete.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+cond: bool
+src: {}
+top: _
+a: [ if cond {}]         @test(err, code=incomplete, pos=[-3:7], contains="incomplete bool")
+b: [for x in src.foo {}] @test(err, code=incomplete, pos=[0:18, -3:1], contains="undefined field")
+c: {for x in top {}}     @test(err, code=incomplete, pos=[0:14], contains="cannot range")
+-- expect/error --
+cond: incomplete value bool:
+    ./in.cue:1:7
+top: incomplete value _:
+    ./in.cue:3:6
+a: incomplete bool: bool:
+    ./in.cue:1:7
+b: undefined field: foo:
+    ./in.cue:5:18
+    ./in.cue:2:1
+c: cannot range over top (incomplete type _):
+    ./in.cue:6:14

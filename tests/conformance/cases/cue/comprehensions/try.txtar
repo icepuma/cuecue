@@ -1,0 +1,1044 @@
+# source: cue-src/testdata/comprehensions/try.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+@experiment(try)
+
+// =============================================================================
+// Basic try with successful evaluation
+// =============================================================================
+
+a: 1 @test(eq, 1)
+b: 2 @test(eq, 2)
+c?: int  // undefined optional field
+incomplete: int
+
+// Try with successful optional references (both defined)
+success: {
+    try { result: a? + b? }
+    @test(eq, {result: 3})
+}
+
+// Try with single optional reference
+single: {
+    x: 5
+    try { y: x? * 2 }
+    @test(eq, {x: 5, y: 10})
+}
+
+// =============================================================================
+// Try with else clause
+// =============================================================================
+
+// Else NOT triggered when try succeeds (value is defined)
+fallbackDef: 42
+elseNotTriggered: {
+	try { v: fallbackDef? } else { fallback: 0 }
+	@test(eq, {v: 42})
+}
+
+// Else triggered when try fails (optional field undefined)
+// Note: else uses different field name to avoid merge conflicts with trial evaluation
+elseTriggered: {
+    try { v: c? } else { fallback: -1 }
+    @test(eq, {fallback: -1})
+}
+
+// Else with different field names (avoids conflict with trial evaluation)
+elseMultiField: {
+    try { x: c?, y: c? } else { fallback: true }
+    @test(eq, {fallback: true})
+}
+
+// =============================================================================
+// Try with undefined optional references
+// =============================================================================
+
+// Try produces empty struct when optional fails (no else)
+emptyOnFail: {
+	try { z: c? + 1 }
+	@test(eq, {})
+}
+
+// Try with mix of defined and undefined - all must succeed
+mixedRefs: {
+	try { x: a?, y: c? } else { fallback: true }
+	@test(eq, {fallback: true})
+}
+
+incompleteOK: {
+	try { x: incomplete? } else { fallback: 23 }
+	@test(eq, {x: int})
+}
+
+// Nested struct in try body with incomplete value
+incompleteNestedBody: {
+	try { x: y: incomplete? } else { fallback: 23 }
+	@test(eq, {x: {y: int}})
+}
+
+// =============================================================================
+// Required fields
+// =============================================================================
+
+// Unfilled required field triggers else
+requiredUnfilled: {
+	a!: _
+	try { x: a? } else { fallback: 23 }
+	@test(eq, {
+		a!: _
+		x: _|_ @test(err, code=incomplete, contains="requiredUnfilled.x: required field missing: a", pos=[2:11])
+	})
+}
+
+// Filled required field succeeds
+requiredFilled: {
+	a!: _
+	a: 5
+	try { x: a? } else { fallback: 23 }
+	@test(eq, {a: 5, x: 5})
+}
+
+// Required field with type constraint triggers else
+requiredWithType: {
+	a!: int
+	try { x: a? } else { fallback: 23 }
+	@test(eq, {
+		a!: int
+		x: _|_ @test(err, code=incomplete, contains="requiredWithType.x: required field missing: a", pos=[2:11])
+	})
+}
+
+// =============================================================================
+// Try with for comprehension
+// =============================================================================
+
+// For with optional source that exists
+forWithDefinedSource: {
+    try { for x in [b?] { val: x } }
+	@test(eq, {val: 2})
+}
+
+// For with optional source that's undefined
+forWithUndefinedSource: {
+	try { for x in [c?] { val: x } } else { empty: true }
+	@test(eq, {empty: true})
+}
+
+// =============================================================================
+// Nested structures
+// =============================================================================
+
+nested: {
+	// Try inside struct
+	outer: {
+		try { inner: a? }
+		@test(eq, {inner: 1})
+	}
+
+	// Multiple try clauses in same struct
+	multi: {
+		try { first: a? }
+		try { second: b? }
+		@test(eq, {first: 1, second: 2})
+	}
+
+	// Try with nested struct in body
+	deepNested: {
+		try {
+			level1: {
+				level2: a?
+			}
+		}
+		@test(eq, {level1: {level2: 1}})
+	}
+}
+
+// =============================================================================
+// Complex expressions in try
+// =============================================================================
+
+complexExpr: {
+	// Binary operations
+	binOp: {
+		try { sum: a? + b?, prod: a? * b? }
+		@test(eq, {sum: 3, prod: 2})
+	}
+
+	// Conditional with optional
+	list: {
+		try { items: [a?, b?, a? + b?] }
+		@test(eq, {items: [1, 2, 3]})
+	}
+}
+
+// =============================================================================
+// Selector expressions with optional
+// =============================================================================
+
+	selectorTests: {
+	data: {
+		nested: {
+			value: 100
+		}
+	}
+
+	// Selector on defined path
+	definedSelector: {
+		try { v: data.nested.value? }
+	}
+
+	@test(eq, {
+		data: {nested: {value: 100}}
+		definedSelector: {v: 100}
+	})
+
+	// Note: selector on undefined path would be compile error
+}
+
+// =============================================================================
+// Refer to closed structs
+// =============================================================================
+closedness: {
+	#Def: {f: int}
+
+	d: #Def
+
+	exists: {
+		try { v: #Def.f? }
+		@test(eq, {v: int})
+	}
+	notExistsDef: {
+		try { v: #Def.g? }
+		@test(err, code=eval, path=v, contains="undefined field: %s", args=[g], pos=[1:17, -8:2])
+	}
+	notExistsValue: {
+		try { v: d.g? }
+		@test(err, code=eval, path=v, contains="undefined field: %s", args=[g], pos=[1:14, -12:2])
+	}
+}
+
+
+// =============================================================================
+// Index expressions with optional
+// =============================================================================
+
+indexTests: {
+	closedList: [10, 20, 30]
+	openList: [10, 20, 30, ...]
+
+	// Index on defined position (closed list)
+	definedIndex: {
+		try { v: closedList[0]? }
+		@test(eq, {v: 10})
+	}
+
+	// Index on defined position (middle)
+	middleIndex: {
+		try { v: closedList[1]? }
+		@test(eq, {v: 20})
+	}
+
+	// Index out of range on CLOSED list - should ERROR (can never be satisfied)
+	outOfRangeClosed: {
+		try { v: closedList[10]? } else { fallback: -1 }
+		@test(err, code=eval, path=v, contains="index out of range [%d] with length %d", args=[10, 3], pos=[1:23, -16:2])
+	}
+
+	// Index out of range on CLOSED list without else - should ERROR
+	outOfRangeClosedNoElse: {
+		try { v: closedList[100]? }
+		@test(err, code=eval, path=v, contains="index out of range [%d] with length %d", args=[100, 3], pos=[1:23, -22:2])
+	}
+
+	// Index out of range on OPEN list - should trigger else (list might grow)
+	outOfRangeOpen: {
+		try { v: openList[10]? } else { fallback: -1 }
+		@test(eq, {fallback: -1})
+	}
+
+	// Index out of range on OPEN list without else - empty struct
+	outOfRangeOpenNoElse: {
+		try { v: openList[100]? }
+		@test(eq, {})
+	}
+
+	// Multiple index accesses on closed list
+	multipleIndex: {
+		try { x: closedList[0]?, y: closedList[1]?, z: closedList[2]? }
+		@test(eq, {x: 10, y: 20, z: 30})
+	}
+}
+
+// =============================================================================
+// Edge cases
+// =============================================================================
+
+edgeCases: {
+	// Empty try body (should produce empty struct)
+	emptyBody: {
+		try { }
+		@test(eq, {})
+	}
+
+	// Try with only literal (no optional refs) - should always succeed
+	literalOnly: {
+		try { x: 42 }
+		@test(eq, {x: 42})
+	}
+
+	// Multiple optional refs, first fails
+	firstFails: {
+		try { x: c?, y: a? } else { skipped: true }
+		@test(eq, {skipped: true})
+	}
+
+	// Multiple optional refs, second fails
+	secondFails: {
+		try { x: a?, y: c? } else { skipped: true }
+		@test(eq, {skipped: true})
+	}
+
+	referenceError: {
+		a: 1 / 0
+		a: _b: 2
+
+		direct: {
+			try { v: a? } else { skipped: true }
+			@test(err, code=eval, path=edgeCases.referenceError.a, contains="failed arithmetic: %v", args=[division by zero], pos=[-3:6])
+			// v shares the error from a
+		}
+		dontSkipError1: {
+			try { a._b? } else { skipped: true }
+			@test(err, code=eval, path=edgeCases.referenceError.a, contains="failed arithmetic: %v", args=[division by zero], pos=[-8:6])
+		}
+		dontSkipError2: {
+			try { a?._b? } else { skipped: true }
+			@test(err, code=eval, path=edgeCases.referenceError.a, contains="failed arithmetic: %v", args=[division by zero], pos=[-12:6])
+		}
+	}
+}
+
+// =============================================================================
+// Referencing into try results
+// =============================================================================
+
+// When referencing a field from a successful try, the field is guaranteed
+// to exist and be concrete. No ? needed outside of try context.
+
+refIntoTry: {
+	// Try that succeeds - inner fields are accessible
+	source: {
+		try { val: a? }
+		@test(eq, {val: 1})
+	}
+	// Reference into successful try result (no ? needed)
+	ref: source.val @test(eq, 1) // Should resolve to 1
+
+	// Nested try - outer succeeds, inner may or may not
+	nestedSource: {
+		try {
+			inner: {
+				try { deep: b? }
+			}
+		}
+		@test(eq, {inner: {deep: 2}})
+	}
+	// Reference into nested try result (no ? needed)
+	nestedRef: nestedSource.inner.deep  @test(eq, 2) // Should resolve to 2
+
+	// Try that fails - struct is empty, reference fails
+	nestedSkipped?: { try { c? } } @test(err, code=incomplete, path=refIntoTry, contains="field not found: %v", args=[nestedSkipped], pos=[])
+	mixedSource: {
+		try { foo: nestedSkipped? }
+		bar?: 1
+		baz: 1
+		@test(eq, {bar?: 1, baz: 1})
+	}
+	// Reference into failed try - use try to handle the missing field
+	skippedRef: {
+		try { v: mixedSource.foo? } else { missing: true }
+		@test(eq, {missing: true})
+	}
+	failedRef1: {
+		try { v: mixedSource.foo } else { missing: true }
+		@test(eq, {
+			v: _|_ @test(err, code=incomplete, contains="refIntoTry.failedRef1.v: undefined field: foo", pos=[1:24, -11:2])
+		})
+	}
+	failedRef2: {
+		try { v: mixedSource.foo } else { missing: true }
+		@test(eq, {
+			v: _|_ @test(err, code=incomplete, contains="refIntoTry.failedRef2.v: undefined field: foo", pos=[1:24, -17:2])
+		})
+	}
+	successRef: {
+		try { v: mixedSource.baz? } else { missing: true }
+		@test(eq, {v: 1})
+	}
+}
+
+// =============================================================================
+// Error precedence: real errors should not be masked by OptionalUndefined
+// =============================================================================
+
+errorPrecedence: {
+	// Type error with optional that exists - should error
+	typeErrorDefined: {
+		try { v: a? + "string" } else { fallback: "ok" }
+		@test(err, code=eval, path=v,
+			contains="invalid operands %s and %s to '%s' (type %s and %s)",
+			args=[1, "string", +, int, string], pos=[1:12, -376:4, 1:17])
+	}
+
+	// Type error AND undefined optional - depends on evaluation order
+	// If c? is evaluated first and fails, the type error is never reached
+	typeErrorUndefined: {
+		try { v: c? + "string" } else { fallback: "ok" }
+		@test(eq, {fallback: "ok"})
+	}
+
+	// Division by zero with optional
+	divByZero: {
+		try { v: a? / 0 } else { fallback: "ok" }
+		@test(err, code=eval, path=v, contains="failed arithmetic: %v",
+			args=[division by zero], pos=[1:12])
+	}
+
+	// Error from conflicting values
+	conflictError: {
+		try { v: a? & "notanint" } else { fallback: "ok" }
+		@test(err, code=eval, path=v,
+			contains="conflicting values %s and %s (mismatched types %s and %s)",
+			args=["notanint", 1, string, int],
+			pos=[-398:4, 1:12, 1:17],
+			hint="the two struct literal positions dropped out at v0.18.0: a try or comprehension conjunct is no longer split into a node of its own, so its literal contributes no position of its own")
+	}
+
+	// Mixed case: OptionalUndefined in one field, real error in another
+	// The real error should still propagate
+	mixedError: {
+		try {
+			x: c?      // undefined
+			y: 1 / 0   // real error (independent)
+		} else { fallback: "ok" }
+		@test(eq, {fallback: "ok"})
+	}
+
+	// Mixed case 2: multiple optionals, one undefined, one with error
+	mixedErrorMultiple: {
+		try {
+			x: a?      // defined (1)
+			y: c?      // undefined
+			z: a? / 0  // real error
+		} else { fallback: "ok" }
+		@test(eq, {fallback: "ok"})
+	}
+}
+
+// =============================================================================
+// Assignment form: try x = expr
+// =============================================================================
+
+assignmentForm: {
+	// Basic assignment with defined value
+	basicDefined: {
+		try x = a? { result: x }
+		@test(eq, {result: 1})
+	}
+
+	// Assignment with undefined optional - should trigger else
+	basicUndefined: {
+		try x = c? { result: x } else { fallback: 0 }
+		@test(eq, {fallback: 0})
+	}
+
+	// Assignment without else - should produce empty struct
+	noElseUndefined: {
+		try x = c? { result: x }
+		@test(eq, {})
+	}
+
+	// Assignment with expression
+	withExpression: {
+		try sum = a? + b? { result: sum }
+		@test(eq, {result: 3})
+	}
+
+	// Assignment with failing expression - triggers else
+	withFailingExpr: {
+		try sum = a? + c? { result: sum } else { fallback: -1 }
+		@test(eq, {fallback: -1})
+	}
+
+	// Chained assignments
+	chained: {
+		try x = a? try y = b? { result: x + y }
+		@test(eq, {result: 3})
+	}
+
+	// Assignment with selector
+	withSelector: {
+		data: { inner: 42 }
+		try v = data.inner? { result: v }
+		@test(eq, {data: {inner: 42}, result: 42})
+	}
+
+	// Assignment with index
+	withIndex: {
+		list: [10, 20, 30]
+		try v = list[1]? { result: v }
+		@test(eq, {list: [10, 20, 30], result: 20})
+	}
+
+	// Assignment with out-of-range index on closed list - should ERROR
+	withOutOfRangeIndex: {
+		list: [10, 20, 30]
+		try v = list[10]? { result: v } else { fallback: -1 }
+		@test(err, code=eval, path=result,
+			contains="index out of range [%d] with length %d", args=[10, 3], pos=[2:16, 1:3])
+	}
+
+	// Assignment with out-of-range index on open list - should trigger else
+	withOutOfRangeIndexOpen: {
+		list: [10, 20, 30, ...]
+		try v = list[10]? { result: v } else { fallback: -1 }
+		@test(eq, {list: [10, 20, 30], fallback: -1})
+	}
+
+	// Assignment used in nested expression
+	nestedUse: {
+		try x = a? { inner: { value: x * 2 } }
+		@test(eq, {inner: {value: 2}})
+	}
+
+	// Multiple chained try assignments with one failing
+	chainedOneFails: {
+		try x = a? try y = c? { result: x + y }
+		@test(eq, {})
+	}
+
+	// Assignment with real error - should propagate
+	withRealError: {
+		try x = a? / 0 { result: x } else { fallback: "ok" }
+		@test(err, code=eval, path=result,
+			contains="failed arithmetic: %v", args=[division by zero], pos=[1:11])
+	}
+
+	// Assignment combined with for
+	withFor: {
+		try x = b? for i, v in [1, 2] { "\(i)": x + v }
+		@test(eq, {"0": 3, "1": 4})
+	}
+
+	// Assignment combined with if
+	withIf: {
+		try x = a? if x > 0 { positive: x }
+		@test(eq, {positive: 1})
+	}
+
+	// Assignment combined with let
+	withLet: {
+		try x = a? let y = x * 2 { doubled: y }
+		@test(eq, {doubled: 2})
+	}
+}
+
+// =============================================================================
+// Nested try clauses: an empty inner try in the outer try body should be a
+// no-op and must not interfere with the outer try's detection of failed
+// optional references. https://cuelang.org/issue/4347
+// =============================================================================
+
+// Outer try has a failed optional reference (foo?). The empty inner try {}
+// is a no-op and must not interfere with the outer's detection of the
+// failure. The selector on the struct literal forces concrete evaluation.
+nestedTry: emptyInnerInBody: {
+	foo?: foo2: int
+	bar: {
+		try {
+			foo?.foo2 & { try {} }
+		}
+	}
+}.bar @test(eq, {})
+
+nestedTry: emptyInnerWithElse: {
+	foo?: foo2: int
+	bar: {
+		try {
+			foo?.foo2 & { try {} }
+		} else {
+			fallback: -1
+		}
+	}
+}.bar @test(eq, {fallback: -1})
+
+// Sibling form: the empty inner try {} is in a sibling field, not in a
+// conjunction with the failing optional reference.
+nestedTry: emptyInnerSibling: {
+	foo?: foo2: int
+	bar: {
+		try {
+			x: foo?.foo2
+			y: { try {} }
+		} else {
+			fallback: -1
+		}
+	}
+}.bar @test(eq, {fallback: -1})
+
+// Parent and child try clauses both reference the same optional field.
+// Undefined: both should fail and the outer's else should run.
+nestedTry: sameFieldUndefined: {
+	try {
+		x: c?
+		try { y: c? }
+	} else {
+		fallback: -1
+	}
+} @test(eq, {fallback: -1})
+
+// Parent and child try clauses both reference the same optional field.
+// Defined: both succeed; the outer yields the merged body.
+nestedTry: sameFieldDefined: {
+	foo: 99
+	try {
+		x: foo?
+		try { y: foo? }
+	} else {
+		fallback: -1
+	}
+} @test(eq, {foo: 99, x: 99, y: 99})
+
+// Two sibling try clauses referencing the same optional field.
+// Undefined: both fail and yield nothing.
+siblingTries: sameFieldUndefined: {
+	try { x: c? }
+	try { y: c? }
+} @test(eq, {})
+
+// Two sibling try clauses referencing the same optional field.
+// Defined: both succeed and contribute their body.
+siblingTries: sameFieldDefined: {
+	foo: 99
+	try { x: foo? }
+	try { y: foo? }
+} @test(eq, {foo: 99, x: 99, y: 99})
+
+// Variants of emptyInnerInBody where the inner try body itself contains a
+// ?-marked reference. The inner try therefore registers its own body, but the
+// outer foo? failure is attributed to the outer body by structural ancestry,
+// so the inner try does not erase it and the outer try still discards.
+
+// Inner body references a defined optional; the outer foo? fails, so the whole
+// outer try yields nothing.
+nestedTry: optionalInnerDefined: {
+	foo?: foo2: int
+	bar: 7
+	out: {
+		try {
+			foo?.foo2 & { try { z: bar? } }
+		}
+	}
+}.out @test(eq, {})
+
+// As above but with an else clause, which runs because the outer foo? fails.
+nestedTry: optionalInnerDefinedWithElse: {
+	foo?: foo2: int
+	bar: 7
+	out: {
+		try {
+			foo?.foo2 & { try { z: bar? } }
+		} else {
+			fallback: -1
+		}
+	}
+}.out @test(eq, {fallback: -1})
+
+// Inner body references an undefined optional; the inner try fails on its own
+// and the outer foo? also fails, so the else clause runs.
+nestedTry: optionalInnerUndefined: {
+	foo?: foo2: int
+	out: {
+		try {
+			foo?.foo2 & { try { z: c? } }
+		} else {
+			fallback: -1
+		}
+	}
+}.out @test(eq, {fallback: -1})
+
+// =============================================================================
+// Try bodies containing disjunctions. Evaluating a disjunction clones the
+// node context, so attribution of a failed ?-marked reference must survive
+// cloning. https://cuelang.org/issue/4347
+// =============================================================================
+
+// Disjunction as a sibling field within the try body. The optional resolves,
+// so the try yields its body, including the unresolved disjunction.
+nestedTry: disjSiblingDefined: {
+	foo: 7
+	try {
+		pick: *1 | 2
+		v: foo?
+	} else { fallback: -1 }
+} @test(eq, {foo: 7, pick: *1 | 2, v: 7})
+
+// As above but the optional is undefined, so the try is discarded and the
+// else runs. The sibling disjunction never materializes.
+nestedTry: disjSiblingUndefined: {
+	foo?: int
+	try {
+		pick: *1 | 2
+		v: foo?
+	} else { fallback: -1 }
+} @test(eq, {foo?: int, fallback: -1})
+
+// The try body root is itself a disjunction. The optional resolves in the
+// first branch, so the try yields the whole disjunction.
+nestedTry: disjBodyDefined: {
+	foo: 9
+	try { {x: foo?} | {x: 0} } else { fallback: -1 }
+} @test(eq, {foo: 9, x: 9} | {foo: 9, x: 0})
+
+// The try body root is a disjunction and its first branch references an
+// undefined optional. A failed ?-reference in any branch discards the whole
+// try, so the else runs even though the second branch is self-consistent.
+nestedTry: disjBodyUndefined: {
+	foo?: int
+	try { {x: foo?} | {x: 0} } else { fallback: -1 }
+} @test(eq, {foo?: int, fallback: -1})
+
+// =============================================================================
+// Original recursive tests
+// =============================================================================
+
+recursive: t1: { try { for x in [b?] { x } } }           @test(eq, 2)
+recursive: t2: { try { {x: b?, y: c?} } }                @test(eq, {})
+recursive: t3: { try { {x: b?, y: c?} } else { z: 23 }}  @test(eq, {z: 23})
+
+// =============================================================================
+// Try clause as a list element
+// =============================================================================
+
+listElems: {
+	// Struct form yielding a value into the list when the reference resolves.
+	defined: [try { a? }] @test(eq, [1])
+
+	// Struct form discards its output when the optional reference fails.
+	undefined: [try { c? }] @test(eq, [])
+
+	// Binding form in a list element.
+	binding: [try v = a? { v + 1 }] @test(eq, [2])
+
+	// for clause followed by a try clause in a list element.
+	forTry: [for x in [a, b] try { x }] @test(eq, [1, 2])
+
+	// else clause when the optional reference fails.
+	withElse: [try { c? } else { -1 }] @test(eq, [-1])
+}
+
+// =============================================================================
+// Let referenced from a try body over a still-evaluating struct
+// =============================================================================
+
+// A let referenced from a try body resolves to a cycle placeholder while the
+// enclosing struct is still evaluating. Looking up a field on the unified
+// result used to recompute that placeholder without bound, hanging evaluation;
+// it must terminate with an incomplete error for the unprotected reference to
+// the absent optional field. https://cuelang.org/issue/4421
+letTryCycle: {
+	_d: {
+		let _x = {inner?: bool}
+		try { c: "\(_x.inner)" }
+	}
+	out: (_d & {}).c @test(err, code=incomplete, contains="cannot reference optional field: inner")
+}
+
+// =============================================================================
+// A sibling for comprehension over a field the try body contributes to
+// =============================================================================
+
+// The for comprehension must wait for the preceding try to complete before
+// iterating a.items; evalv3 used to iterate too early, leaving a.results
+// empty. Also, the try body's sandbox pre-evaluation must not freeze the
+// pending a.items.item1 arc in the main tree. https://cuelang.org/issue/4098
+issue4098: {
+	a: {
+		flag?: bool
+		items: [string]:   string
+		results: [string]: int
+	}
+
+	a: flag: true
+
+	try {
+		if a.flag? == true {
+			a: items: item1: "data1"
+		}
+	}
+
+	for k, v in a.items {
+		a: results: (k): 2
+	}
+
+	@test(eq, {
+		a: {flag: true, items: {item1: "data1"}, results: {item1: 2}}
+	})
+}
+
+// Only the try body itself is pre-evaluated tentatively. Rooted vertices it
+// references, such as ext, must evaluate exactly as they would without the
+// try: here, a and b depend on each other cyclically, which must surface as
+// an error. Deferring the unblocking of their tasks as well left ext
+// finalized with a computed from a partial b, and b later gaining x.
+tryRootedCycle: {
+	try {out: ext}
+	ext: {
+		a: [for k, v in b {k}]
+		b: {seed: 1, if len(a) == 1 {x: 1}} @test(err, code=incomplete, contains="error in call to len")
+	}
+}
+
+tryNestedRootedCycle: {
+	try {try {out: ext}}
+	ext: {
+		a: [for k, v in b {k}]
+		b: {seed: 1, if len(a) == 1 {x: 1}} @test(err, code=incomplete, contains="error in call to len")
+	}
+}
+
+// As a default disjunct, the cyclic struct is discarded in favor of the
+// other disjunct, just as without the try.
+tryRootedCycleDisjunct: {
+	try {out: ext}
+	ext: *{
+		a: [for k, v in b {k}]
+		b: {seed: 1, if len(a) == 1 {x: 1}}
+	} | {}
+	@test(eq, {out: {}, ext: {}})
+}
+
+// =============================================================================
+// Try body fields shadowing fields of the enclosing struct
+// =============================================================================
+
+// The try body is embedded into the enclosing struct, so a ?-marked reference
+// through a field the body declares must see the fields the enclosing struct
+// contributes to that field as well.
+// https://github.com/cue-lang/cue/discussions/4482
+shadowing: {
+	// The reporter's example: x.a is only declared outside the try body.
+	outerField: {
+		x: {a?: int, b?: int}
+		x: a: 1
+		try { x: b: x.a? } else { fallback: -1 }
+	} @test(eq, {x: {a: 1, b: 1}})
+
+	// Still discarded when the field is absent from both.
+	outerFieldUndefined: {
+		x: {a?: int, b?: int}
+		try { x: b: x.a? } else { fallback: -1 }
+	} @test(eq, {x: {a?: int, b?: int}, fallback: -1})
+
+	// Deeper path through body fields.
+	nestedPath: {
+		x: y: a: 1
+		try { x: y: b: x.y.a? }
+	} @test(eq, {x: y: {a: 1, b: 1}})
+
+	// Index form.
+	indexForm: {
+		x: {a: 1}
+		try { x: b: x["a"]? }
+	} @test(eq, {x: {a: 1, b: 1}})
+
+	// The shadowing body belongs to an enclosing try, whose pre-evaluation
+	// hosts the inner one.
+	nestedTry: {
+		x: a: 1
+		try {
+			x: b: 2
+			try { x: c: x.a? }
+		}
+	} @test(eq, {x: {a: 1, b: 2, c: 1}})
+
+	// The outer field is produced by a comprehension.
+	outerFieldFromFor: {
+		src: {a: 1}
+		x: { for k, v in src { (k): v } }
+		try { x: b: x.a? }
+	} @test(eq, {src: {a: 1}, x: {a: 1, b: 1}})
+
+	// The binding form evaluates its expression on its own: nothing outside
+	// the struct literal can supply the field its own a? refers to.
+	bindingExpr: {
+		a: 1
+		try v = {a?: int, b: a?} {ok: true} else {fallback: true}
+	} @test(eq, {a: 1, fallback: true})
+
+	// A chained ?-marked selector through a field the body declares.
+	chained: {
+		x: a: foo: 1
+		try { x: b: x.a?.foo? } else { fallback: true }
+	} @test(eq, {x: {a: {foo: 1}, b: 1}})
+
+	chainedUndefined: {
+		x: a: {}
+		try { x: b: x.a?.foo? } else { fallback: true }
+	} @test(eq, {x: {a: {}}, fallback: true})
+
+	// The base of the failing lookup is reached through a let or for binding,
+	// or through a field structure-shared with a rooted vertex.
+	letBase: {
+		x: a: 1
+		try { x: b: 1, let L = x, y: L.a? } else { fallback: true }
+	} @test(eq, {x: {a: 1}, fallback: true}, incorrect) @test(eq:todo, {x: {a: 1, b: 1}, y: 1})
+
+	forBase: {
+		x: a: 1
+		try { x: b: 1, for k, v in {p: x} { y: (k): v.a? } } else { fallback: true }
+	} @test(eq, {x: {a: 1}, fallback: true}, incorrect) @test(eq:todo, {x: {a: 1, b: 1}, y: {p: 1}})
+
+	sharedBase: {
+		x: a: 1
+		s: {c: 1}
+		try { x: s, y: x.a? } else { fallback: true }
+	} @test(eq, {x: {a: 1}, s: {c: 1}, fallback: true}, incorrect) @test(eq:todo, {x: {a: 1, c: 1}, s: {c: 1}, y: 1})
+}
+
+// =============================================================================
+// Optional field that is a sibling of the try clause
+// =============================================================================
+
+// Evaluating a ?-marked reference to an absent optional sibling blocks the
+// try body's task on that lazily evaluated arc. Finalizing the body must run
+// the task, as a failed ?-marked reference is only attributed to the try
+// while its body is being pre-evaluated; leaving it for a later regular
+// finalize yields the body for real, and the reference then fails for good.
+// https://cuelang.org/issue/4483
+issue4483: {
+	binary: {
+		a?: int
+		try {b: a? + 1}
+		@test(eq, {a?: int})
+	}
+	comparison: {
+		a?: int
+		try {b: a? > 1}
+		@test(eq, {a?: int})
+	}
+	interpolation: {
+		a?: string
+		try {b: "x\(a?)"}
+		@test(eq, {a?: string})
+	}
+	bound: {
+		a?: int
+		try x = {value: a? + 1} {b: x}
+		@test(eq, {a?: int})
+	}
+	// The guard on the yielded body fails to hold; before the guards case
+	// below was fixed, this shape panicked as well.
+	guarded: {
+		a?: int
+		try x = {value: a? + 1} if x.value > 5 {b: x}
+		@test(eq, {a?: int})
+	}
+	// Using the reference as a conjunct, or with the optional field in an
+	// enclosing scope, never blocked; covered for contrast.
+	conjunct: {
+		a?: int
+		try {b: a?}
+		@test(eq, {a?: int})
+	}
+	enclosing: {
+		a?: int
+		s: {try {b: a? + 1}}
+		@test(eq, {a?: int, s: {}})
+	}
+	// Both guards block on the lazily evaluated optional siblings, so both
+	// comprehensions are retried by the same unblocking loop of the enclosing
+	// vertex, the second one behind the first try body's finalize. That
+	// finalize used to clear the tail of the shared blocking queue under the
+	// loop, which then panicked on the nil entry.
+	guards: {
+		a?: int
+		try x = {value: 1} if x.value > a {out: x}
+		b?: int
+		try y = {value: 1} if y.value > b {out: y}
+	} @test(err, code=incomplete, contains="cannot reference optional field: a")
+}
+
+-- expect/error --
+closedness.d.f: incomplete value int:
+    ./in.cue:199:12
+    ./in.cue:201:5
+closedness.exists.v: incomplete value int:
+    ./in.cue:199:12
+    ./in.cue:204:12
+errorPrecedence.conflictError.v: conflicting values "notanint" and 1 (mismatched types string and int):
+    ./in.cue:7:4
+    ./in.cue:406:12
+    ./in.cue:406:17
+incomplete: incomplete value int:
+    ./in.cue:10:13
+incompleteOK.x: incomplete value int:
+    ./in.cue:10:13
+    ./in.cue:66:11
+nestedTry.disjBodyDefined: incomplete value {foo:9,x:9} | {foo:9,x:0}:
+    ./in.cue:695:29
+requiredUnfilled.a: field is required but not present:
+    ./in.cue:82:2
+    ./in.cue:83:6
+requiredWithType.a: field is required but not present:
+    ./in.cue:100:2
+    ./in.cue:101:6
+requiredUnfilled.x: required field missing: a:
+    ./in.cue:83:11
+requiredWithType.x: required field missing: a:
+    ./in.cue:101:11
+closedness.notExistsDef.v: undefined field: g:
+    ./in.cue:208:17
+    ./in.cue:199:2
+closedness.notExistsValue.v: undefined field: g:
+    ./in.cue:212:14
+    ./in.cue:199:2
+indexTests.outOfRangeClosed.v: index out of range [10] with length 3:
+    ./in.cue:240:23
+    ./in.cue:223:2
+indexTests.outOfRangeClosedNoElse.v: index out of range [100] with length 3:
+    ./in.cue:246:23
+    ./in.cue:223:2
+edgeCases.referenceError.a: failed arithmetic: division by zero:
+    ./in.cue:299:6
+refIntoTry.failedRef1.v: undefined field: foo:
+    ./in.cue:360:24
+    ./in.cue:348:2
+refIntoTry.failedRef2.v: undefined field: foo:
+    ./in.cue:366:24
+    ./in.cue:348:2
+errorPrecedence.typeErrorDefined.v: invalid operands 1 and "string" to '+' (type int and string):
+    ./in.cue:384:12
+    ./in.cue:7:4
+    ./in.cue:384:17
+errorPrecedence.divByZero.v: failed arithmetic: division by zero:
+    ./in.cue:399:12
+assignmentForm.withOutOfRangeIndex.result: index out of range [10] with length 3:
+    ./in.cue:493:16
+    ./in.cue:492:3
+assignmentForm.withRealError.result: failed arithmetic: division by zero:
+    ./in.cue:519:11
+letTryCycle.out: invalid interpolation: cannot reference optional field: inner:
+    ./in.cue:749:12
+    ./in.cue:749:18
+tryRootedCycle.ext.b: error in call to len: incomplete argument list (type list):
+    ./in.cue:795:19
+    ./in.cue:794:6
+tryNestedRootedCycle.ext.b: error in call to len: incomplete argument list (type list):
+    ./in.cue:803:19
+    ./in.cue:802:6
+issue4483.guards: cannot reference optional field: a:
+    ./in.cue:963:35
+issue4483.guards: cannot reference optional field: b:
+    ./in.cue:965:35

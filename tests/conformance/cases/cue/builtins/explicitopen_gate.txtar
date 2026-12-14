@@ -1,0 +1,20 @@
+# source: cue-src/testdata/builtins/explicitopen_gate.txtar
+cmd: export
+arg: in.cue
+-- in/cue.mod/module.cue --
+module: "mod.test"
+language: version: "v0.17.0"
+-- in/in.cue --
+// Neither builtin may be used if explicitopen is not set.
+closeAll: {
+	err: __closeAll({}) @test(err, code=eval, contains="__closeAll may only be used when explicitopen is enabled", pos=[0:7])
+}
+
+reclose: {
+	t1: err: __reclose({}) @test(err, code=eval, contains="error in call to %s", args=[__reclose], pos=[0:11])
+}
+-- expect/error --
+closeAll.err: error in call to __closeAll: __closeAll may only be used when explicitopen is enabled:
+    ./in.cue:3:7
+reclose.t1.err: error in call to __reclose: __reclose may only be used when explicitopen is enabled:
+    ./in.cue:7:11

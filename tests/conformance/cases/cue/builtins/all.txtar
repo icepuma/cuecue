@@ -1,0 +1,53 @@
+# source: cue-src/testdata/builtins/all.txtar
+cmd: export
+arg: in.cue
+arg: issue3412.cue
+-- in/in.cue --
+fatalArg: {
+	x: len("eee" + 'eee') @test(err, code=eval,
+		contains="invalid operands",
+		args= ["eee", 'eee', string, bytes], pos=[0:9, 0:17])
+}
+
+// don't call builtin for a permanent error of a child node
+fatalChild: {
+	#b: {}
+	x: and([{a: #b.c}]) @test(err, at=a, code=eval, contains="undefined field: c", pos=[0:17, -1:2])
+}
+
+// allow incomplete child values. The error will persist after `and` is
+// evaluated down the line. This allows the and-ing of templates that may
+// complete later.
+okIncompleteChild: {
+	b: {}
+	x: and([{a: b.c}, {b: 1}]) @test(eq, {
+		a: _|_ @test(err, code=incomplete, contains="undefined field: c")
+		b: 1
+	})
+}
+-- in/issue3412.cue --
+// Tests that using and() in a pattern constraint with a definition
+// reference defined after its use does not crash (nil pointer
+// dereference in matchPatternValue). Issue: evalv3 panicked when
+// #constraints appeared after its usage in the pattern key.
+// https://cuelang.org/issue/3412
+andInPattern: {
+	out: {
+		[and(#constraints)]: _
+		someKey: {}
+	} @test(eq, {
+		[=~"^.*$"]: _
+		someKey: {}
+	})
+	#constraints: [=~"^.*$"] @test(eq, [=~"^.*$"])
+}
+-- expect/error --
+fatalArg.x: invalid operands "eee" and 'eee' to '+' (type string and bytes):
+    ./in.cue:2:9
+    ./in.cue:2:17
+fatalChild.x.a: undefined field: c:
+    ./in.cue:10:17
+    ./in.cue:9:2
+okIncompleteChild.x.a: undefined field: c:
+    ./in.cue:18:16
+    ./in.cue:17:2

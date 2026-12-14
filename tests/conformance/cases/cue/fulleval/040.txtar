@@ -1,0 +1,33 @@
+# source: cue-src/testdata/fulleval/040.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+#Task: {
+	{
+		op:          "pull"
+		tag:         *"latest" | string
+		refToTag:    tag
+		tagExpr:     tag + "dd"
+		tagInString: "\(tag)"
+	} | {
+		op: "scratch"
+	}
+}
+
+foo: #Task & {"op": "pull"} @test(eq, {
+	op: "pull"
+	tag: *"latest" | string
+	refToTag: *"latest" | string
+	tagExpr: "latestdd"
+	tagInString: "latest"
+})
+-- expect/export.json --
+{
+    "foo": {
+        "op": "pull",
+        "tag": "latest",
+        "refToTag": "latest",
+        "tagExpr": "latestdd",
+        "tagInString": "latest"
+    }
+}

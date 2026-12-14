@@ -1,0 +1,48 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/vet_req.txtar
+cmd: export
+arg: data.json
+arg: in.cue
+-- in/in.cue --
+x!: string
+-- in/data.json --
+{}
+-- in/data.yaml --
+y: 1
+-- in/schema.cue --
+name!: string
+nested: {
+	req!: int
+}
+-- in/def.cue --
+#Schema: {
+	name!: string
+	nested: {
+		req!: int
+	}
+}
+-- in/data1.yaml --
+nested: {}
+-- in/data2.yaml --
+name: foo
+nested:
+  other: true
+-- in/data3.json --
+{
+	"nested": {"req": 3}
+}
+-- in/embed/cue.mod/module.cue --
+module: "test.example"
+language: version: "v0.14.0"
+-- in/embed/x.cue --
+@extern(embed)
+package p
+
+x: {name!: string} & _ @embed(file=x.json)
+-- in/embed/x.json --
+{
+	"other": 1
+}
+-- expect/error --
+x: field is required but not present:
+    ./data.json:1:1
+    ./in.cue:1:1

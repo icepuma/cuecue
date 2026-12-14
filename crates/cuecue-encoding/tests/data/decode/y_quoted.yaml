@@ -1,0 +1,4 @@
+a: 'it''s'
+b: "tab\tnl\nuni\u00e9\x41\U0001F600"
+c: "line
+  folded"

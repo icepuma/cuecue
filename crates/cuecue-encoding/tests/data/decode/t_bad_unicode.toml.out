@@ -1,0 +1,3 @@
+exit 1
+invalid hexadecimal digit in unicode escape sequence:
+    ./t_bad_unicode.toml:1:10

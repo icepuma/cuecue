@@ -1,0 +1,3 @@
+exit 1
+multiline literal string not terminated by ''':
+    ./t_unterminated_mllit.toml:1:11

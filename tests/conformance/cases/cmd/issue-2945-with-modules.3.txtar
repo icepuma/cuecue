@@ -1,0 +1,26 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/issue-2945-with-modules.txtar
+cmd: export
+arg: mod.example/p
+-- in/cue.mod/module.cue --
+module: "mod.example@v0"
+language: version: "v0.8.0"
+-- in/x.cue --
+package x
+
+x: 5
+-- in/p/p.cue --
+package p
+
+p: 4
+-- in/root.golden --
+{
+    "x": 5
+}
+-- in/p.golden --
+{
+    "p": 4
+}
+-- expect/export.json --
+{
+    "p": 4
+}

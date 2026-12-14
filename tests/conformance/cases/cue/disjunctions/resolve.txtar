@@ -1,0 +1,21 @@
+# source: cue-src/testdata/disjunctions/resolve.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+resolveAcrossDisjunct: t1: {
+	{} | { #B: 1} // d resolves to 1 in the second case.
+	{d: #B} | {}
+	#B: int
+	@test(eq, {#B: int, d: int} | {#B: int} | {#B: 1, d: 1} | {#B: 1})
+}
+resolveAcrossDisjunct: nested: {
+	{} | { a: b: #B: 1} // d resolves to 1 in the second case.
+	{d: a.b.#B} | {}
+	a: b: #B: int
+	@test(eq, {a: {b: {#B: int}}, d: int} | {a: {b: {#B: int}}} | {a: {b: {#B: 1}}, d: 1} | {a: {b: {#B: 1}}})
+}
+-- expect/error --
+resolveAcrossDisjunct.nested: incomplete value {a:{b:{#B:int}},d:int} | {a:{b:{#B:int}}} | {a:{b:{#B:1}},d:1} | {a:{b:{#B:1}}}:
+    ./in.cue:7:32
+resolveAcrossDisjunct.t1: incomplete value {#B:int,d:int} | {#B:int} | {#B:1,d:1} | {#B:1}:
+    ./in.cue:1:28

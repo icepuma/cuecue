@@ -1,0 +1,37 @@
+# source: cue-src/testdata/fulleval/022_references_from_template_to_concrete.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+// res is a list containing t; res[0] shares t's vertex.
+res: [t] @test(eq, [{x: {a: "XDDDD", b: str: "DDDD", c: "X"}}]) @test(shareID=T, at=0)
+t: {
+	[string]~(X,_): {
+		a: c + b.str
+		b: str: string
+		c: "X"
+	}
+	x: {b: str: "DDDD"} @test(eq, {a: "XDDDD", b: str: "DDDD", c: "X"})
+} @test(shareID=T)
+-- expect/export.json --
+{
+    "res": [
+        {
+            "x": {
+                "a": "XDDDD",
+                "b": {
+                    "str": "DDDD"
+                },
+                "c": "X"
+            }
+        }
+    ],
+    "t": {
+        "x": {
+            "a": "XDDDD",
+            "b": {
+                "str": "DDDD"
+            },
+            "c": "X"
+        }
+    }
+}

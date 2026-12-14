@@ -1,0 +1,28 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/export_compact.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+// the a field
+a: 1
+b: {x: 1, y: 2, zw: 3}
+list: [1, 2, 3]
+big: {field1: "a fairly long string value here", field2: "another fairly long string value here", field3: "yet another fairly long string value here"}
+-- expect/export.json --
+{
+    "a": 1,
+    "b": {
+        "x": 1,
+        "y": 2,
+        "zw": 3
+    },
+    "list": [
+        1,
+        2,
+        3
+    ],
+    "big": {
+        "field1": "a fairly long string value here",
+        "field2": "another fairly long string value here",
+        "field3": "yet another fairly long string value here"
+    }
+}

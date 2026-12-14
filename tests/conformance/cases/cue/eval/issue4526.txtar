@@ -1,0 +1,203 @@
+# source: cue-src/testdata/eval/issue4526.txtar
+cmd: export
+arg: in.cue
+-- in/cue.mod/module.cue --
+module: "test.com"
+language: version: "v0.17.0"
+-- in/in.cue --
+// The reported case: cfg shares input.a, a reference to the same definition.
+reported: {
+	early: out.a.items @test(eq, {})
+
+	#Flags: flags: enabled: bool | *false
+
+	input: a: #Flags
+
+	#Inner: {
+		cfg: _
+		items: {
+			if cfg.flags.enabled {x: 1}
+		}
+	}
+
+	#Outer: O={
+		cfg:   #Flags
+		inner: #Inner & {cfg: O.cfg}
+		items: {for k, v in O.inner.items {(k): v}}
+	}
+
+	out: a: #Outer & {cfg: input.a}
+	late: out.a.inner.cfg.flags.enabled @test(eq, bool | *false)
+}
+
+// Without a definition on the sharing field: a field of a definition shares a
+// regular field declared later.
+forward: {
+	early: out.a.inner.items @test(eq, {})
+
+	#Flags: flags: enabled: bool | *false
+
+	input: a: #Flags
+
+	out: a: #Outer
+	#Outer: {
+		inner: {
+			cfg: out.a.cfg
+			items: {
+				if cfg.flags.enabled {x: 1}
+			}
+		}
+		cfg: input.a
+	}
+	late: out.a.inner.cfg.flags.enabled @test(eq, bool | *false)
+}
+// The shared chain read as the source of a for comprehension.
+forSource: {
+	early: [for k, _ in out.a.inner.cfg.flags {k}] @test(eq, ["enabled"])
+
+	#Flags: flags: enabled: bool | *false
+
+	input: a: #Flags
+
+	out: a: #Outer
+	#Outer: {
+		cfg: input.a
+		inner: cfg: out.a.cfg
+	}
+}
+
+// The shared chain within the default disjunct of the field read early.
+disjunct: {
+	early: {if out.a.inner.cfg.flags.enabled.deep {x: 1}} @test(eq, {})
+
+	#Flags: flags: enabled: deep: bool | *false
+
+	input: a: #Flags
+
+	out: a: *#Outer | #Other
+	#Other: other: int
+	#Outer: {
+		cfg: input.a
+		inner: cfg: out.a.cfg
+	}
+}
+-- expect/export.json --
+{
+    "reported": {
+        "early": {},
+        "input": {
+            "a": {
+                "flags": {
+                    "enabled": false
+                }
+            }
+        },
+        "out": {
+            "a": {
+                "cfg": {
+                    "flags": {
+                        "enabled": false
+                    }
+                },
+                "inner": {
+                    "cfg": {
+                        "flags": {
+                            "enabled": false
+                        }
+                    },
+                    "items": {}
+                },
+                "items": {}
+            }
+        },
+        "late": false
+    },
+    "forward": {
+        "early": {},
+        "input": {
+            "a": {
+                "flags": {
+                    "enabled": false
+                }
+            }
+        },
+        "out": {
+            "a": {
+                "inner": {
+                    "cfg": {
+                        "flags": {
+                            "enabled": false
+                        }
+                    },
+                    "items": {}
+                },
+                "cfg": {
+                    "flags": {
+                        "enabled": false
+                    }
+                }
+            }
+        },
+        "late": false
+    },
+    "forSource": {
+        "early": [
+            "enabled"
+        ],
+        "input": {
+            "a": {
+                "flags": {
+                    "enabled": false
+                }
+            }
+        },
+        "out": {
+            "a": {
+                "cfg": {
+                    "flags": {
+                        "enabled": false
+                    }
+                },
+                "inner": {
+                    "cfg": {
+                        "flags": {
+                            "enabled": false
+                        }
+                    }
+                }
+            }
+        }
+    },
+    "disjunct": {
+        "early": {},
+        "input": {
+            "a": {
+                "flags": {
+                    "enabled": {
+                        "deep": false
+                    }
+                }
+            }
+        },
+        "out": {
+            "a": {
+                "cfg": {
+                    "flags": {
+                        "enabled": {
+                            "deep": false
+                        }
+                    }
+                },
+                "inner": {
+                    "cfg": {
+                        "flags": {
+                            "enabled": {
+                                "deep": false
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

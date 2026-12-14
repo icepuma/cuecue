@@ -1,0 +1,19 @@
+# source: https://github.com/cue-lang/cue/issues/1044
+# recursive definition with list disjuncts and a default
+arg: in.cue
+-- in/in.cue --
+A: #TypedObject & {
+	childs: {
+		B: #TypedObject & {}
+	}
+}
+
+#TypedObject: {
+	type: #Type | *"string"
+	childs: [_]: #TypedObject
+}
+
+#Type: #BasicType | #ComplexType | [#BasicType] | [#ComplexType]
+#ComplexType: [_]: #Type
+
+#BasicType: "int" | "uint" | "string"

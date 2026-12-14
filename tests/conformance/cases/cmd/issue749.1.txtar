@@ -1,0 +1,14 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/issue749.txtar
+cmd: export
+arg: ./float.cue
+-- in/float.cue --
+import "strconv"
+
+x : strconv.ParseFloat("3.14", 32)
+y : strconv.ParseFloat("3.14", 64)
+
+-- expect/export.json --
+{
+    "x": 3.140000104904175,
+    "y": 3.14
+}

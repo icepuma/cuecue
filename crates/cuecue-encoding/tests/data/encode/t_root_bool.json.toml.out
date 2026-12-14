@@ -1,0 +1,2 @@
+exit 1
+toml: cannot encode a bool as a document root

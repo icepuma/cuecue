@@ -1,0 +1,46 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/load_pkg.txtar
+cmd: export
+arg: kube.cue
+arg: foo/kube2.cue
+-- in/different-packages.stderr --
+found packages "kube" (kube.cue) and "kube2" (kube2.cue) in "."
+-- in/data.cue --
+foo:3
+-- in/t.cue --
+foo: int
+bar: 3
+-- in/kube.cue --
+package kube
+
+foo: int
+bar: 3
+-- in/foo/kube2.cue --
+package kube2
+
+foo: int
+bar: 3
+-- in/sort/print.cue --
+files: {}
+flat: [for k, _ in files {k}]
+-- in/sort/root_1.cue --
+files: root_1: 0
+-- in/sort/root_2/child_1.cue --
+files: child_1: 0
+-- in/sort/root_2/child_2.cue --
+files: child_2: 0
+-- in/sort/root_2/child_3.cue --
+files: child_3: 0
+-- in/sort/root_2/child_4/grandchild_1.cue --
+files: grandchild_1: 0
+-- in/sort/root_2/child_4/grandchild_2.cue --
+files: grandchild_2: 0
+-- in/sort/root_2/child_5.cue --
+files: child_5: 0
+-- in/sort/root_2/child_6.cue --
+files: child_6: 0
+-- in/sort/root_2/child_7.cue --
+files: child_7: 0
+-- in/sort/root_3.cue --
+files: root_3: 0
+-- expect/error --
+found packages "kube" (kube.cue) and "kube2" (kube2.cue) in "."

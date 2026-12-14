@@ -1,0 +1,12 @@
+args: .
+-- cue.mod/module.cue --
+module: "mod.com"
+language: version: "v0.18.0"
+-- a.cue --
+@extern(embed)
+package a
+g: _ @embed(glob="d/*")
+-- expect --
+error:
+@embed: extension not fully specified; type argument required:
+    ./a.cue:3:6

@@ -1,0 +1,6 @@
+exit 0
+{
+    "a": [
+        "https://github.com/go-yaml/yaml"
+    ]
+}

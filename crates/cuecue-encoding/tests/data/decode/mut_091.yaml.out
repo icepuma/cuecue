@@ -1,0 +1,4 @@
+exit 1
+conflicting values null and {"--a":"b"} (mismatched types null and struct):
+    ./mut_091.yaml:2:1
+    ./mut_091.yaml:3:1

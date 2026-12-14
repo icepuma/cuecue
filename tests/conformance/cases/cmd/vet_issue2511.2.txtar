@@ -1,0 +1,55 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/vet_issue2511.txtar
+cmd: export
+arg: policy.cue
+arg: dog1.yml
+arg: dog3.yml
+-- in/policy.cue --
+species:   "dog"
+adorable?: true
+-- in/dog1.yml --
+name: dog1
+species: "dog"
+adorable: false
+-- in/dog2.yml --
+name: dog2
+species: "dog"
+adorable: true
+-- in/dog3.yml --
+name: dog3
+species: "cat"
+adorable: true
+-- in/result.out --
+untouched
+-- in/vet.stderr --
+adorable: conflicting values true and false:
+    ./dog1.yml:3:11
+    ./policy.cue:2:12
+species: conflicting values "dog" and "cat":
+    ./dog3.yml:2:10
+    ./policy.cue:1:12
+-- in/eval-ignore.stdout --
+name:     "dog1"
+species:  "dog"
+adorable: _|_ // adorable: conflicting values true and false
+// ---
+name:     "dog3"
+species:  _|_ // species: conflicting values "dog" and "cat"
+adorable: true
+-- in/eval-cue.stdout --
+name:     "dog2"
+species:  "dog"
+adorable: true
+-- in/first.stderr --
+adorable: conflicting values true and false:
+    ./dog1.yml:3:11
+    ./policy.cue:2:12
+-- expect/error --
+adorable: conflicting values true and false:
+    ./dog1.yml:3:11
+    ./dog3.yml:3:11
+name: conflicting values "dog3" and "dog1":
+    ./dog1.yml:1:7
+    ./dog3.yml:1:7
+species: conflicting values "cat" and "dog":
+    ./dog1.yml:2:10
+    ./dog3.yml:2:10

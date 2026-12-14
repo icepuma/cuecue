@@ -1,0 +1,11 @@
+# source: cue-src/pkg/text/template/testdata/gen.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+import "text/template"
+
+t1: template.Execute("{{.}}-{{.}}", "foo")
+-- expect/export.json --
+{
+    "t1": "foo-foo"
+}

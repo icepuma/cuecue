@@ -1,0 +1,3 @@
+exit 1
+illegal byte order mark:
+    ./bom_in_stream.jsonl:1:4

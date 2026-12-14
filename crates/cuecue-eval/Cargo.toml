@@ -1,0 +1,18 @@
+[package]
+name = "cuecue-eval"
+description = "Evaluator for the CUE configuration language: value model, compiler, unification, builtins"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+cuecue-format = { path = "../cuecue-format" }
+cuecue-num = { path = "../cuecue-num" }
+cuecue-stdlib = { path = "../cuecue-stdlib" }
+cuecue-syntax = { path = "../cuecue-syntax" }
+stacker = { workspace = true }
+
+[lints]
+workspace = true

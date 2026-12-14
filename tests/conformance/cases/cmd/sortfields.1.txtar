@@ -1,0 +1,64 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/sortfields.txtar
+cmd: export
+arg: input.cue
+-- in/input.cue --
+c: true
+b: {
+	x: true
+	z: true
+}
+a: true
+b: y: true
+-- in/export-unsorted.stdout --
+{
+    "c": true,
+    "b": {
+        "x": true,
+        "z": true,
+        "y": true
+    },
+    "a": true
+}
+-- in/export.stdout --
+{
+    "a": true,
+    "b": {
+        "x": true,
+        "y": true,
+        "z": true
+    },
+    "c": true
+}
+-- in/export-yaml.stdout --
+a: true
+b:
+  x: true
+  "y": true
+  z: true
+c: true
+-- in/def.stdout --
+c: true
+b: {
+	x: true
+	y: true
+	z: true
+}
+a: true
+-- in/eval.stdout --
+a: true
+b: {
+    x: true
+    y: true
+    z: true
+}
+c: true
+-- expect/export.json --
+{
+    "c": true,
+    "b": {
+        "x": true,
+        "z": true,
+        "y": true
+    },
+    "a": true
+}

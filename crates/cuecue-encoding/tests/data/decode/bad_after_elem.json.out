@@ -1,0 +1,3 @@
+exit 1
+invalid JSON: invalid character '2' after array element:
+    ./bad_after_elem.json:1:4

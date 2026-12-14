@@ -1,0 +1,45 @@
+# source: cue-src/testdata/definitions/037_closing_with_comprehensions.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+#A: {f1: int, f2: int} @test(eq, {f1: int, f2: int}) @test(closed)
+
+for k, v in {f3: int} {
+	a: #A & {"\(k)": v}
+}
+@test(err, at=a.f3, code=eval, contains="field not allowed", pos=[-2:11])
+
+#B: {
+	for k, v in {f1: int} {
+		"\(k)": v
+	}
+} @test(eq, { f1: int })
+
+#C: {
+	f1: _
+	for k, v in {f1: int} {
+		"\(k)": v
+	}
+} @test(eq, { f1: int }) @test(closed) @test(allows=false, string)
+
+#D: {
+	for k, v in {f1: int} {
+		"\(k)": v
+	}
+	...
+} @test(eq, { f1: int }) @test(closed) @test(allows, string)
+
+#E: #A & {
+	for k, v in {f3: int} {
+		"\(k)": v
+	}
+} @test(err, at=f3, code=eval, contains="field not allowed", pos=[2:3])
+-- expect/error --
+#E.f3: field not allowed:
+    ./in.cue:30:3
+a.f1: incomplete value int:
+    ./in.cue:1:10
+a.f2: incomplete value int:
+    ./in.cue:1:19
+a.f3: field not allowed:
+    ./in.cue:4:11

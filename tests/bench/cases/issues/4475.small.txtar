@@ -1,0 +1,13 @@
+# source: https://github.com/cue-lang/cue/issues/4475
+# struct-wrapped recursive disjunction, disjuncts; parameter = 4
+arg: in.cue
+-- in/in.cue --
+out: (#T & {t: "r1"}).out
+
+#T: {
+	{t!: "leaf", out: {}} |
+	{t!: "r1", out: next: (#T & {t: "leaf"}).out} |
+	{t!: "r2", out: next: (#T & {t: "leaf"}).out} |
+	{t!: "r3", out: next: (#T & {t: "leaf"}).out} |
+	{t!: "r4", out: next: (#T & {t: "leaf"}).out}
+}

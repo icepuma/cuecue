@@ -1,0 +1,17 @@
+# source: cue-src/testdata/benchmarks/builtincallslabeled.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+@experiment(functions)
+
+import (
+	"list"
+	"strings"
+)
+
+r: list.Range(0, 2000, 1)
+out: [for x in r {
+	a: strings.Repeat("ab", count: 2)
+	b: list.Drop(x: [1, 2, 3], n: 1)
+	c: strings.SplitN("a,b,c", sep: ",", n: 2)
+}]

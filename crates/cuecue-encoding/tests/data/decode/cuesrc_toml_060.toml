@@ -1,0 +1,14 @@
+
+			[[foo]]
+			bar = "foo.0.bar"
+			[[foo]]
+			bar = "foo.1.bar"
+			[[foo]]
+			bar = "foo.2.bar"
+			[[foo.nested]]
+			bar = "foo.2.nested.0.bar"
+			[[foo.nested]]
+			bar = "foo.2.nested.1.bar"
+			[[foo.nested]]
+			bar = "foo.2.nested.2.bar"
+			

@@ -1,0 +1,23 @@
+# source: cue-src/testdata/fulleval/006_referencing_field_in_field_comprehension.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+a: {b: c: 4}
+a: {
+	@test(eq, {b: {c: 4, d: 5}, c: 4, d: 5})
+	b: d: 5
+	for k, v in b {
+		"\(k)": v
+	}
+}
+-- expect/export.json --
+{
+    "a": {
+        "b": {
+            "c": 4,
+            "d": 5
+        },
+        "c": 4,
+        "d": 5
+    }
+}

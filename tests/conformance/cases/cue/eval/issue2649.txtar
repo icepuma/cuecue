@@ -1,0 +1,10 @@
+# source: cue-src/testdata/eval/issue2649.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+@test(eq, 8)
+@test(kind=int)
+@test(debugCheck, "(int){ 8 }")
+(4 + 8 + 12) / 3
+-- expect/export.json --
+8

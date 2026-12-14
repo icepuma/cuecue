@@ -1,0 +1,36 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/pkg_resolution_multiple_packages_build_attr.txtar
+cmd: export
+arg: ./...
+-- in/eval-all.golden --
+x: 5
+// ---
+x: 5
+-- in/eval-x.golden --
+x: 5
+-- in/cue.mod/module.cue --
+module: "mod.com"
+language: version: "v0.9.0"
+-- in/root.cue --
+package root
+
+import "mod.com/x"
+
+x
+-- in/x/x.cue --
+package x
+
+x: 5
+-- in/x/y.cue --
+
+@if(something)
+
+package y
+
+y: 5
+-- expect/export.json --
+{
+    "x": 5
+}
+{
+    "x": 5
+}

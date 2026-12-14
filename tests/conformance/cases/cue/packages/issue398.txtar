@@ -1,0 +1,30 @@
+# source: cue-src/testdata/packages/issue398.txtar
+cmd: export
+-- in/cue.mod/module.cue --
+module: "mod.test"
+language: version: "v0.9.0"
+-- in/foo.cue --
+package foo
+
+import "mod.test/pkg:bar"
+
+bar
+zz: 3
+@test(eq, {zz: 3, yy: 2, xx: 1})
+-- in/pkg/bar.cue --
+package bar
+
+import "mod.test/pkg:baz"
+
+baz
+yy: 2
+-- in/pkg/baz.cue --
+package baz
+
+xx: 1
+-- expect/export.json --
+{
+    "xx": 1,
+    "yy": 2,
+    "zz": 3
+}

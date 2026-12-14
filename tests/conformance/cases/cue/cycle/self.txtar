@@ -1,0 +1,249 @@
+# source: cue-src/testdata/cycle/self.txtar
+cmd: export
+arg: in.cue
+arg: selfnew.cue
+-- in/in.cue --
+import "list"
+
+expr: error1: {
+	a: 3
+	a: a + 1
+	@test(err, code=eval, path=a, contains="conflicting values %s and %s", args=[4, 3], pos=[1:5, 2:5])
+}
+expr: error2: {
+	a: a + 1
+	a: 3
+	@test(err, code=eval, path=a, contains="conflicting values %s and %s", args=[4, 3], pos=[1:5, 2:5])
+}
+listConcat: error1: {
+	a: ["1", "2"]
+	a: list.Concat([a, ["3"]])
+	@test(err, code=structural_cycle, path=a, contains="error in call to %s", args=[list.Concat], pos=[2:5])
+}
+
+listConcat: error2: {
+	a: list.Concat([["3"], a])
+	a: ["1", "2"]
+	@test(err, code=structural_cycle, path=a, contains="error in call to %s", args=[list.Concat], pos=[1:5])
+}
+
+selfEmbed: ok1: {
+	a: x
+	Y: x
+	x: {Y}
+	@test(eq, {a: {}, Y: {}, x: {}})
+}
+
+selfEmbed: ok2: {
+	Y: x.b
+	a: x
+	x: b: {Y}
+	@test(eq, {Y: {}, a: {b: {}}, x: {b: {}}})
+}
+
+selfEmbed: ok3: {
+	Y: x
+	a: x
+	x: {Y}
+	@test(eq, {Y: {}, a: {}, x: {}})
+}
+
+selfEmbed: ok4: {
+	a: x
+	x: {Y}
+	Y: x
+	@test(eq, {a: {}, x: {}, Y: {}})
+}
+
+selfEmbed: ok5: {
+	x: {Y}
+	a: x
+	Y: x
+	@test(eq, {x: {}, a: {}, Y: {}})
+}
+
+selfEmbed: ok6: {
+	x: b: {Y}
+	Y: x.b
+	a: x
+	@test(eq, {x: {b: {}}, Y: {}, a: {b: {}}})
+}
+
+
+disjSelf: ok1: {
+	#A: string | #A
+	x: #A
+	@test(eq, {#A: string | _, x: string | _})
+}
+
+disjSelf: ok2: {
+	x: #A
+	#A: string | #A
+	@test(eq, {x: string | _, #A: string | _})
+}
+
+disjSelf: ok3: {
+	#A: #A | string
+	x: #A
+	@test(eq, {#A: _ | string, x: _ | string})
+}
+
+disjSelf: ok4: {
+	x: #A
+	#A: #A | string
+	@test(eq, {x: _ | string, #A: _ | string})
+}
+
+disjEmbed: ok1: {
+	#A: string | {#A}
+	x: #A
+	@test(eq, {#A: string | {}, x: string | {}})
+}
+
+disjEmbed: ok2: {
+	x: #A
+	#A: string | {#A}
+	@test(eq, {x: string | {}, #A: string | {}})
+}
+
+disjEmbed: ok3: {
+	#A: {#A} | string
+	x: #A
+	@test(eq, {#A: {} | string, x: {} | string})
+}
+
+disjEmbed: ok4: {
+	x: #A
+	#A: {#A} | string
+	@test(eq, {x: {} | string, #A: {} | string})
+}
+
+// x and #A should yield the same result.
+disjList: _
+disjList: ok1: {
+	#A: string | [#A]
+	x: #A
+
+	y: x
+	y: [[[[string]]]]
+	@test(eq, {
+		#A: string
+		x: string
+		y: [[[[string]]]]
+	})
+}
+
+disjList: ok2: {
+	x: #A
+	#A: string | [#A]
+	@test(eq, {x: string, #A: string})
+}
+
+disjList: ok3: {
+	#A: [#A] | string
+	x: #A
+	@test(eq, {#A: string, x: string})
+}
+
+disjList: ok4: {
+	x: #A
+	#A: [#A] | string
+	@test(eq, {x: string, #A: string})
+}
+
+-- in/selfnew.cue --
+issue4125: t1_self: {
+	let Root = self
+	a: Root.a
+	@test(eq, {a: _})
+}
+// A struct literal that only embeds an expression has no value of its own, so
+// a reference to the enclosing field from within it is a cycle, as for the
+// bare ref fields; both as an operand and as a call argument. Optional fields
+// and patterns give it no value either: its kind is that of the embedding.
+structEmbed: cycle: {
+	ref1: ref1 + 1     @test(err, code=cycle, contains="cycle with field: ref1", pos=[0:8])
+	ref2: div(ref2, 2) @test(err, code=incomplete)
+
+	lit1: {lit1 + 1}          @test(err, code=cycle, contains="cycle with field: lit1", pos=[0:9])
+	lit2: {div(lit2, 2)}      @test(err, code=incomplete)
+	lit3: {2 * div(lit3, 2)}  @test(err, code=incomplete)
+	lit4: {b?: int, lit4 + 1} @test(err, code=cycle, contains="cycle with field: lit4", pos=[0:18])
+	val:  {b?: int, 3}        @test(eq, 3)
+}
+
+// A struct literal with a regular field, or without embeddings, is a struct:
+// an operation on it from within an embedding is a type error, not a cycle.
+structEmbed: struct: {
+	a: {}
+	a: a + 1
+	@test(err, code=eval, path=a, contains="invalid operands %s and %s", args=[{}, 1], pos=[2:5, 1:5, 2:9])
+}
+
+-- expect/error --
+disjEmbed.ok1.x: incomplete value string | {}:
+    ./in.cue:93:6
+    ./in.cue:94:5
+disjEmbed.ok2.x: incomplete value string | {}:
+    ./in.cue:99:5
+    ./in.cue:100:6
+disjEmbed.ok3.x: incomplete value {} | string:
+    ./in.cue:105:6
+    ./in.cue:106:5
+disjEmbed.ok4.x: incomplete value {} | string:
+    ./in.cue:111:5
+    ./in.cue:112:6
+disjList.ok1.x: incomplete value string:
+    ./in.cue:119:6
+    ./in.cue:120:5
+disjList.ok1.y.0.0.0.0: incomplete value string:
+    ./in.cue:119:16
+    ./in.cue:123:9
+disjList.ok2.x: incomplete value string:
+    ./in.cue:132:5
+    ./in.cue:133:6
+disjList.ok3.x: incomplete value string:
+    ./in.cue:138:6
+    ./in.cue:138:13
+    ./in.cue:139:5
+disjList.ok4.x: incomplete value string:
+    ./in.cue:144:5
+    ./in.cue:145:6
+    ./in.cue:145:13
+disjSelf.ok1.x: incomplete value string | _:
+    ./in.cue:69:6
+    ./in.cue:70:5
+disjSelf.ok2.x: incomplete value string | _:
+    ./in.cue:75:5
+    ./in.cue:76:6
+disjSelf.ok3.x: incomplete value _ | string:
+    ./in.cue:81:6
+    ./in.cue:82:5
+disjSelf.ok4.x: incomplete value _ | string:
+    ./in.cue:87:5
+    ./in.cue:88:6
+expr.error1.a: conflicting values 4 and 3:
+    ./in.cue:4:5
+    ./in.cue:5:5
+expr.error2.a: conflicting values 4 and 3:
+    ./in.cue:9:5
+    ./in.cue:10:5
+issue4125.t1_self.a: incomplete value _:
+    ./selfnew.cue:3:5
+structEmbed.cycle.lit2: incomplete number in argument to div builtin: _
+structEmbed.cycle.lit3: incomplete number in argument to div builtin: _
+structEmbed.cycle.ref2: incomplete number in argument to div builtin: _
+listConcat.error1.a: error in call to list.Concat: structural cycle:
+    ./in.cue:15:5
+listConcat.error2.a: error in call to list.Concat: structural cycle:
+    ./in.cue:20:5
+structEmbed.cycle.ref1: cycle with field: ref1:
+    ./selfnew.cue:11:8
+structEmbed.cycle.lit1: cycle with field: lit1:
+    ./selfnew.cue:14:9
+structEmbed.cycle.lit4: cycle with field: lit4:
+    ./selfnew.cue:17:18
+structEmbed.struct.a: invalid operands {} and 1 to '+' (type struct and int):
+    ./selfnew.cue:25:5
+    ./selfnew.cue:24:5
+    ./selfnew.cue:25:9

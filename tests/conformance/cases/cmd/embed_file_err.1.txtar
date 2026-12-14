@@ -1,0 +1,31 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/embed_file_err.txtar
+cmd: export
+-- in/cue.mod/module.cue --
+module: "test.example"
+language: version: "v0.9.2"
+-- in/x.cue --
+@extern(embed)
+
+package x
+
+e: _ @embed(glob="*.json",type=jsonschema)
+
+-- in/schema.json --
+{
+  "$schema": "http://json-schema.org/draft-04/schema#",
+  "additionalProperties": false,
+  "id": "https://example.test/example",
+  "required": ["x"],
+  "title": "example jsonschema",
+  "type": "object",
+  "properties": {
+    "x": {
+      "description": true,
+      "type": "number"
+    }
+  }
+}
+-- expect/error --
+@embed: invalid string:
+    ./x.cue:5:6
+    schema.json:10:8

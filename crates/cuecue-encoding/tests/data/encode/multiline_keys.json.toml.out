@@ -1,0 +1,6 @@
+exit 0
+" lead\nx" = 3
+"a\nb" = 1
+
+["c\n"]
+d = 2

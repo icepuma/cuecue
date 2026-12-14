@@ -1,0 +1,1424 @@
+# source: cue-src/testdata/disjunctions/elimination.txtar
+cmd: export
+arg: in.cue
+arg: issue2209full.cue
+arg: issue2246.cue
+arg: issue2263.cue
+arg: issue1417.cue
+arg: issue3149.cue
+arg: issue770.cue
+arg: issue3528.cue
+arg: issue3784.cue
+arg: issue3958.cue
+arg: issue2685.cue
+-- in/in.cue --
+import "struct"
+
+// Closedness checks should not be triggered too early, or with an improper
+// subset of StructInfos. Blindly finalizing partial disjuncts will end up
+// doing a closedness check with not all embeddings present, which can lead to
+// a field being rejected prematurely.
+//
+// It should be recursively disabled.
+disambiguateClosed: {
+	b: #Def & a
+	a: #Def
+	#Def: {{x: true} | {y: true}}
+	@test(eq, {
+		b: {x: true} | {y: true}
+		a: {x: true} | {y: true}
+		#Def: {x: true} | {y: true}
+	})
+}
+
+// Checks should never be disabled for field matching.
+alwaysCheckMatchers1: {
+	b: {[=~"^xxxx$"]: int} | null
+	b: {c:            string} | null
+	b: c: "yyyyy"
+	@test(eq, {b: {c: "yyyyy"}})
+}
+
+alwaysCheckPatterns2: {
+	a: #X
+	a: b
+
+	b: #X
+	b: c: "yyyyy"
+
+	#X: string | {
+		c: string
+		{[=~"^xxxx$"]: int}
+	}
+	@test(eq, {
+		a: {c: "yyyyy"}
+		b: {c: "yyyyy"}
+		#X: string | {c: string}
+	})
+}
+
+nestedNonMonotonic: resolved: n1: {
+	x: {a:    struct.MinFields(2)} | null
+	x: {a: c: 1} | null
+	x: {a: d: 1} | null
+	@test(eq, {x: {a: {c: 1, d: 1}} | null})
+}
+
+nestedNonMonotonic: resolved: n2: {
+	x: {a: b:    struct.MinFields(2)} | null
+	x: {a: b: c: 1} | null
+	x: {a: b: d: 1} | null
+	@test(eq, {x: {a: {b: {c: 1, d: 1}}} | null})
+}
+
+nestedNonMonotonic: eliminated: n1: p1: {
+	x: {a:    struct.MaxFields(1)} | null
+	x: {a: c: 1} | null
+	x: {a: d: 1} | null
+	@test(eq, {x: null})
+}
+
+nestedNonMonotonic: eliminated: n1: p2: {
+	x: {a: c: 1} | null
+	x: {a:    struct.MaxFields(1)} | null
+	x: {a: d: 1} | null
+	@test(eq, {x: null})
+}
+
+nestedNonMonotonic: eliminated: n1: p2: {
+	x: {a: c: 1} | null
+	x: {a: d: 1} | null
+	x: {a:    struct.MaxFields(1)} | null
+	// TODO: Should be p3, fix.
+}
+
+nestedNonMonotonic: eliminated: n2: p1: {
+	x: {a: b:    struct.MaxFields(1)} | null
+	x: {a: b: c: 1} | null
+	x: {a: b: d: 1} | null
+	@test(eq, {x: null})
+}
+
+nestedNonMonotonic: eliminated: n2: p2: {
+	x: {a: b: c: 1} | null
+	x: {a: b:    struct.MaxFields(1)} | null
+	x: {a: b: d: 1} | null
+	@test(eq, {x: null})
+}
+
+nestedNonMonotonic: eliminated: n2: p2: {
+	x: {a: b: c: 1} | null
+	x: {a: b: d: 1} | null
+	x: {a: b:    struct.MaxFields(1)} | null
+	// TODO: should be p3
+}
+
+// TODO: should be incomplete.
+nestedNonMonotonic: incomplete: a: n1: p1: {
+	x: {a:    struct.MinFields(2)} | null
+	x: {a: c: 1} | null
+	@test(eq, {x: null})
+	@test(eq:todo, {x: {a: {c: 1} & struct.MinFields(2)} | null})
+}
+
+// TODO: should be incomplete.
+nestedNonMonotonic: incomplete: a: n1: p2: {
+	x: {a: c: 1} | null
+	x: {a:    struct.MinFields(2)} | null
+	@test(eq, {x: null})
+	@test(eq:todo, {x: {a: {c: 1} & struct.MinFields(2)} | null})
+}
+
+nestedNonMonotonic: incomplete: a: n2: p1: {
+	x: {a: b:    struct.MinFields(2)} | null
+	x: {a: b: c: 1} | null
+	@test(eq, {x: {a: {b: {c: 1}}} | null})
+}
+
+nestedNonMonotonic: incomplete: a: n2: p2: {
+	x: {a: b: c: 1} | null
+	x: {a: b:    struct.MinFields(2)} | null
+	@test(eq, {x: {a: {b: {c: 1}}} | null})
+}
+
+nestedNonMonotonic: incomplete: b: n1: p1: {
+	x: {a:    struct.MinFields(3)} | null
+	x: {a: c: 1} | null
+	x: {a: d: 1} | null
+	@test(eq, {x: null})
+}
+
+nestedNonMonotonic: incomplete: b: n1: p2: {
+	x: {a: c: 1} | null
+	x: {a:    struct.MinFields(3)} | null
+	x: {a: d: 1} | null
+	@test(eq, {x: null})
+}
+
+nestedNonMonotonic: incomplete: b: n1: p3: {
+	x: {a: c: 1} | null
+	x: {a: d: 1} | null
+	x: {a:    struct.MinFields(3)} | null
+	@test(eq, {x: null})
+}
+
+nestedNonMonotonic: incomplete: b: n2: p1: {
+	x: {a: b:    struct.MinFields(3)} | null
+	x: {a: b: c: 1} | null
+	x: {a: b: d: 1} | null
+	@test(eq, {x: {a: {b: {c: 1, d: 1}}} | null})
+}
+
+nestedNonMonotonic: incomplete: b: n2: p1: {
+	x: {a: b: c: 1} | null
+	x: {a: b:    struct.MinFields(3)} | null
+	x: {a: b: d: 1} | null
+	@test(eq) // TODO: rename to p2
+}
+
+nestedNonMonotonic: incomplete: b: n2: p1: {
+	x: {a: b: c: 1} | null
+	x: {a: b: d: 1} | null
+	x: {a: b:    struct.MinFields(3)} | null
+	@test(eq, {x: {a: {b: {c: 1, d: 1}}} | null}) // TODO: rename to p3
+}
+
+preserveClosedness: small: p1: {
+	#A: #B & {a: string}
+	#B: {
+		*{} | {a: string}
+		*{} | {b: int}
+	}
+	@test(eq, {
+		#A: *{a: string} | {a: string, b: int}
+		#B: *{} | {b: int} | {a: string} | {a: string, b: int}
+	})
+}
+
+preserveClosedness: small: p2: {
+	#A: #B & {a: string}
+	#B: {
+		{a: string} | *{}
+		*{} | {b: int}
+	}
+	@test(eq, {
+		#A: *{a: string} | {a: string, b: int}
+		#B: *{} | {a: string, b: int} | {a: string} | {b: int}
+	})
+}
+
+// #A references #C both directly and through a disjunct of #B. The disjuncts
+// of #A which pick {} and #C from #B are equal and deduplicated; the kept one
+// must still relate the two references to #C, which both allow field a.
+preserveClosedness: small: p3: {
+	#A: #B & #C
+	#B: {
+		*{} | #C
+		*{} | {b: int}
+	}
+	#C: {a: string}
+	a: (#A & {a: "x"}).a
+	@test(eq, {
+		#A: {a: string}
+		#B: *{} | {b: int} | {a: string}
+		#C: {a: string}
+		a: "x"
+	})
+}
+
+preserveClosedness: medium: p1: {
+	#A: #B & {a: string}
+	#B: {
+		*{} | {a: string} | {b: string}
+		*{} | {c: int} | {d: string}
+	}
+	@test(eq, {
+		#A: *{a: string} | {a: string, c: int} | {a: string, d: string}
+		#B: *{} | {c: int} | {d: string} | {a: string} | {a: string, c: int} | {a: string, d: string} | {b: string} | {b: string, c: int} | {b: string, d: string}
+	})
+}
+
+preserveClosedness: medium: p2: {
+	#A: #B & {a: string}
+	#B: {
+		{a: string} | *{} | {b: string}
+		*{} | {c: int} | {d: string}
+	}
+	@test(eq, {
+		#A: *{a: string} | {a: string, c: int} | {a: string, d: string}
+		#B: *{} | {a: string, c: int} | {a: string, d: string} | {a: string} | {c: int} | {d: string} | {b: string} | {b: string, c: int} | {b: string, d: string}
+	})
+}
+
+preserveClosedness: medium: p3: {
+	#A: #B & {a: string}
+	#B: {
+		{a: string} | {b: string} | *{}
+		*{} | {c: int} | {d: string}
+	}
+	@test(eq, {
+		#A: *{a: string} | {a: string, c: int} | {a: string, d: string}
+		#B: *{} | {a: string, c: int} | {a: string, d: string} | {b: string} | {b: string, c: int} | {b: string, d: string} | {a: string} | {c: int} | {d: string}
+	})
+}
+
+// If an error occurred in the last disjunction, it may sometimes be propagated
+// to parent nodes. This, in turn, could lead to references to such field
+// to fail with that error.
+noChildError: _
+noChildError: issue1608: {
+	myValue: #type & {fieldName: "some string"}
+	#type: fieldName: #subtype
+
+	#subtype: string | {foo: string} | {bar: #subtype}
+	@test(eq, {
+		myValue: {fieldName: "some string"}
+		#type: {fieldName: string | {foo: string}}
+		#subtype: string | {foo: string}
+	})
+}
+
+noChildError: t1: {
+	#D: {b: string} | {c: #D }
+	o: #D & {b: "test"}
+	@test(eq, {#D: {b: string}, o: {b: "test"}})
+}
+
+noChildError: t2: {
+	o: #D & {b: "test"}
+	#D: {b: string} | {c: #D }
+	@test(eq, {o: {b: "test"}, #D: {b: string}})
+}
+
+noChildError: t3: {
+	#D: {a: null} | {b: string} | {c: #D }
+	o: #D & {b: "test"}
+	@test(eq, {
+		#D: {a: null} | {b: string}
+		o: {b: "test"}
+	})
+}
+
+noChildError: t4: {
+	o: #D & {b: "test"}
+	#D: {a: null} | {b: string} | {c: #D }
+	@test(eq, {
+		o: {b: "test"}
+		#D: {a: null} | {b: string}
+	})
+}
+
+
+issue1924: t1: {
+	m: a: 2
+	x: *[m.b] | 2
+	@test(eq, {m: {a: 2}, x: 2})
+}
+issue1924: t2: {
+	m: a: 2
+	x: *{v: m.b} | 3
+	@test(eq, {m: {a: 2}, x: 3})
+}
+issue1924: t3: {
+	m: a: 2
+	x: *m.b | 1
+	@test(eq, {m: {a: 2}, x: 1})
+}
+
+// should eliminate erroneous comprehension and pass
+issue1838: t1: {
+	p?: []
+	a: [for k in p {k}] | null
+	@test(eq, {p?: [], a: null})
+}
+issue1838: t2: {
+	p?: []
+	a: null | [for k in p {k}]
+	@test(eq, {p?: [], a: null})
+}
+
+noHang: {
+	// This should terminate.
+	#T: ["a", #T] | ["d", ...#T]
+
+	x: #T
+
+	#X: x
+	#X: #T
+	@test(eq, {#T: ["d"], x: ["d"], #X: ["d"]})
+}
+
+issue1940: {
+	#T: ["a", #T] | ["b", #T] | ["c", #T] | ["d", [...#T]]
+
+	#A: type: #T
+
+	#B: [string]: #A
+
+	#C: #B & {
+		x: #A
+	}
+	@test(eq, {
+		#T: ["d", []]
+		#A: {type: ["d", []]}
+		#B: {}
+		#C: {x: {type: ["d", []]}}
+	})
+}
+
+// Disjuncts that are equal apart from constraints nothing can ever satisfy
+// are the same value, so the disjunction resolves to one of them: the
+// element constraints of a list that cannot grow, or an optional field
+// whose value is bottom where the other disjunct does not allow the field
+// at all. Either way the field can never be present.
+vacuousDuplicates: {
+	list: ([...int] | [...string]) & [] @test(eq, [])
+	nested: ({x: [...int]} | {x: [...string]}) & {x: []} @test(eq, {x: []})
+	three: ([...int] | [...string] | [...]) & [] @test(eq, [])
+	optional: {a: 1, b?: _|_} | close({a: 1}) @test(eq, {a: 1, b?: _|_ @test(err, code=user)}) @test(closed=false)
+	optionalSwapped: close({a: 1}) | {a: 1, b?: _|_} @test(eq, {a: 1, b?: _|_ @test(err, code=user)}) @test(closed=false)
+	conflict: {a: 1, b?: int & string} | close({a: 1}) @test(eq, {a: 1, b?: _|_ @test(err, code=eval)})
+	#closed: {a: 1, b?: _|_} | {a: 1} @test(eq, {a: 1, b?: _|_ @test(err, code=user)})
+	#closedSwapped: {a: 1} | {a: 1, b?: _|_} @test(eq, {a: 1})
+	sel: optional.a @test(eq, 1)
+
+	// A list that can still grow, or a struct that can still gain fields,
+	// may yet have its constraints satisfied, so they count. In particular,
+	// an open struct allows a field that the other disjunct forbids.
+	open: {a: 1} | {a: 1, b?: _|_} @test(eq, {a: 1} | {a: 1, b?: _|_ @test(err, code=user)})
+
+	// A definition's disjunct that forbids an optional field the other
+	// disjunct declares is distinct from it as well, in either order.
+	#T: {a: 1, b?: string}
+	#N: #T | {a: int}
+	#M: {a: int} | #T
+	defOptional: #T & #N @test(eq, {a: 1, b?: string} | {a: 1, b?: _|_ @test(err, code=eval)})
+	defOptionalSwapped: #T & #M @test(eq, {a: 1, b?: _|_ @test(err, code=eval)} | {a: 1, b?: string})
+	openDistinct: {a?: _|_} | {b?: _|_} @test(eq, {a?: _|_ @test(err, code=user)} | {b?: _|_ @test(err, code=user)})
+	openPattern: {a: 1} | {a: 1, [=~"^b"]: _|_} @test(eq, {a: 1} | {a: 1})
+	openList: [...int] | [...string] @test(eq, [] | [])
+	openTop: [...int] | [...] @test(eq, [] | [])
+	patternLive: {a: 1} | {a: 1, [string]: int} @test(eq, {a: 1} | {a: 1})
+}
+
+// Disjuncts that differ only in closedness are duplicates too. The open one
+// is kept, whatever its position, as the disjunction allows what either
+// disjunct allows.
+closedDuplicates: {
+	open: {a: 1} | close({a: 1}) @test(eq, {a: 1}) @test(closed=false)
+	openSwapped: close({a: 1}) | {a: 1} @test(eq, {a: 1}) @test(closed=false)
+	withDefault: *{a: 1} | close({a: 1}) @test(eq, {a: 1}) @test(closed=false)
+	withDefaultSwapped: *close({a: 1}) | {a: 1} @test(eq, {a: 1}) @test(closed=false)
+
+	// A list that cannot grow for lack of an ellipsis is distinct from one
+	// that can.
+	ellipsis: [] | [...] @test(eq, [] | [])
+	ellipsisSwapped: [...] | [] @test(eq, [] | [])
+	grow: [1] | [1, ...] @test(eq, [1] | [1])
+}
+
+// Disjuncts compared before their evaluation is complete may yet gain fields
+// matched by their pattern constraints, so they are not duplicates.
+patternPending: {
+	nested: ({[string]: [...int]} | {[string]: [...string]}) & ({p: ["hi"]} | null) @test(eq, {p: ["hi"]})
+	nestedSwapped: ({[string]: [...string]} | {[string]: [...int]}) & ({p: ["hi"]} | null) @test(eq, {p: ["hi"]})
+}
+
+// Disjuncts whose constraints could still be satisfied are distinct values,
+// even when their data is the same, so such a disjunction stays ambiguous:
+// its data cannot be exported and selectors into it are incomplete.
+patternDistinct: {
+	struct: ({[string]: int} | {}) & {a: 1} @test(eq, {a: 1} | {a: 1})
+	sel: struct.a @test(err, code=incomplete)
+	optional: {a: 1, b?: int} | {a: 1} @test(eq, {a: 1, b?: int} | {a: 1})
+	selOptional: optional.a @test(err, code=incomplete)
+	closed: (#A | #B) & {a: 1} @test(eq, {a: 1} | {a: 1, b?: int})
+	#A: {a: int}
+	#B: {a: int, b?: int}
+
+	// Hidden fields are part of the value as well.
+	hidden: {a: 1, _h: 1} | {a: 1, _h: 2} @test(eq, {a: 1, _h: 1} | {a: 1, _h: 2})
+	selHidden: hidden.a @test(err, code=incomplete)
+
+	// Inline eq cannot express pattern constraints or list element
+	// constraints, so the disjuncts below print alike.
+	pattern: {[string]: int} | {} @test(eq, {} | {})
+	#patternClosed: ({[string]: int} | {}) & {} @test(eq, {} | {})
+	#patternClosedSwapped: ({} | {[string]: int}) & {} @test(eq, {} | {}) @test(allows, a)
+
+	// Within a definition, an ellipsis opens a struct, which should then be
+	// kept over the closed one. It is not, as the evaluator does not yet
+	// take the ellipsis into account when deciding whether a struct is
+	// closed.
+	#ellipsis: ({} | {...}) & {} @test(allows=false, s, incorrect)
+	#ellipsisPatterns: ({[=~"a"]: int} | {...}) & {} @test(allows, s)
+
+	// A pattern constraint to top constrains nothing, but the values it
+	// admits differ from those the other disjunct admits.
+	structTop: {[string]: _} | {[string]: int} @test(eq, {} | {})
+	listTop: [...int] | [...] @test(eq, [] | [])
+
+	structs: {[string]: int} | {[string]: string} @test(eq, {[string]: int} | {[string]: string})
+	structsSwapped: {[string]: string} | {[string]: int} @test(eq, {[string]: int} | {[string]: string})
+	regexps: {[=~"a"]: int} | {[=~"b"]: int} @test(eq, {[=~"a"]: int} | {[=~"b"]: int})
+	defaultLast: {[string]: bool} | *{[string]: int} @test(eq, {[string]: bool} | *{[string]: int})
+	lists: [...int] | [...string] @test(eq, [] | [])
+
+	three:        {[string]: int} | {[string]: string} | {} @test(eq, {} | {} | {})
+	threeSwapped: {} | {[string]: int} | {[string]: string} @test(eq, {} | {} | {})
+	threeList:    [...int] | [...string] | [...] @test(eq, [] | [] | [])
+
+	// A disjunct holding one of the values of a nested disjunction is
+	// distinct from one holding the nested disjunction itself.
+	nestedDefault: {a: 1} | {a: *1 | 2} @test(eq, {a: 1} | {a: *1 | 2})
+	nestedDefaultSwapped: {a: *1 | 2} | {a: 1} @test(eq, {a: *1 | 2} | {a: 1})
+	nestedDefaultSel: nestedDefault.a & 2 @test(err, code=incomplete)
+
+	#closedOverlap: ({[string]: int} | {[string]: int, [=~"a"]: >0}) & {} @test(eq, {[string]: int} | {[string]: int, [=~"a"]: >0})
+	#closedOverlapSwapped: ({[string]: int, [=~"a"]: >0} | {[string]: int}) & {} @test(eq, {[string]: int, [=~"a"]: >0} | {[string]: int})
+	#closedOptional: ({b?: int} | {b?: int, [string]: >0}) & {} @test(eq, {b?: int} | {b?: int & >0, [string]: >0})
+
+	// A pattern constraint referring to its own definition cycles when
+	// evaluated on its own. That does not make it vacuous: nested fields
+	// matching it remain allowed.
+	#recursive: {id: {}} | {id: {} | {[string]: #recursive}} | {} @test(eq, {id: {}} | {id: {} | {}} | {})
+	recursiveNested: #recursive & {id: id: {}} @test(eq, {id: id: {id: {}} | {id: {} | {}} | {}})
+}
+
+-- in/issue2209full.cue --
+// Evaluator 0.5 regression where disjunctions combined with comprehensions
+// produced incorrect results or spurious errors.
+// https://cuelang.org/issue/2209
+
+issue2209: simplified: t1: {
+	#SpecFoo: foo: min: 1
+	#SpecBar: bar: min: 1
+	spec: bar: {}
+	spec: #SpecFoo | #SpecBar
+	out: {
+		{nullFoo: null} | {nullBar: null}
+		{minFoo: int} | {minBar: int}
+		if X.bar != _|_ {
+			minBar: X.bar.min
+		}
+		X: spec
+	}
+	@test(eq, {
+		#SpecFoo: {foo: {min: 1}}
+		#SpecBar: {bar: {min: 1}}
+		spec: {bar: {min: 1}}
+		out: {
+			minBar: 1
+			X: {bar: {min: 1}}
+			nullFoo: null
+			minFoo: int
+		} | {
+			minBar: 1
+			X: {bar: {min: 1}}
+			nullFoo: null
+		} | {
+			minBar: 1
+			X: {bar: {min: 1}}
+			nullBar: null,
+			minFoo: int
+		} | {
+			minBar: 1
+			X: {bar: {min: 1}}
+			nullBar: null
+		}
+	})
+}
+
+issue2209: simplified: t2: {
+	#SpecFoo: foo: {}
+	#SpecBar: bar: x: 1
+	spec: bar: {}
+	spec: *#SpecFoo | #SpecBar
+	if spec.bar != _|_ {
+		BAZ: spec.bar.x
+	}
+	{f1: int} | {b2: int}
+	{f2: int} | {b2: int}
+	@test(eq, {
+		#SpecFoo: {foo: {}}
+		#SpecBar: {bar: {x: 1}}
+		spec: {bar: {x: 1}}
+		BAZ: 1
+		f1: int
+		f2: int
+	} | {
+		#SpecFoo: {foo: {}}
+		#SpecBar: {bar: {x: 1}}
+		spec: {bar: {x: 1}}
+		BAZ: 1
+		f1: int
+		b2: int
+	} | {
+		#SpecFoo: {foo: {}}
+		#SpecBar: {bar: {x: 1}}
+		spec: {bar: {x: 1}}
+		BAZ: 1
+		b2: int
+		f2: int
+	} | {
+		#SpecFoo: {foo: {}}
+		#SpecBar: {bar: {x: 1}}
+		spec: {bar: {x: 1}}
+		BAZ: 1
+		b2: int
+	})
+}
+
+// This test fails for 0.4 and 0.5.
+issue2209: simplified: t3: {
+	#A: v: 1
+	{f1: int} | {b2: int}
+	{f2: int} | {b2: int}
+	BAZ: S.y
+	S:   *#A | #B
+	#B:  {x: 1, y: 1}
+	S: x: 1
+	@test(eq, {
+		#A: {v: 1}
+		BAZ: 1
+		S: {x: 1, y: 1}
+		#B: {x: 1, y: 1}
+		f1: int
+		f2: int
+	} | {
+		#A: {v: 1}
+		BAZ: 1
+		S: {x: 1, y: 1}
+		#B: {x: 1, y: 1}
+		f1: int
+		b2: int
+	} | {
+		#A: {v: 1}
+		BAZ: 1
+		S: {x: 1, y: 1}
+		#B: {x: 1, y: 1}
+		b2: int
+		f2: int
+	} | {
+		#A: {v: 1}
+		BAZ: 1
+		S: {x: 1, y: 1}
+		#B: {x: 1, y: 1}
+		b2: int
+	})
+}
+
+issue2209: full: {
+	Foo: #Abstract & {spec: foo: {}}
+	@test(shareID=FooSpec, at=Foo.spec)
+	@test(shareID=FooSpec, at=Foo.resource._X.spec)
+	@test(eq, at=Foo, {
+		spec: {foo: {min: *10 | int, max: *20 | int}}
+		resource: {
+			_X: spec: {foo: {min: *10 | int, max: *20 | int}}
+			spec: *{
+				minFoo: *10 | int
+				maxFoo: *20 | int
+				minBar?: null
+				maxBar?: null
+				hoge?: null | bool
+				fuga?: null
+			} | {
+				minFoo: *10 | int
+				maxFoo: *20 | int
+				minBar?: null
+				maxBar?: null
+				hoge?: null
+				fuga?: null | bool
+			}
+		}
+	})
+
+	Bar: #Abstract & {spec: bar: {}}
+	@test(shareID=BarSpec, at=Bar.spec)
+	@test(shareID=BarSpec, at=Bar.resource._X.spec)
+
+	#Abstract: {
+		let X = self
+		spec: _#Spec
+
+		resource: _Thing & {_X: spec: X.spec}
+	}
+
+	_#Spec: *_#SpecFoo | _#SpecBar
+
+	_#SpecFoo: {
+		foo: {
+			min: int | *10
+			max: int | *20
+		}
+	}
+
+	_#SpecBar: {
+		bar: {
+			min: int | *30
+			max: int | *40
+		}
+	}
+
+	_Thing: #Constrained & {
+		_X: _
+
+		spec: {
+			if _X.spec.foo != _|_ {
+				minFoo: _X.spec.foo.min
+				maxFoo: _X.spec.foo.max
+			}
+
+			if _X.spec.bar != _|_ {
+				minBar: _X.spec.bar.min
+				maxBar: _X.spec.bar.max
+			}
+		}
+	}
+
+	#Constrained: #Base & {
+		spec: {
+			minFoo:  int | *10
+			maxFoo:  int | *20
+			minBar?: null
+			maxBar?: null
+		} | {
+			minBar:  int | *30
+			maxBar:  int | *40
+			minFoo?: null
+			maxFoo?: null
+		}
+
+		spec: *{
+			fuga?: null
+		} | {
+			hoge?: null
+		}
+	}
+
+	#Base: {
+		spec: {
+			minFoo?: null | int
+			maxFoo?: null | int
+			minBar?: null | int
+			maxBar?: null | int
+
+			hoge?: null | bool
+			fuga?: null | bool
+		}
+	}
+
+	@test(eq, at=Bar, {
+		spec: {bar: {min: *30 | int, max: *40 | int}}
+		resource: {
+			_X: spec: {bar: {min: *30 | int, max: *40 | int}}
+			spec: *{
+				minFoo?: null
+				maxFoo?: null
+				minBar: *30 | int
+				maxBar: *40 | int
+				hoge?: null | bool
+				fuga?: null
+			} | {
+				minFoo?: null
+				maxFoo?: null
+				minBar: *30 | int
+				maxBar: *40 | int
+				hoge?: null
+				fuga?: null | bool
+			}
+		}
+	})
+	// 	#Abstract: {
+	// 		spec: *{
+	// 			foo: {min: *10 | int, max: *20 | int}
+	// 		} | {
+	// 			bar: {min: *30 | int, max: *40 | int}
+	// 		}
+	// 		resource: {
+	// 			_X: {
+	// 				spec: *{
+	// 					foo: {min: *10 | int, max: *20 | int}
+	// 					} | {
+	// 						bar: {min: *30 | int, max: *40 | int}
+	// 					}
+	// 			}
+	// 			spec: *{
+	// 				minFoo: *10 | int
+	// 				maxFoo: *20 | int
+	// 				minBar?: null
+	// 				maxBar?: null
+	// 				hoge?: null | bool
+	// 				fuga?: null
+	// 			} | {
+	// 				minFoo: *10 | int
+	// 				maxFoo: *20 | int
+	// 				minBar?: null
+	// 				maxBar?: null
+	// 				hoge?: null
+	// 				fuga?: null | bool
+	// 			}
+	// 		}
+	// 	}
+	// 	_#Spec: *{
+	// 		foo: {min: *10 | int, max: *20 | int}
+	// 	} | {
+	// 		bar: {min: *30 | int, max: *40 | int}
+	// 	}
+	// 	_#SpecFoo: {foo: {min: *10 | int, max: *20 | int}}
+	// 	_#SpecBar: {bar: {min: *30 | int, max: *40 | int}}
+	// 	_Thing: {
+	// 		_X: _
+	// 		spec: *{
+	// 			minFoo: *10 | int
+	// 			maxFoo: *20 | int
+	// 			minBar?: null
+	// 			maxBar?: null
+	// 			hoge?: null | bool
+	// 			fuga?: null
+	// 		} | *{
+	// 			minFoo?: null
+	// 			maxFoo?: null
+	// 			minBar: *30 | int
+	// 			maxBar: *40 | int
+	// 			hoge?: null | bool
+	// 			fuga?: null
+	// 		} | {
+	// 			minFoo: *10 | int
+	// 			maxFoo: *20 | int
+	// 			minBar?: null
+	// 			maxBar?: null
+	// 			hoge?: null
+	// 			fuga?: null | bool
+	// 		} | {
+	// 			minFoo?: null
+	// 			maxFoo?: null
+	// 			minBar: *30 | int
+	// 			maxBar: *40 | int
+	// 			hoge?: null
+	// 			fuga?: null | bool}
+	// 	}
+	// 	#Constrained: {
+	// 		spec: *{minFoo: *10 | int, maxFoo: *20 | int, minBar?: null, maxBar?: null, hoge?: null | bool, fuga?: null} | *{minFoo?: null, maxFoo?: null, minBar: *30 | int, maxBar: *40 | int, hoge?: null | bool, fuga?: null
+	// 		} | {
+	// 			minFoo: *10 | int, maxFoo: *20 | int, minBar?: null, maxBar?: null, hoge?: null, fuga?: null | bool
+	// 		} | {
+	// 			minFoo?: null, maxFoo?: null, minBar: *30 | int, maxBar: *40 | int, hoge?: null, fuga?: null | bool}
+	// 	}
+	// 	#Base: {
+	// 		spec: {
+	// 			minFoo?: null | int
+	// 			maxFoo?: null | int
+	// 			minBar?: null | int
+	// 			maxBar?: null | int
+	// 			hoge?: null | bool
+	// 			fuga?: null | bool
+	// 		}
+	// 	}
+	// })
+}
+
+-- in/issue2246.cue --
+// Evaluator regression where repeated use of an embedded disjunction resulted
+// in spurious "field not allowed" errors.
+// https://cuelang.org/issue/2246
+issue2246: simplified: {
+	#FormFoo: fooID: string
+	#FormBar: barID: string
+	#Form: { #FormFoo | #FormBar }
+
+	data: {fooID: "123"}
+	out1: #Form & data
+	out2: #Form & out1
+	@test(eq, {
+		#FormFoo: {fooID: string}
+		#FormBar: {barID: string}
+		#Form: {fooID: string} | {barID: string}
+		data: {fooID: "123"}
+		out1: {fooID: "123"}
+		out2: {fooID: "123"}
+	})
+}
+issue2246: full: {
+	data: forms: [{
+		fooID: "00-0000001"
+	}]
+
+	form1040: (#compute & {in: data}).out
+
+	#K1: {
+		#_base: common: 3
+		#FormFoo: {
+			#_base... // spread, as fooID is not one of its fields
+			fooID: string
+		}
+		#FormBar: {
+			#_base... // spread, as barID is not one of its fields
+			barID: string
+		}
+		#Form: {
+			#FormFoo | #FormBar
+		}
+	}
+
+	#Input: {
+		forms: [...#K1.#Form]
+	}
+
+	#summarizeReturn: {
+		in:  #Input
+		out: [for k in in.forms { k.common }]
+	}
+
+	#compute: {
+		in:  #Input
+		out: (#summarizeReturn & {"in": in}).out
+	}
+	@test(eq, {
+		data: {forms: [{
+		fooID: "00-0000001"
+	}]}
+		form1040: [3]
+		#K1: {
+			#_base: {common: 3}
+			#FormFoo: {fooID: string, common: 3}
+			#FormBar: {barID: string, common: 3}
+			#Form: {fooID: string, common: 3} | {barID: string, common: 3}
+		}
+		#Input: {forms: []}
+		#summarizeReturn: {in: {forms: []}, out: []}
+		#compute: {in: {forms: []}, out: []}
+	})
+}
+
+-- in/issue2263.cue --
+// Disjunction regression in v0.5.0-beta.5 where multiple embedded disjunctions
+// in a definition were not evaluated correctly.
+// https://cuelang.org/issue/2263
+issue2263: simplified: {
+	metrics: #Metric
+	#Metric: {
+		// Both embedded disjunctions are spread, as either would otherwise
+		// close #Metric and deny the fields of the other.
+		(#IDSource | {})...
+		(#TargetAverage | {})...
+	}
+
+	metrics: {
+		id:  "foo"
+		avg: 60
+	}
+
+	#IDSource: id: string
+	#TargetAverage: avg: number
+	@test(eq, {
+		metrics: {id: "foo", avg: 60}
+		#Metric: {id: string, avg: number} | {id: string} | {avg: number} | {}
+		#IDSource: {id: string}
+		#TargetAverage: {avg: number}
+	})
+}
+issue2263: full: {
+	metrics: [...#Metric]
+
+	metrics: [{
+		id:  "foo"
+		avg: 60
+	}, {
+		id:    "bar"
+		value: 80
+	}, {
+		uri: "baz"
+		avg: 70
+	}, {
+		uri:   "qux"
+		value: 90
+	}]
+
+	#Metric: {
+		// Both embeddings are spread, as either would otherwise close
+		// #Metric and deny the fields of the other.
+		#Source...
+		#Target...
+	}
+
+	#Source:
+		#IDSource |
+		#URISource
+
+	#Target:
+		#TargetAverage |
+		#TargetValue
+
+	#IDSource: {
+		id: string
+	}
+
+	#URISource: {
+		uri: string
+	}
+
+	#TargetAverage: {
+		avg: number
+	}
+
+	#TargetValue: {
+		value: number
+	}
+	@test(eq, {
+		metrics: [{
+		avg: 60
+		id:  "foo"
+	}, {
+		id:    "bar"
+		value: 80
+	}, {
+		avg: 70
+		uri: "baz"
+	}, {
+		uri:   "qux"
+		value: 90
+	}]
+		#Metric: {id: string, avg: number} | {id: string, value: number} | {uri: string, avg: number} | {uri: string, value: number}
+		#Source: {id: string} | {uri: string}
+		#Target: {avg: number} | {value: number}
+		#IDSource: {id: string}
+		#URISource: {uri: string}
+		#TargetAverage: {avg: number}
+		#TargetValue: {value: number}
+	})
+}
+-- in/issue1417.cue --
+// Regression where disjuncts sometimes behaved like conjuncts, causing
+// incorrect unification of disjunction members.
+// https://cuelang.org/issue/1417
+issue1417: {
+	#ID: !~"^a" | =~"^ab$" | =~"^aB$"
+	#ID: =~"^a" | !~"[A-Z]"
+	ids: [...#ID] & ["xyz", "ab", "aB"]
+	@test(eq, {
+		#ID: !~"^a" & =~"^a" | !~"^a" & !~"[A-Z]" | =~"^ab$" & =~"^a" | =~"^ab$" & !~"[A-Z]" | =~"^aB$" & =~"^a" | =~"^aB$" & !~"[A-Z]"
+		ids: ["xyz", "ab", "aB"]
+	})
+}
+-- in/issue3149.cue --
+// Evaluator regression where unifying disjunctions incorrectly failed to
+// validate a fixed value that satisfied the constraint.
+// https://cuelang.org/issue/3149
+issue3149: {
+	#valid: {
+		name!: ( (=~"^Foo") | "an exception") & ( (=~"Foo$") | "an exception")
+	}
+	list: [...#valid]
+	list: [
+		{name: "FooBarFoo"},
+		{name: "FooBazFoo"},
+		{name: "FooQuuxFoo"},
+		{name: "an exception"},
+	]
+	@test(eq, {
+		#valid: {
+			name!: =~"^Foo" & =~"Foo$" | "an exception"
+		}
+		list: [{
+		name: "FooBarFoo"
+	}, {
+		name: "FooBazFoo"
+	}, {
+		name: "FooQuuxFoo"
+	}, {
+		name: "an exception"
+	}]
+	})
+}
+-- in/issue770.cue --
+// Default value resolution issue where chained pattern constraints with default
+// disjunctions did not propagate defaults correctly.
+// https://cuelang.org/issue/770
+issue770: {
+	#A: {
+		v: "a" | "b" | "c"
+	}
+	h: [string]: #A
+	h: a: {
+		v: *"a" | string
+	}
+	h: [=~"^b"]: {
+		v: *h.a.v | string
+	}
+	h: [=~"^c"]: {
+		v: *h.b.v | string
+	}
+	h: b:   _
+	h: boo: _
+	h: c:   _
+	h: coo: _
+	@test(eq, {
+		#A: {v: "a" | "b" | "c"}
+		h: {
+			a: {v: *"a" | "b" | "c"}
+			b: {v: *"a" | "b" | "c"}
+			boo: {v: *"a" | "b" | "c"}
+			c: {v: *"a" | "b" | "c"}
+			coo: {v: *"a" | "b" | "c"}
+		}
+	})
+}
+-- in/issue3528.cue --
+// evalv3 "incDependent: already closed" panic with repeated disjunctions
+// and definitions in workflow container schemas.
+// https://cuelang.org/issue/3528
+issue3528: original: {
+	workflows: [...#Workflow]
+	workflows: [test]
+
+	test: #Workflow & {}
+
+	#Workflow: {
+		container: [string]: string | #container
+		#container: string | {volumes?: [...string]}
+	}
+	@test(eq, {
+		workflows: [
+			{container: {}, #container: string | {volumes?: []}},
+		]
+		test: {
+			container: {}
+			#container: string | {volumes?: []}
+		}
+		#Workflow: {
+			container: {}
+			#container: string | {volumes?: []}
+		}
+	})
+}
+issue3528: reduced: {
+	a?: #A
+	a:  #A & {}
+	#A: {
+		A: [string]: 1 | #a
+		#a: 2 | {v: 1}
+	}
+	@test(eq, {
+		a: {A: {}, #a: 2 | {v: 1}}
+		#A: {A: {}, #a: 2 | {v: 1}}
+	})
+}
+issue3528: counter: {
+	@test(eq, {})
+}
+issue3528: nested: t1: {
+	{v: 1} | (2 | 3)
+	{v: 1} | (2 | 3)
+	{v: 1} | (2 | 3)
+	{v: 1} | (2 | 3)
+	@test(eq, {v: 1} | {
+		2
+		@test(eq)
+	} | {
+		3
+		@test(eq)
+	})
+}
+issue3528: nested: t2: {
+	{v: 1} | 2
+	{v: 1} | (2 | 3)
+	{v: 1} | 2
+	{v: 1} | 2
+	@test(eq, {v: 1} | {
+		2
+		@test(eq)
+	})
+}
+-- in/issue3784.cue --
+// evalv3 regressions with "conflicting values" and "field not allowed" errors
+// when evaluating schemas similar to the GitHub Terraform provider schema.
+// https://cuelang.org/issue/3784
+issue3784: reduced: {
+	#Schema: a: {
+		kind: "A"
+		b: c?: string
+		b: {}
+	} | {
+		kind: "B"
+	}
+
+	out: #Schema
+	out: a: {
+		kind: "A"
+		b: c: "x"
+	}
+	@test(eq, {
+		#Schema: {
+			a: {kind: "A", b: {c?: string}} | {kind: "B"}
+		}
+		out: {a: {kind: "A", b: {c: "x"}}}
+	})
+}
+issue3784: full: {
+	#Schema: {
+		pages?: {
+			build_type?: "legacy" | "workflow"
+			source?: {
+				branch?: string
+				path?:   string
+			}
+			cname?: string
+		}
+		pages?: {
+			build_type!: "legacy"
+			source!: {
+				branch!: _
+			}
+		} | close({
+			build_type!: "workflow"
+			cname?:      _
+		})
+	}
+	out: #Schema & {
+		pages: {
+			cname:      "foo.com"
+			build_type: "legacy"
+			source: {
+				branch: "main"
+				path:   "/"
+			}
+		}
+	}
+	@test(eq, {
+		#Schema: {
+			pages?: {build_type!: "legacy", source!: {branch!: string, path?: string}, cname?: string} | {build_type!: "workflow", source?: {branch?: string, path?: string}, cname?: string}
+		}
+		out: {
+			pages: {
+				cname: "foo.com"
+				build_type: "legacy"
+				source: {branch: "main", path: "/"}
+			}
+		}
+	})
+}
+issue3784: variant1: {
+	#Schema: {
+		pages: {
+			build_type?: "legacy" | "workflow"
+			source: {
+				branch?: string
+				path?:   string
+			}
+			cname?: string
+		}
+		pages?: {
+			build_type!: "legacy"
+			source!: {
+				branch!: _
+			}
+		} | close({
+			build_type!: "workflow"
+			cname?:      _
+		})
+	}
+	@test(eq, {
+		#Schema: {
+			pages: {
+				build_type!: "legacy"
+				source: {branch!: string, path?: string}
+				cname?: string
+			}
+		}
+	})
+}
+issue3784: variant2: {
+	#Schema: {
+		build_type!: "legacy"
+		source!: {
+			branch!: _
+		}
+	} | close({
+		build_type!: "workflow"
+		cname?:      _
+	})
+	a: #Schema
+	a: {
+		build_type?: "legacy" | "workflow"
+		source: {
+			branch?: string
+			path?:   string
+		}
+		cname?: string
+	}
+	@test(eq, {
+		#Schema: {build_type!: "legacy", source!: {branch!: _}} | {build_type!: "workflow", cname?: _}
+		a: {
+			build_type!: "legacy"
+			source: {
+				branch!: string
+				path?: _|_ @test(err, code=eval, contains="issue3784.variant2.a.source.path: field not allowed", pos=[15:4])
+			}
+			cname?: _|_ @test(err, code=eval, contains="issue3784.variant2.a.cname: field not allowed", pos=[17:3])
+		}
+	})
+}
+-- in/issue3958.cue --
+// evalv3 regression where unifying an odd number of default disjunctions no
+// longer produced an error as expected.
+// https://cuelang.org/issue/3958
+issue3958: t1: {
+	#schema: int | *1
+	#schema: int | *3
+
+	test1: #schema & {int | *2}
+	test2: #schema & {int | *4}
+	@test(eq, {
+		#schema: int | 3 | 1
+		test1: int | 3 | 1 | 2
+		test2: int | 3 | 1 | 4
+	})
+}
+issue3958: t2: {
+ 	a: (int | *4) & (int | *1) & (int | *3) & (int | *8)
+	b: (int | *4) & (int | *1) & (int | *3)
+	@test(eq, {
+		a: int | 8 | 3 | 1 | 4
+		b: int | 3 | 1 | 4
+	})
+}
+-- in/issue2685.cue --
+// Nested definition with a default value incorrectly took the default value
+// even when a concrete value was provided via unification.
+// https://cuelang.org/issue/2685
+issue2685: {
+	#Foo: {
+		bar: int
+		opt?: int
+	} | *{
+		opt: int
+	}
+
+	foo: #Foo
+	foo: bar: 0
+
+	{
+		foo: #Foo
+	}
+	@test(eq, {
+		#Foo: *{opt: int} | {bar: int, opt?: int}
+		foo: {bar: 0, opt?: int}
+	})
+}
+-- expect/error --
+closedDuplicates.ellipsis: incomplete value [] | []:
+    ./in.cue:401:12
+closedDuplicates.ellipsisSwapped: incomplete value [] | []:
+    ./in.cue:402:19
+closedDuplicates.grow: incomplete value [1] | [1]:
+    ./in.cue:403:8
+disambiguateClosed.b: incomplete value {x:true} | {y:true}:
+    ./in.cue:10:5
+    ./in.cue:12:8
+issue2209.simplified.t1.out: incomplete value {minBar:1,X:~(issue2209.simplified.t1.spec),nullFoo:null,minFoo:int} | {minBar:1,X:~(issue2209.simplified.t1.spec),nullFoo:null} | {minBar:1,X:~(issue2209.simplified.t1.spec),nullBar:null,minFoo:int} | {minBar:1,X:~(issue2209.simplified.t1.spec),nullBar:null}:
+    ./issue2209full.cue:10:7
+issue2209.simplified.t2: incomplete value {#SpecFoo:{foo:{}},#SpecBar:{bar:{x:1}},spec:value at path 'issue2209.simplified.t2.spec',BAZ:1,f1:int,f2:int} | {#SpecFoo:{foo:{}},#SpecBar:{bar:{x:1}},spec:value at path 'issue2209.simplified.t2.spec',BAZ:1,f1:int,b2:int} | {#SpecFoo:{foo:{}},#SpecBar:{bar:{x:1}},spec:value at path 'issue2209.simplified.t2.spec',BAZ:1,b2:int,f2:int} | {#SpecFoo:{foo:{}},#SpecBar:{bar:{x:1}},spec:value at path 'issue2209.simplified.t2.spec',BAZ:1,b2:int}:
+    ./issue2209full.cue:44:28
+issue2209.simplified.t3: incomplete value {#A:{v:1},BAZ:1,S:value at path 'issue2209.simplified.t3.S',#B:{x:1,y:1},f1:int,f2:int} | {#A:{v:1},BAZ:1,S:value at path 'issue2209.simplified.t3.S',#B:{x:1,y:1},f1:int,b2:int} | {#A:{v:1},BAZ:1,S:value at path 'issue2209.simplified.t3.S',#B:{x:1,y:1},b2:int,f2:int} | {#A:{v:1},BAZ:1,S:value at path 'issue2209.simplified.t3.S',#B:{x:1,y:1},b2:int}:
+    ./issue2209full.cue:85:28
+issue3528.nested.t1: incomplete value {v:1} | 2 | 3:
+    ./issue3528.cue:43:24
+issue3528.nested.t2: incomplete value {v:1} | 2:
+    ./issue3528.cue:56:24
+issue3784.variant2.a.build_type: field is required but not present:
+    ./issue3784.cue:100:3
+issue3784.variant2.a.source.branch: field is required but not present:
+    ./issue3784.cue:102:4
+issue3958.t1.test1: incomplete value int | 3 | 1 | 2:
+    ./issue3958.cue:8:9
+issue3958.t1.test2: incomplete value int | 3 | 1 | 4:
+    ./issue3958.cue:9:9
+issue3958.t2.a: incomplete value int | 8 | 3 | 1 | 4:
+    ./issue3958.cue:17:6
+issue3958.t2.b: incomplete value int | 3 | 1 | 4:
+    ./issue3958.cue:18:5
+nestedNonMonotonic.incomplete.a.n2.p1.x: incomplete value {a:{b:_|_(nestedNonMonotonic.incomplete.a.n2.p1.x.a.b: invalid value {c:1} (does not satisfy struct.MinFields(2)): len(fields) < MinFields(2) (1 < 2))}} | null:
+    ./in.cue:119:5
+    ./in.cue:120:5
+nestedNonMonotonic.incomplete.a.n2.p2.x: incomplete value {a:{b:_|_(nestedNonMonotonic.incomplete.a.n2.p2.x.a.b: invalid value {c:1} (does not satisfy struct.MinFields(2)): len(fields) < MinFields(2) (1 < 2))}} | null:
+    ./in.cue:125:5
+    ./in.cue:126:5
+nestedNonMonotonic.incomplete.b.n2.p1.x: incomplete value {a:{b:_|_(nestedNonMonotonic.incomplete.b.n2.p1.x.a.b: invalid value {c:1,d:1} (does not satisfy struct.MinFields(3)): len(fields) < MinFields(3) (2 < 3))}} | null:
+    ./in.cue:152:5
+    ./in.cue:153:5
+    ./in.cue:154:5
+    ./in.cue:159:5
+    ./in.cue:160:5
+    ./in.cue:161:5
+    ./in.cue:166:5
+    ./in.cue:167:5
+    ./in.cue:168:5
+nestedNonMonotonic.resolved.n1.x: incomplete value {a:{c:1,d:1}} | null:
+    ./in.cue:47:5
+    ./in.cue:48:5
+    ./in.cue:49:5
+nestedNonMonotonic.resolved.n2.x: incomplete value {a:{b:{c:1,d:1}}} | null:
+    ./in.cue:54:5
+    ./in.cue:55:5
+    ./in.cue:56:5
+patternDistinct.closed: incomplete value {a:1} | {a:1,b?:int}:
+    ./in.cue:421:10
+patternDistinct.hidden: incomplete value {a:1,_h:1} | {a:1,_h:2}:
+    ./in.cue:426:10
+patternDistinct.listTop: incomplete value [] | []:
+    ./in.cue:445:11
+patternDistinct.lists: incomplete value [] | []:
+    ./in.cue:451:9
+patternDistinct.nestedDefault: incomplete value {a:1} | {a:*1 | 2}:
+    ./in.cue:459:17
+patternDistinct.nestedDefaultSwapped: incomplete value {a:*1 | 2} | {a:1}:
+    ./in.cue:460:24
+patternDistinct.optional: incomplete value {a:1,b?:int} | {a:1}:
+    ./in.cue:419:12
+patternDistinct.pattern: incomplete value {} | {}:
+    ./in.cue:431:11
+patternDistinct.recursiveNested.id.id: incomplete value {id:{}} | {id:{} | {}} | {}:
+    ./in.cue:470:46
+    ./in.cue:471:41
+patternDistinct.regexps: incomplete value {} | {}:
+    ./in.cue:449:11
+patternDistinct.struct: incomplete value {a:1} | {a:1}:
+    ./in.cue:417:10
+patternDistinct.structTop: incomplete value {} | {}:
+    ./in.cue:444:13
+patternDistinct.structs: incomplete value {} | {}:
+    ./in.cue:447:11
+patternDistinct.structsSwapped: incomplete value {} | {}:
+    ./in.cue:448:18
+patternDistinct.three: incomplete value {} | {} | {}:
+    ./in.cue:453:16
+patternDistinct.threeList: incomplete value [] | [] | []:
+    ./in.cue:455:16
+patternDistinct.threeSwapped: incomplete value {} | {} | {}:
+    ./in.cue:454:16
+vacuousDuplicates.defOptional: incomplete value ~(vacuousDuplicates.#T) | {a:1,b?:_|_(vacuousDuplicates.defOptional.b: field not allowed)}:
+    ./in.cue:381:15
+vacuousDuplicates.defOptionalSwapped: incomplete value {a:1,b?:_|_(vacuousDuplicates.defOptionalSwapped.b: field not allowed)} | ~(vacuousDuplicates.#T):
+    ./in.cue:382:22
+vacuousDuplicates.open: incomplete value {a:1} | {a:1,b?:_|_(explicit error (_|_ literal) in source)}:
+    ./in.cue:374:8
+vacuousDuplicates.openDistinct: incomplete value {a?:_|_(explicit error (_|_ literal) in source)} | {b?:_|_(explicit error (_|_ literal) in source)}:
+    ./in.cue:383:16
+vacuousDuplicates.openList: incomplete value [] | []:
+    ./in.cue:385:12
+vacuousDuplicates.openPattern: incomplete value {a:1} | {a:1}:
+    ./in.cue:384:15
+vacuousDuplicates.openTop: incomplete value [] | []:
+    ./in.cue:386:11
+vacuousDuplicates.patternLive: incomplete value {a:1} | {a:1}:
+    ./in.cue:387:15
+patternDistinct.sel: unresolved disjunction {a:1} | {a:1} (type struct):
+    ./in.cue:418:7
+patternDistinct.selOptional: unresolved disjunction {a:1,b?:int} | {a:1} (type struct):
+    ./in.cue:420:15
+patternDistinct.selHidden: unresolved disjunction {a:1,_h:1} | {a:1,_h:2} (type struct):
+    ./in.cue:427:13
+patternDistinct.nestedDefaultSel: unresolved disjunction {a:1} | {a:*1 | 2} (type struct):
+    ./in.cue:461:20

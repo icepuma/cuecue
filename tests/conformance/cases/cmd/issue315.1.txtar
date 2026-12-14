@@ -1,0 +1,26 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/issue315.txtar
+cmd: export
+arg: file.cue
+-- in/file.cue --
+#X: {
+	x: string
+	y: string
+	z: string
+}
+
+#X: {
+	x: "x"
+	z: "z"
+}
+
+"""
+hello
+world
+\(#X.x)
+\(#X.y)
+\(#X.z)
+"""
+-- expect/error --
+invalid interpolation: non-concrete value string (type string):
+    ./file.cue:12:1
+    ./file.cue:3:5

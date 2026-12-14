@@ -1,0 +1,3 @@
+exit 1
+duplicate key: a.x:
+    ./t_inline_dup.toml:1:13

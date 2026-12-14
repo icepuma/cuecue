@@ -1,0 +1,40 @@
+# source: cue-src/testdata/cycle/issue3393.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+#makeOptionalFields: {
+	base: {...}
+	result: {
+		for k, v in base {
+			if (v & {...}) != _|_ {
+				"\(k)": (#makeOptionalFields & {
+					base: v
+				}).result
+			}
+			if (v & {...}) == _|_ {
+				"\(k)": *v | _
+			}
+		}
+	}
+}
+
+overlaid: (#makeOptionalFields & {base: _base}).result @test(eq, {
+	some: *"field" | _
+	yet: {another: *"field" | _}
+})
+
+_base: {
+	some: "field"
+	yet: {
+		another: "field"
+	}
+}
+-- expect/export.json --
+{
+    "overlaid": {
+        "some": "field",
+        "yet": {
+            "another": "field"
+        }
+    }
+}

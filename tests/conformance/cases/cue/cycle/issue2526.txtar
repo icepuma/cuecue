@@ -1,0 +1,12 @@
+# source: cue-src/testdata/cycle/issue2526.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+x
+x: {
+	y
+	y: x
+}
+@test(err, code=structural_cycle, path=x.y, contains="structural cycle", pos=[])
+-- expect/error --
+x.y: structural cycle

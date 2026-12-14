@@ -1,0 +1,3 @@
+exit 1
+invalid JSON: invalid character ']' looking for beginning of value:
+    ./surrogate_then_bad.json:1:12

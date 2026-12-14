@@ -1,0 +1,33 @@
+# source: cue-src/testdata/export/022.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+{
+	job: [_]~(Name,_): {
+		name:     Name
+		replicas: uint | *1 @protobuf(10)
+		command:  string
+	}
+
+	job: list: command: "ls"
+
+	job: nginx: {
+		command:  "nginx"
+		replicas: 2
+	}
+}
+-- expect/export.json --
+{
+    "job": {
+        "list": {
+            "name": "list",
+            "replicas": 1,
+            "command": "ls"
+        },
+        "nginx": {
+            "name": "nginx",
+            "replicas": 2,
+            "command": "nginx"
+        }
+    }
+}

@@ -1,0 +1,3 @@
+exit 1
+control characters are not allowed in comments:
+    ./t_ctrl_in_comment.toml:1:4

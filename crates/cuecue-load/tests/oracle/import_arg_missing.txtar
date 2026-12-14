@@ -1,0 +1,10 @@
+args: mod.com/x
+-- cue.mod/module.cue --
+module: "mod.com"
+language: version: "v0.18.0"
+-- x/y.cue --
+package y
+y: 1
+-- expect --
+error:
+cannot find package "mod.com/x": no files in package directory with package name "x"

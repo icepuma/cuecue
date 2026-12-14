@@ -1,0 +1,21 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/eval_concrete.txtar
+cmd: export
+-- in/eval_conc.cue --
+message: "Hello World!"
+-- in/eval_conc.yaml --
+message: Hello World!
+-- in/cmd_echo.out --
+Hello World!
+
+-- in/data.cue --
+package hello
+
+#who: "World"
+-- in/hello.cue --
+package hello
+
+message: "Hello \(#who)!" // who declared in data.cue
+-- expect/export.json --
+{
+    "message": "Hello World!"
+}

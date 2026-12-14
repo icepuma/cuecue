@@ -1,0 +1,21 @@
+# source: cue-src/testdata/export/030.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+{
+	#Foo: {
+		sgl:  #Bar
+		ref:  null | #Foo
+		ext:  #Bar | null
+		ref:  null | #Foo
+		ref2: null | #Foo.sgl
+		...
+	}
+	#Foo: {
+		"#Foo": 2
+		...
+	}
+	#Bar: string
+}
+-- expect/export.json --
+{}

@@ -1,0 +1,67 @@
+# source: cue-src/testdata/cycle/issue1446.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+take1: {
+	#Function: {
+		in:  _
+		out: _
+	}
+
+	// Applies input to another 'function'.
+	#Map: {
+		function: #Function
+		input:    _
+		result:   function & {in: input}
+		output:   result.out
+	}
+
+	#plusOne: #Function & {
+		in:  number
+		out: in + 1
+	}
+
+	x0: 1
+	x1: {#Map, function: #plusOne, input: x0}.output @test(eq, 2)
+	x2: {#Map, function: #plusOne, input: x1}.output @test(eq, 3)
+	x3: {#Map, function: #plusOne, input: x2}.output @test(eq, 4)
+
+	s0: 1
+	s1: (#Map & {function: #plusOne, input: s0}).output @test(eq, 2)
+	s2: (#Map & {function: #plusOne, input: s1}).output @test(eq, 3)
+	s3: (#Map & {function: #plusOne, input: s2}).output @test(eq, 4)
+}
+
+take2: {
+	#Function: {
+		in:  _
+		out: _
+	}
+	#Map: {
+		function: #Function
+		input:    _
+		result:   function & {in: input}
+		output:   result.out
+	}
+
+	// Unlike take 1, #plusOne is not itself unified with #Function.
+	#plusOne: {
+		in:  number
+		out: in + 1
+	}
+
+	x0: 1
+	x1: {#Map, function: #plusOne, input: x0}.output @test(eq, 2)
+	x2: {#Map, function: #plusOne, input: x1}.output @test(eq, 3)
+	x3: {#Map, function: #plusOne, input: x2}.output @test(eq, 4)
+
+	s0: 1
+	s1: (#Map & {function: #plusOne, input: s0}).output @test(eq, 2)
+	s2: (#Map & {function: #plusOne, input: s1}).output @test(eq, 3)
+
+	// The disjunction stays open: 4 does not lose to "Failure".
+	s3: (#Map & {function: #plusOne, input: s2}).output | "Failure" @test(eq, 4 | "Failure")
+}
+-- expect/error --
+take2.s3: incomplete value 4 | "Failure":
+    ./in.cue:59:6

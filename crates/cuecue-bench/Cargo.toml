@@ -1,0 +1,30 @@
+[package]
+name = "cuecue-bench"
+description = "Benchmarks over tests/bench: wall clock (divan), instruction counts (gungraun) and allocations."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+cuecue-conformance = { path = "../cuecue-conformance" }
+serde_json.workspace = true
+
+[dev-dependencies]
+divan = { workspace = true }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+gungraun = "0.20"
+
+[[bench]]
+name = "wall"
+harness = false
+
+[[bench]]
+name = "instructions"
+harness = false
+
+[lints]
+workspace = true

@@ -1,0 +1,5 @@
+error: no `#[cue(...)]` attributes apply to a type
+ --> tests/ui/container_cue_attr.rs:4:7
+  |
+4 | #[cue(regex = "x")]
+  |       ^^^^^

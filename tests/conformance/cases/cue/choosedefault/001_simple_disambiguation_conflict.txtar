@@ -1,0 +1,10 @@
+# source: cue-src/testdata/choosedefault/001_simple_disambiguation_conflict.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+a: *"a" | "b" @test(eq, *"a" | "b")
+b: *"b" | "a" @test(eq, *"b" | "a")
+c: a & b      @test(eq, "a" | "b")
+-- expect/error --
+c: incomplete value "a" | "b":
+    ./in.cue:3:4

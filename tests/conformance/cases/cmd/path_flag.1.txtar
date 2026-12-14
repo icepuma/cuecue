@@ -1,0 +1,122 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/path_flag.txtar
+cmd: export
+arg: -l
+arg: input:
+arg: x.cue
+-- in/x.cue --
+package x
+
+kind: "Deployment"
+
+#Name: string
+name:  #Name
+name:  "hello"
+
+replicas?: int
+-- in/y.json --
+{
+	"y": 1
+}
+-- in/counted.json --
+{"count": 0}
+-- in/data.yaml --
+x: foo
+-- in/services.cue --
+deployment: [string]: name: !~"^[A-Z]"
+service: [string]: name: !~"^[A-Z]"
+
+-- in/services.jsonl --
+{
+    "kind": "Service",
+    "name": "booster"
+}
+{
+    "kind": "Deployment",
+    "name": "Booster",
+    "replicas": 1
+}
+{
+    "kind": "Service",
+    "name": "Supplement\nfoo"
+}
+-- in/records.jsonl --
+{
+    "kind": "Service",
+    "@name": "elem1"
+}
+{
+    "kind": "Deployment",
+    "@name": "elem2"
+}
+{
+    "kind": "Service",
+    "@name": "elem3"
+}
+-- in/eval.golden --
+input: {
+    kind:  "Deployment"
+    #Name: string
+    name:  "hello"
+}
+-- in/def.golden --
+input: {
+	kind:      "Deployment"
+	#Name:     string
+	name:      #Name & {"hello"}
+	replicas?: int
+}
+-- in/export.golden --
+{
+    "input": {
+        "kind": "Deployment",
+        "name": "hello"
+    }
+}
+-- in/eval-json.golden --
+input: y: 1
+-- in/nested.golden --
+{
+    "one": {
+        "deployment": {
+            "kind": "Deployment",
+            "name": "hello"
+        }
+    }
+}
+-- in/vet.golden --
+deployment.Booster.name: invalid value "Booster" (out of bound !~"^[A-Z]"):
+    ./services.cue:1:29
+    ./services.jsonl:7:13
+service."Supplement\nfoo".name: invalid value "Supplement\nfoo" (out of bound !~"^[A-Z]"):
+    ./services.cue:2:26
+    ./services.jsonl:12:13
+-- in/context.golden --
+".jsonl:1/3": elem1: {
+    kind:    "Service"
+    "@name": "elem1"
+}
+".jsonl:2/3": elem2: {
+    kind:    "Deployment"
+    "@name": "elem2"
+}
+".jsonl:3/3": elem3: {
+    kind:    "Service"
+    "@name": "elem3"
+}
+-- in/nonstring.golden --
+error evaluating label count: 0
+-- in/interpolated.golden --
+{
+    "0": {
+        "count": 0
+    }
+}
+-- in/nonlabel.golden --
+expression is not a valid label: (*x|"foo")
+-- expect/export.json --
+{
+    "input": {
+        "kind": "Deployment",
+        "name": "hello"
+    }
+}

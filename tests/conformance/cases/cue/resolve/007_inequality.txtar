@@ -1,0 +1,19 @@
+# source: cue-src/testdata/resolve/007_inequality.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+a: 1 != 2       @test(eq, true)
+b: 1 != null    @test(eq, true)
+c: true == null @test(eq, false)
+d: null != {}   @test(eq, true)
+e: null == []   @test(eq, false)
+f: 0 == 0.0     @test(eq, true) // types are unified first TODO: make this consistent
+-- expect/export.json --
+{
+    "a": true,
+    "b": true,
+    "c": false,
+    "d": true,
+    "e": false,
+    "f": true
+}

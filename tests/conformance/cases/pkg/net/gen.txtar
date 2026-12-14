@@ -1,0 +1,112 @@
+# source: cue-src/pkg/net/testdata/gen.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+import "net"
+
+t1:  net.FQDN & "foo.bar."
+t2:  net.FQDN("foo.bararararararararararararararararararararararararararararararararara")
+
+// Regression test for https://cuelang.org/issue/2431.
+// StrictDomainName was not being applied due to an upstream bug.
+t48: net.FQDN("hello world")
+t49: net.FQDN("foo bar.")
+t50: net.FQDN("valid.example.com.")
+t51: net.FQDN("under_score.example.com.")
+// RFC 2317 reverse-delegation notation is not a valid FQDN; the slash is not a legal label character.
+t52: net.FQDN("128/26.4.168.192.in-addr.arpa.")
+t3:  net.SplitHostPort("[::%lo0]:80")
+t4:  net.JoinHostPort("mod.test", "80")
+t5:  net.JoinHostPort("2001:db8::1", 80)
+t6:  net.JoinHostPort([192, 30, 4, 2], 80)
+t7:  net.JoinHostPort([192, 30, 4], 80)
+t8:  net.IP("23.23.23.23")
+t9:  net.IPv4 & "23.23.23.2333"
+t10: net.IP("23.23.23.23")
+t11: net.IP("2001:db8::1")
+t12: net.IPv4("2001:db8::1")
+t13: net.IPv4() & "ff02::1:3"
+t14: net.LoopbackIP([127, 0, 0, 1])
+t15: net.LoopbackIP("127.0.0.1")
+t16: net.ToIP4("127.0.0.1")
+t17: net.ToIP16("127.0.0.1")
+t18: net.IPCIDR("192.168.1.0/24")
+t19: net.IPCIDR("2001:db8:a0b:12f0::1/32")
+t20: net.IPCIDR("172.16.12.3")
+t20b: 123 & net.IPCIDR
+t20c: 123 & net.IP
+t20d: 123 & net.IPv4
+t20e: 123 & net.IPv6
+t21: net.PathEscape("foo/bar")
+t22: net.PathUnescape("foo%2Fbar")
+t23: net.QueryEscape("f%o")
+t24: net.QueryUnescape("f%25o")
+t25: net.IPv6 & "2001:db8::1234567"
+t26: net.IPv6("2001:db8::1")
+t27: net.IPv6() & "23.23.23.23"
+t28: net.IP("0:0:0:0:0:0:23.23.23.23")
+t29: net.URL & "/foo/bar"
+t30: net.URL & "%"
+t31: net.URL & "https://foo.com/bar"
+t32: net.AbsURL & "/foo/bar"
+t33: net.AbsURL & "https://foo.com/bar"
+t34: net.AbsURL & "%"
+t35: net.AddIP("127.0.0.1", 1)
+t36: net.AddIP("127.0.0.1/8", 2)
+t37: net.AddIP("2001:db8::", 1)
+t38: net.AddIP("2001:db8::/64", 2)
+t39: net.AddIP("invalid ip", 1)
+t40: net.AddIP("0.0.0.0", -1)
+t41: net.AddIP("255.255.255.255", 1)
+t42: net.AddIP("::ffff:127.0.0.1", 1)
+t43: net.AddIPCIDR("192.168.0.0/23", 1)
+t44: net.AddIPCIDR("2001:db8:1111:2222::/64", 1)
+t45: net.AddIPCIDR("192.168.0.0", 1)
+t46: net.AddIPCIDR("10.0.0.0/8", -11)
+t47: net.AddIPCIDR("255.0.0.0/8", 1)
+-- expect/error --
+t20b: invalid value 123 (does not satisfy net.IPCIDR): invalid type int for IP CIDR:
+    ./in.cue:32:7
+t20c: invalid value 123 (does not satisfy net.IP): invalid type int for IP address:
+    ./in.cue:33:7
+t20d: invalid value 123 (does not satisfy net.IPv4): invalid type int for IP address:
+    ./in.cue:34:7
+t20e: invalid value 123 (does not satisfy net.IPv6): invalid type int for IP address:
+    ./in.cue:35:7
+t25: invalid value "2001:db8::1234567" (does not satisfy net.IPv6): ParseAddr("2001:db8::1234567"): each group must have 4 or less digits (at "1234567"):
+    ./in.cue:40:6
+    ./in.cue:40:17
+t30: invalid value "%" (does not satisfy net.URL): parse "%": invalid URL escape "%":
+    ./in.cue:45:6
+    ./in.cue:45:16
+t32: invalid value "/foo/bar" (does not satisfy net.AbsURL): URL is not absolute:
+    ./in.cue:47:6
+    ./in.cue:47:19
+t34: invalid value "%" (does not satisfy net.AbsURL): parse "%": invalid URL escape "%":
+    ./in.cue:49:6
+    ./in.cue:49:19
+t9: invalid value "23.23.23.2333" (does not satisfy net.IPv4): ParseAddr("23.23.23.2333"): IPv4 field has value >255:
+    ./in.cue:20:6
+    ./in.cue:20:17
+t7: error in call to net.JoinHostPort: invalid host [192, 30, 4]:
+    ./in.cue:18:6
+t13: invalid value "ff02::1:3" (does not satisfy net.IPv4):
+    ./in.cue:24:6
+    ./in.cue:24:19
+t20: error in call to net.IPCIDR: netip.ParsePrefix("172.16.12.3"): no '/':
+    ./in.cue:31:6
+t27: invalid value "23.23.23.23" (does not satisfy net.IPv6):
+    ./in.cue:42:6
+    ./in.cue:42:19
+t39: error in call to net.AddIP: ParseAddr("invalid ip"): unable to parse IP:
+    ./in.cue:54:6
+t40: error in call to net.AddIP: IP address arithmetic resulted in out-of-range address (underflow):
+    ./in.cue:55:6
+t41: error in call to net.AddIP: IP address arithmetic resulted in out-of-range address (overflow):
+    ./in.cue:56:6
+t45: error in call to net.AddIPCIDR: netip.ParsePrefix("192.168.0.0"): no '/':
+    ./in.cue:60:6
+t46: error in call to net.AddIPCIDR: IP address arithmetic resulted in out-of-range address (underflow):
+    ./in.cue:61:6
+t47: error in call to net.AddIPCIDR: IP address arithmetic resulted in out-of-range address (overflow):
+    ./in.cue:62:6

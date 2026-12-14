@@ -1,0 +1,45 @@
+# source: cue-src/testdata/comprehensions/issue293.txtar
+cmd: export
+arg: in.cue
+arg: variant1.cue
+-- in/in.cue --
+#T: {
+	if true {
+		// We'd like to restrict the possible members of x in this case,
+		// but this doesn't work.
+		x: close({
+			f1: int
+		})
+	}
+	x: _
+}
+z: #T & {
+	x: {
+		f1: 99
+		f2: "i want to disallow this"
+	}
+} @test(err, code=eval, at=x.f2, contains="field not allowed", pos=[3:3])
+
+
+t: #C @test(eq, {p: "foo"})
+#C: {
+	if true {
+		p: _
+// Comparing to string is not an error. But for legacy reasons we want to still
+// support this. We intend to have more clean and precise behavior with the
+// builtins isdefined, isvalid, and isconcrete.
+	}
+}
+t: p: "foo"
+
+-- in/variant1.cue --
+#V1: {
+	x: close({ f1: int })
+	x: f2: 2 @test(err, code=eval, contains="field not allowed", pos=[0:5])
+}
+
+-- expect/error --
+#V1.x.f2: field not allowed:
+    ./variant1.cue:3:5
+z.x.f2: field not allowed:
+    ./in.cue:14:3

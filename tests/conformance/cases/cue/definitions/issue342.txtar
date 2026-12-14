@@ -1,0 +1,47 @@
+# source: cue-src/testdata/definitions/issue342.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+X: {
+	#Simple: {
+		ref: string
+	} @test(shareID=SIMPLE)
+
+	#Complex: {
+		{
+			ref: string
+		} | {
+			local: string
+		}
+	} @test(eq, {ref: string} | {local: string}) @test(shareID=COMPLEX)
+
+
+	var: "bar"
+
+	// Validate(concrete) after Fill() on Complex.ref from a "static" key will succeed
+	"test_1": #Complex @test(shareID=COMPLEX) @test(eq, {
+			ref: string
+		} | {
+			local: string
+		})
+
+	// Validate(concrete) after Fill() on "#Simple.ref" from a "dynamic" key will succeed
+	"test_2_\(var)": #Simple
+	@test(shareID=SIMPLE, at=test_2_bar)
+	@test(eq, at=test_2_bar, { ref: string })
+
+	// Validate(concrete) after Fill() on Complex.ref from a "dynamic" key will fail
+	"test_3_\(var)": #Complex
+
+	test_3_bar: ref: "FOO"
+	@test(eq, at=test_3_bar, { ref: "FOO" })
+}
+
+Z: X.test_3_bar.ref @test(eq, "FOO")
+-- expect/error --
+X.test_1: incomplete value {ref:string} | {local:string}:
+    ./in.cue:6:12
+    ./in.cue:18:12
+X.test_2_bar.ref: incomplete value string:
+    ./in.cue:3:8
+    ./in.cue:25:19

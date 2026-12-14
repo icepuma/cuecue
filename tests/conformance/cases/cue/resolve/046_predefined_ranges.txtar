@@ -1,0 +1,19 @@
+# source: cue-src/testdata/resolve/046_predefined_ranges.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+k1: int8
+k1: 44
+
+k2: int64
+k2: -8_000_000_000
+
+s1: int8
+s2: uint16
+s3: float32
+s4: uint
+-- expect/error --
+s1: incomplete value int8
+s2: incomplete value uint16
+s3: incomplete value float32
+s4: incomplete value uint

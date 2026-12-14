@@ -1,0 +1,2 @@
+exit 1
+mut_022.yaml:2: cannot decode "errvor" as !!float: illegal number start "errvor"

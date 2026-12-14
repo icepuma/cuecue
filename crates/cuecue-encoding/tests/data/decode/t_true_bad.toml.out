@@ -1,0 +1,3 @@
+exit 1
+expected keyword "true":
+    ./t_true_bad.toml:1:5

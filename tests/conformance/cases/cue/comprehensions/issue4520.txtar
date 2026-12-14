@@ -1,0 +1,120 @@
+# source: cue-src/testdata/comprehensions/issue4520.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+// The reported case.
+reported: {
+	@test(permute, count=2)
+	thing: {
+		mode: #Mode
+		if mode.kind == "a" {
+			out: "a"
+		}
+		@test(eq, {mode: *{kind: "a"} | {kind: "b"}, out: "a"})
+	}
+	#Mode: *{kind: "a"} | {kind: "b"}
+}
+
+// The guard is declared before the field it reads.
+guardFirst: {
+	@test(permute, count=2)
+	thing: {
+		if mode.kind == "a" {
+			out: "a"
+		}
+		mode: #Mode
+		@test(eq, {mode: *{kind: "a"} | {kind: "b"}, out: "a"})
+	}
+	#Mode: *{kind: "a"} | {kind: "b"}
+}
+
+// The field reaches the disjunction through a chain of references.
+chain: {
+	@test(permute, count=6)
+	thing: {
+		mode: #Mode
+		if mode.kind == "a" {
+			out: "a"
+		}
+		@test(eq, {mode: *{kind: "a"} | {kind: "b"}, out: "a"})
+	}
+	#Mode: #M2
+	#M2:   *{kind: "a"} | {kind: "b"}
+}
+
+// The guard reads a hidden field.
+hidden: {
+	@test(permute, count=2)
+	thing: {
+		mode: #Mode
+		if mode._kind == "a" {
+			out: "a"
+		}
+		@test(eq, {mode: *{_kind: "a"} | {_kind: "b"}, out: "a"})
+	}
+	#Mode: *{_kind: "a"} | {_kind: "b"}
+}
+
+// The guard reads through a field sharing a vertex that is on the
+// evaluation stack: #P is being evaluated when its field a looks up q.x.
+// The lookup counts as non-cyclic structure for p, the vertex it reads,
+// not only for the field m sharing it, or p reports a structural cycle.
+onStack: {
+	@test(permute, count=6)
+	#P: {
+		v: 1
+		a: q.x
+	}
+	p: #P
+	q: {
+		m: p
+		if m.v == 1 {x: 1}
+	}
+	@test(eq, {#P: {v: 1, a: 1}, p: {v: 1, a: 1}, q: {m: {v: 1, a: 1}, x: 1}})
+}
+-- expect/export.json --
+{
+    "reported": {
+        "thing": {
+            "mode": {
+                "kind": "a"
+            },
+            "out": "a"
+        }
+    },
+    "guardFirst": {
+        "thing": {
+            "out": "a",
+            "mode": {
+                "kind": "a"
+            }
+        }
+    },
+    "chain": {
+        "thing": {
+            "mode": {
+                "kind": "a"
+            },
+            "out": "a"
+        }
+    },
+    "hidden": {
+        "thing": {
+            "mode": {},
+            "out": "a"
+        }
+    },
+    "onStack": {
+        "p": {
+            "v": 1,
+            "a": 1
+        },
+        "q": {
+            "m": {
+                "v": 1,
+                "a": 1
+            },
+            "x": 1
+        }
+    }
+}

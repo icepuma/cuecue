@@ -1,0 +1,3 @@
+exit 1
+cannot redeclare key "foo" as a table array:
+    ./cuesrc_toml_045.toml:5:6

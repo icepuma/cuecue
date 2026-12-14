@@ -1,0 +1,20 @@
+exit 0
+{
+    "foo": [
+        {
+            "foo1": "foo1 value",
+            "subtable1": {
+                "sub1": "sub1 value"
+            },
+            "subtable2": {
+                "sub2": "sub2 value",
+                "deeper": {
+                    "sub2d": "sub2d value"
+                }
+            }
+        },
+        {
+            "foo2": "foo2 value"
+        }
+    ]
+}

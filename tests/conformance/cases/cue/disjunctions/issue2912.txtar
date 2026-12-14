@@ -1,0 +1,29 @@
+# source: cue-src/testdata/disjunctions/issue2912.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+A: 1 | 2 | 3 | 4
+B: 1 | 2
+
+reduced: {
+	C: [...A]
+	C: [...B]
+	C: [3] @test(err, at=0, code=eval,
+		suberr=(contains="conflicting values 1 and 3", pos=[-5:4, -1:9, 0:6]),
+		suberr=(contains="conflicting values 2 and 3", pos=[-5:8, -1:9, 0:6]))
+	@test(permute, count=6)
+}
+-- expect/error --
+A: incomplete value 1 | 2 | 3 | 4:
+    ./in.cue:1:4
+B: incomplete value 1 | 2:
+    ./in.cue:2:4
+reduced.C.0: 2 errors in empty disjunction:
+reduced.C.0: conflicting values 1 and 3:
+    ./in.cue:2:4
+    ./in.cue:6:9
+    ./in.cue:7:6
+reduced.C.0: conflicting values 2 and 3:
+    ./in.cue:2:8
+    ./in.cue:6:9
+    ./in.cue:7:6

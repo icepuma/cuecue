@@ -1,0 +1,2 @@
+exit 1
+y_bad_float_tag.yaml:1: cannot decode "abc" as !!float: illegal number start "abc"

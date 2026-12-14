@@ -1,0 +1,5 @@
+args: json:
+args: -
+stdin: {"a": 1}
+-- expect --
+a

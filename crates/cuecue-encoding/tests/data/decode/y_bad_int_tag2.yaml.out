@@ -1,0 +1,2 @@
+exit 1
+y_bad_int_tag2.yaml:1: cannot decode "abc" as !!int: illegal number start "abc"

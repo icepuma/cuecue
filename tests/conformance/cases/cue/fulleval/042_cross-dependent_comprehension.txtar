@@ -1,0 +1,24 @@
+# source: cue-src/testdata/fulleval/042_cross-dependent_comprehension.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+#a: {
+	if b {
+		c: 4
+	}
+	b: bool
+	@test(err, code=incomplete, args=[bool], pos=[in.cue:5:5])
+}
+x: (#a & {b: true}) & {c: 4} @test(eq, {b: true, c: 4}) @test(shareID=xy)
+y: x                         @test(eq, {b: true, c: 4}) @test(shareID=xy)
+-- expect/export.json --
+{
+    "x": {
+        "b": true,
+        "c": 4
+    },
+    "y": {
+        "b": true,
+        "c": 4
+    }
+}

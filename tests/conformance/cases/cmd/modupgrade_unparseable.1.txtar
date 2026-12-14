@@ -1,0 +1,38 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/modupgrade_unparseable.txtar
+cmd: export
+arg: .
+-- in/cue.mod/module.cue --
+module: "mod.test"
+
+language: version: "v0.17.0"
+
+-- in/a.cue --
+package a
+
+X=a: {b: X.c, c: 1}
+-- in/new/x.cue --
+package x
+
+a~(X): {b: X.c, c: 1}
+-- in/site/layout.cue --
+{{ define "main" }}<p>{{ .Title }}</p>{{ end }}
+-- in/_expect/module.cue.want --
+module: "mod.test"
+language: version: "v0.18.0"
+-- in/_expect/a.cue.want --
+package a
+
+a~(X): {b: X.c, c: 1}
+-- in/_expect/x.cue.want --
+package x
+
+a~(X): {b: X.c, c: 1}
+-- in/_expect/layout.cue.want --
+{{ define "main" }}<p>{{ .Title }}</p>{{ end }}
+-- expect/export.json --
+{
+    "a": {
+        "b": 1,
+        "c": 1
+    }
+}

@@ -1,0 +1,11 @@
+# source: cue-src/testdata/fulleval/017_resolutions_in_struct_comprehension_keys.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+a: {for _, b in ["c"] {"\(b+".")": "a"}} @test(eq, {"c.": "a"})
+-- expect/export.json --
+{
+    "a": {
+        "c.": "a"
+    }
+}

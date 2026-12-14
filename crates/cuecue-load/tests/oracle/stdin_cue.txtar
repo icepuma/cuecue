@@ -1,0 +1,7 @@
+args: -
+args: x.cue
+stdin: a: 1
+-- x.cue --
+x: 1
+-- expect --
+a x

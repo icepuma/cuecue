@@ -1,0 +1,13 @@
+# source: cue-src/testdata/cycle/049_self-reference_cycles_conflicts_with_strings.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+a: {
+	x: y + "?"
+	y: x + "!" @test(eq, "hey!")
+}
+a: x: "hey" @test(err, code=eval, contains="conflicting values", pos=[-3:5, 0:7])
+-- expect/error --
+a.x: conflicting values "hey!?" and "hey":
+    ./in.cue:2:5
+    ./in.cue:5:7

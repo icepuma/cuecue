@@ -1,0 +1,8 @@
+exit 0
+{
+    "nested": " can contain '' quotes ",
+    "four": "'four'",
+    "double": "line one\nline two",
+    "double_indented": "\tline one\n\tline two\n\t",
+    "escaped": "\\\nline one \\\nline two.\\\n"
+}

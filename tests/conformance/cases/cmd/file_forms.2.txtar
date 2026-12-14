@@ -1,0 +1,23 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/file_forms.txtar
+cmd: export
+arg: data:
+arg: bar.cue
+-- in/foo.cue --
+a: 4
+b: {
+    c: 1
+}
+// Duplicates are still allowed.
+b: {
+    d: 2
+}
+
+-- in/bar.cue --
+a: 4
+b: {
+    c: a
+}
+
+-- expect/error --
+references not allowed in data mode:
+    ./bar.cue:3:8

@@ -1,0 +1,10 @@
+# The evaluator and number crates are hot in every test; unoptimised, corpus
+# cases run 10x+ slower. This speeds up dev and test builds only and fixes no
+# slowness: see docs/SHORTCUTS.md.
+# Kept here, not in Cargo.toml: trybuild copies workspace profiles into its
+# generated manifest and mis-serialises per-package overrides.
+[profile.dev.package.cuecue-eval]
+opt-level = 2
+
+[profile.dev.package.cuecue-num]
+opt-level = 2

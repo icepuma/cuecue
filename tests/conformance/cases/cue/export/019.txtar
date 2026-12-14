@@ -1,0 +1,10 @@
+# source: cue-src/testdata/export/019.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+{a: >=0 & <=10, b: "Count: \(a) times"}
+-- expect/error --
+a: incomplete value >=0 & <=10:
+    ./in.cue:1:5
+b: invalid interpolation: non-concrete value >=0 & <=10 (type number):
+    ./in.cue:1:20

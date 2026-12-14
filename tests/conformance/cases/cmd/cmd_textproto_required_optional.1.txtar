@@ -1,0 +1,14 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/cmd_textproto_required_optional.txtar
+cmd: export
+arg: input.textproto
+arg: schema-required.cue
+-- in/input.textproto --
+f: 234
+-- in/schema-required.cue --
+f!: int64
+-- in/schema-optional.cue --
+f?: string
+-- expect/export.json --
+{
+    "f": 234
+}

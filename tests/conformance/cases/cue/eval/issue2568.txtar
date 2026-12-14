@@ -1,0 +1,46 @@
+# source: cue-src/testdata/eval/issue2568.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+// "all" evaluated before "not_bottom".
+p1: {
+	all: [#X & #Y] @test(err, code=eval, at=0.x, contains="field not allowed", pos=[3:4])
+	not_bottom: [for x in all if x != _|_ {x}] @test(err, code=eval, contains="field not allowed")
+	#X: {
+		{x: "r"}
+		...
+	}
+	#Y: k: "k"
+}
+
+// "not_bottom" evaluated before "all".
+p2: {
+	not_bottom: [for x in all if x != _|_ {x}] @test(eq, [])
+	all: [#X & #Y] @test(err, code=eval, at=0.x, contains="field not allowed", pos=[-1:31, 2:4])
+	#X: {
+		{x: "r"}
+		...
+	}
+	#Y: k: "k"
+}
+
+// "not_bottom" references the comprehension via a sibling field.
+p3: {
+	not_bottom: ref @test(eq, [])
+	ref: [for x in all if x != _|_ {x}]
+	all: [#X & #Y] @test(err, code=eval, at=0.x, contains="field not allowed", pos=[-1:24, 2:4])
+	#X: {
+		{x: "r"}
+		...
+	}
+	#Y: k: "k"
+}
+-- expect/error --
+p1.all.0.x: field not allowed:
+    ./in.cue:6:4
+p2.all.0.x: field not allowed:
+    ./in.cue:14:31
+    ./in.cue:17:4
+p3.all.0.x: field not allowed:
+    ./in.cue:26:24
+    ./in.cue:29:4

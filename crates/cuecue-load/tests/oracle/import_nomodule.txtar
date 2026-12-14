@@ -1,0 +1,12 @@
+args: .
+-- cue.mod/pkg/ext.org/z/z.cue --
+package z
+z: 1
+-- root.cue --
+package root
+import "ext.org/z"
+root: z.z
+-- expect --
+error:
+import failed: imports are unavailable because there is no cue.mod/module.cue file:
+    ./root.cue:2:8

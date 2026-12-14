@@ -1,0 +1,13 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/eval_import.txtar
+cmd: export
+arg: ./in.cue
+-- in/in.cue --
+import (
+	"list"
+)
+
+def: #types: list.MinItems(1)
+-- expect/export.json --
+{
+    "def": {}
+}

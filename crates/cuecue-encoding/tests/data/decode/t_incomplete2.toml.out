@@ -1,0 +1,3 @@
+exit 1
+expected value, not end of input:
+    ./t_incomplete2.toml:1:4

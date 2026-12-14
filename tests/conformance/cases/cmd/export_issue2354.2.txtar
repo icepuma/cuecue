@@ -1,0 +1,28 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/export_issue2354.txtar
+cmd: export
+arg: bar_then_foo.cue
+-- in/foo_then_bar.cue --
+type: _
+{type: "foo"} | *{type: "bar"}
+
+if type == "foo" {
+	foo: true
+}
+if type == "bar" {
+	bar: true
+}
+-- in/bar_then_foo.cue --
+type: _
+*{type: "bar"} | {type: "foo"}
+
+if type == "foo" {
+	foo: true
+}
+if type == "bar" {
+	bar: true
+}
+-- expect/export.json --
+{
+    "type": "bar",
+    "bar": true
+}

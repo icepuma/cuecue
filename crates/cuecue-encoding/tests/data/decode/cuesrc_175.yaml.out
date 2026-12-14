@@ -1,0 +1,2 @@
+exit 1
+cuesrc_175.yaml:2: anchor "a" value contains itself

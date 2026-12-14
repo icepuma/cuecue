@@ -1,0 +1,24 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/load_underscore.txtar
+cmd: export
+arg: other.example/m:_
+-- in/cue.mod/gen/other.example/m/m.cue --
+package _
+x: 20
+
+-- in/cue.mod/module.cue --
+module: "test.example/foo"
+language: version: "v0.9.0"
+
+-- in/foo/foo.cue --
+// Note: the package name does not match the directory name,
+// which means that this is only resolvable with an explicit
+// qualifier when used as an import path, but is allowed
+// on the cue command line because there's only one
+// package in the directory.
+package bar
+
+import m "other.example/m:_"
+
+x: m.x
+-- expect/error --
+invalid import path qualifier _ in "other.example/m:_"

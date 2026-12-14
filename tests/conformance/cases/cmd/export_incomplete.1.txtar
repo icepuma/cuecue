@@ -1,0 +1,17 @@
+# source: cue-src/cmd/cue/cmd/testdata/script/export_incomplete.txtar
+cmd: export
+arg: x.cue
+-- in/x.cue --
+package foo
+
+#SomeBaseType: {
+	"a" | "b"
+	#AUTO: "z"
+}
+
+V1: ("x" | "y") | *"z"
+V2: ("x" | "y") | *#SomeBaseType.#AUTO
+
+-- expect/error --
+V2: incomplete value "x" | "y":
+    ./x.cue:9:5

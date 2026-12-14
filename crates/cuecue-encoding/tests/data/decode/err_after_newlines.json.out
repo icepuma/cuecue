@@ -1,0 +1,3 @@
+exit 1
+invalid JSON: invalid character ',' looking for beginning of value:
+    ./err_after_newlines.json:5:6

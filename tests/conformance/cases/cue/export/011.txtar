@@ -1,0 +1,13 @@
+# source: cue-src/testdata/export/011.txtar
+cmd: export
+arg: in.cue
+-- in/in.cue --
+{a: {b: []}, c: a.b, d: a["b"]}
+-- expect/export.json --
+{
+    "a": {
+        "b": []
+    },
+    "c": [],
+    "d": []
+}

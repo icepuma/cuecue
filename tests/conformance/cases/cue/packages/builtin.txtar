@@ -1,0 +1,12 @@
+# source: cue-src/testdata/packages/builtin.txtar
+cmd: export
+arg: x.cue
+-- in/x.cue --
+import "x/y"
+
+foo: [
+	y,
+]
+-- expect/error --
+builtin package "x/y" undefined:
+    ./x.cue:1:8

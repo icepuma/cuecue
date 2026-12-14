@@ -1,0 +1,4 @@
+
+			foo . bar = "same key"
+			foo.bar = "same key"
+			
