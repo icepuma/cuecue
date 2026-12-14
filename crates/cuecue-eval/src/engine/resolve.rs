@@ -89,6 +89,12 @@ impl Engine {
                 // `ValueBinding`). Any other let is its own vertex.
                 let x = self.prog.let_expr(id);
                 if matches!(self.prog.ir(x), Ir::SelfRef | Ir::ValueRef { .. }) {
+                    // This path bypasses the let vertex. A caller still
+                    // depends on the binding as well as the selected field.
+                    if self.tracking.is_some() {
+                        let label = Label::ident(&mut self.int, self.prog.let_name(id), "");
+                        self.record_read(self.store.env(env).vertex, Some(label));
+                    }
                     return self.resolve_ref(x, env, target);
                 }
                 // Go looks up the let arc in its enclosing vertex before it

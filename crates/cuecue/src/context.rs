@@ -169,6 +169,8 @@ type Remap = (String, Vec<(u32, u32)>);
 /// share one hidden field namespace. Source positions also depend on the cwd.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct ImportKey {
+    // Import evaluation can consume an oversized value and return a small scalar.
+    size_limits: crate::SizeLimits,
     package: String,
     module: Option<String>,
     dir: String,
@@ -1806,6 +1808,7 @@ impl Context {
         hashes: &ImportFingerprints<'_>,
     ) -> Result<PkgId, Error> {
         let key = ImportKey {
+            size_limits: self.rt.size_limits(),
             package: dep.key(),
             module: dep
                 .module

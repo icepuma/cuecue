@@ -771,10 +771,16 @@ The same four Go timeouts from the run at `179d608a` remain failures.
 - [x] Reuse completed leaves inside static lists and structs, including
       fields split between struct declarations. Rebuild the containers to
       retain current environments and positions.
-- [ ] Extend reuse to dynamic declarations and constrained values.
-      `Context::build_incremental` tracks actual reads, invalidates dependent
-      fields and preserves old values. Check diagnostics, positions, imports
-      and unchanged values against fresh builds after each edit.
+- [x] Recompute dynamic keys and invalidate readers of the old and new
+      labels. Preserve dependencies through let chains, including self aliases.
+      Reuse scalar and bound results within constrained fields. Run the
+      remaining checks with current positions and limits.
+- [x] Compare edits and restored inputs with fresh builds, including all
+      prior results, diagnostics, expression selections and validation.
+      Test multi-file key swaps, collisions, changed limits and YAML spelling.
+- [x] Rebuild root comprehensions and patterns. Invalidate contributions
+      from both generations, including inactive field reservations and
+      package reads with no matching fields. Reuse independent fields.
 - [ ] Phase 2: speed against Go's benchmarks (`docs/PERFORMANCE.md`, `cuecue-bench`).
 - [ ] Merge PR #1 into `main` (the user's call).
 

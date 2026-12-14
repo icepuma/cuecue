@@ -101,7 +101,7 @@ impl Default for Limits {
 
 /// Optional limits on evaluation arenas and individual values. These do
 /// not limit total process memory or the input source. All limits are inclusive.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct SizeLimits {
     /// Reserved bytes in the vertex and environment buffers. The evaluator
     /// checks capacity at evaluation boundaries, including after buffer growth.

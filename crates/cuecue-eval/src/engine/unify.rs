@@ -1550,6 +1550,8 @@ impl Engine {
         let mut source = None;
         let val = if let Some(&(_, _, w)) = inherited {
             Value::Vertex(w)
+        } else if let Some(value) = self.take_reused_task(ctx.v, e, env) {
+            value
         } else {
             self.parked(ctx, |s| {
                 s.eval_with_source(e, env, ReadMode::Value, &mut source)

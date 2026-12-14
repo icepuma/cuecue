@@ -3,8 +3,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::Engine;
-use crate::ir::{Decl, Ir, ListElem};
-use crate::store::{ConjExpr, KindExpr, Status, Store};
+use crate::ir::{Decl, ExprId, Ir, ListElem};
+use crate::store::{ConjExpr, EnvId, KindExpr, Status, Store};
 use crate::value::Value;
 use crate::{Label, Runtime, VertexId};
 
@@ -15,10 +15,20 @@ use crate::{Label, Runtime, VertexId};
 pub struct FieldReads {
     // Only a recording covering the full evaluation can be used for reuse.
     recorded: Option<VertexId>,
+    // A cached result would hide intermediate values from a tighter budget.
+    size_limits: crate::SizeLimits,
+    reused_fields: BTreeSet<Label>,
+    // Inactive comprehension branches still reserve positions in field order.
+    reserved: BTreeSet<Label>,
     readers: BTreeMap<Option<Label>, BTreeSet<Option<Label>>>,
 }
 
 impl FieldReads {
+    /// Top-level fields whose evaluation consumed a saved expression result.
+    pub fn reused_fields(&self) -> impl Iterator<Item = Label> + '_ {
+        self.reused_fields.iter().copied()
+    }
+
     /// Direct inputs of a field or of package-level tasks. Missing fields count as reads.
     pub fn inputs(&self, reader: Option<Label>) -> impl Iterator<Item = Option<Label>> {
         self.readers
@@ -32,23 +42,33 @@ impl FieldReads {
     /// a package rebuild and cannot be decided from this graph.
     pub fn affected(&self, changed: impl IntoIterator<Item = Label>) -> Option<BTreeSet<Label>> {
         let mut affected: BTreeSet<_> = changed.into_iter().collect();
-        if affected.is_empty() {
-            return Some(affected);
+        if !affected.is_empty() && self.propagate(&mut affected) {
+            return None;
         }
+        Some(affected)
+    }
+
+    // Return whether package-level tasks depend on the change. Declaration
+    // reuse already reruns these tasks when expanding the new root.
+    fn propagate(&self, affected: &mut BTreeSet<Label>) -> bool {
+        let mut root_affected = false;
         let mut work: Vec<_> = affected.iter().copied().map(Some).collect();
         // A field that read the entire root depends even on newly added labels.
         work.push(None);
         while let Some(input) = work.pop() {
             if let Some(readers) = self.readers.get(&input) {
                 for &reader in readers {
-                    let label = reader?;
+                    let Some(label) = reader else {
+                        root_affected = true;
+                        continue;
+                    };
                     if affected.insert(label) {
                         work.push(reader);
                     }
                 }
             }
         }
-        Some(affected)
+        root_affected
     }
 }
 
@@ -58,6 +78,7 @@ pub(super) struct Tracking {
     // Outer None means no task is running (a host lookup).
     reader: Option<Option<Label>>,
     reads: FieldReads,
+    tasks: crate::hash::FxMap<(VertexId, ExprId, EnvId), (Label, Value)>,
 }
 
 impl Runtime {
@@ -67,7 +88,9 @@ impl Runtime {
         self.eng.tracking = Some(Box::new(Tracking {
             root,
             reader: None,
+            tasks: crate::hash::FxMap::default(),
             reads: FieldReads {
+                size_limits: self.eng.size_limits,
                 recorded: (self.eng.store.v(root).status == Status::Unprocessed).then_some(root),
                 ..FieldReads::default()
             },
@@ -97,22 +120,83 @@ impl Runtime {
         previous: &FieldReads,
         changed: impl IntoIterator<Item = Label>,
     ) -> BTreeSet<Label> {
-        let eng = &mut self.eng;
-        let mut reused = BTreeSet::new();
-        if previous.recorded != Some(previous_root)
-            || eng.tracking.as_ref().is_none_or(|t| t.root != root)
-            || eng.store.v(root).status != Status::Unprocessed
-            || !eng.static_fields(previous_root)
-            || !eng.static_fields(root)
+        if !self.can_reuse(previous_root, root, previous)
+            || !self.eng.static_fields(previous_root)
+            || !self.eng.static_fields(root)
         {
-            return reused;
+            return BTreeSet::new();
         }
         let Some(affected) = previous.affected(changed) else {
-            return reused;
+            return BTreeSet::new();
         };
-        // Build fresh arcs with this generation's provenance and environments.
-        // Static field declarations do not evaluate their child expressions.
-        eng.expand(root);
+        self.eng.expand(root);
+        self.reuse_unaffected(previous_root, root, previous, &affected)
+    }
+
+    /// Pass one flag per field, let or comprehension in file order, including patterns.
+    /// Headers and bindings must be unchanged. Recompute dynamic keys before
+    /// deciding which field values and readers are still valid. Read the actual
+    /// hits from [`FieldReads::reused_fields`] after finalization.
+    pub fn reuse_declarations(
+        &mut self,
+        previous_root: VertexId,
+        root: VertexId,
+        previous: &FieldReads,
+        flags: &[bool],
+    ) {
+        if !self.can_reuse(previous_root, root, previous) {
+            return;
+        }
+        let mut generated = BTreeSet::new();
+        let Some(before) = self.eng.field_labels(previous_root, &mut generated) else {
+            return;
+        };
+        // A key can move onto a static label or exchange labels with another producer.
+        self.eng.expand(root);
+        let Some(after) = self.eng.field_labels(root, &mut generated) else {
+            return;
+        };
+        if before.len() != flags.len() || after.len() != flags.len() {
+            return;
+        }
+        let mut changed = BTreeSet::new();
+        for ((old, new), &edited) in before.into_iter().zip(after).zip(flags) {
+            if old != new || edited {
+                changed.extend(old);
+                changed.extend(new);
+            }
+        }
+        // A comprehension can emit the same key with a different value,
+        // iteration binding or number of conjuncts. Check both generations.
+        if flags.contains(&true) || !changed.is_empty() {
+            changed.extend(generated);
+            changed.extend(&previous.reserved);
+            if let Some(t) = &self.eng.tracking {
+                changed.extend(&t.reads.reserved);
+            }
+            // Even a pattern with no current matches can change a reader
+            // that unifies the package with additional fields.
+            previous.propagate(&mut changed);
+        }
+        self.reuse_unaffected(previous_root, root, previous, &changed);
+    }
+
+    fn can_reuse(&self, previous_root: VertexId, root: VertexId, previous: &FieldReads) -> bool {
+        previous.recorded == Some(previous_root)
+            && previous.size_limits == self.eng.size_limits
+            && self.eng.tracking.as_ref().is_some_and(|t| t.root == root)
+            && self.eng.store.v(root).status == Status::Unprocessed
+    }
+
+    fn reuse_unaffected(
+        &mut self,
+        previous_root: VertexId,
+        root: VertexId,
+        previous: &FieldReads,
+        affected: &BTreeSet<Label>,
+    ) -> BTreeSet<Label> {
+        let eng = &mut self.eng;
+        let mut reused = BTreeSet::new();
         for i in 0..eng.store.v(root).arcs.len() {
             let field = eng.store.v(root).arcs[i];
             let label = eng.store.v(field).label;
@@ -123,12 +207,13 @@ impl Runtime {
                 reused.insert(label);
             }
         }
-        // A reused leaf never runs its tasks. Preserve the whole field's reads
-        // even when other leaves still need evaluation.
+        // A reused leaf may be the only consumer of a let chain. Preserve
+        // dependencies of unchanged bindings even when nothing forces them.
         if let Some(t) = &mut eng.tracking {
+            t.reads.reused_fields.extend(&reused);
             for (&input, readers) in &previous.readers {
                 for &label in readers.iter().flatten() {
-                    if reused.contains(&label) {
+                    if !affected.contains(&label) {
                         t.reads
                             .readers
                             .entry(input)
@@ -189,6 +274,84 @@ impl Engine {
         })
     }
 
+    // Use compiled labels, including NFC-normalized literals and hidden names.
+    // A dynamic field's value expression identifies the arc it produced.
+    // A deferred key has no arc yet, so the mapping is incomplete.
+    fn field_labels(
+        &mut self,
+        root: VertexId,
+        generated: &mut BTreeSet<Label>,
+    ) -> Option<Vec<Option<Label>>> {
+        let node = self.store.v(root);
+        if !node.fields_known
+            || node.has_deferred_tasks()
+            || node.extra.as_ref().is_some_and(|x| x.scheduled.is_some())
+            || node.is_disjunction
+            || node
+                .comps()
+                .is_some_and(|c| !c.active.is_empty() || !c.blocked.is_empty())
+        {
+            return None;
+        }
+        let mut labels = Vec::new();
+        let mut direct = crate::hash::FxSet::default();
+        for c in &node.conjuncts {
+            let ConjExpr::Expr(e) = c.expr else {
+                return None;
+            };
+            let Ir::Struct(sid) = self.prog.ir(e) else {
+                return None;
+            };
+            let mut lets = self.prog.struct_lets(*sid).iter().peekable();
+            let decls = &self.prog.strukt(*sid).decls;
+            for index in 0..=decls.len() {
+                while let Some(&(_, id)) = lets.next_if(|(at, _)| *at as usize == index) {
+                    labels.push(Some(Label::ident(
+                        &mut self.int,
+                        self.prog.let_name(id),
+                        "",
+                    )));
+                }
+                let Some(d) = decls.get(index) else { break };
+                let (label, value) = match d {
+                    Decl::Field { label, value, .. } => (*label, *value),
+                    Decl::Dynamic { value, .. } => {
+                        let label = node.arcs.iter().find_map(|&id| {
+                            let arc = self.store.v(id);
+                            arc.conjuncts
+                                .iter()
+                                .any(|c| matches!(c.expr, ConjExpr::Expr(x) if x == *value))
+                                .then_some(arc.label)
+                        })?;
+                        (label, *value)
+                    }
+                    Decl::Pattern { .. } | Decl::Comprehension(_) => {
+                        labels.push(None);
+                        continue;
+                    }
+                    _ => return None,
+                };
+                direct.insert(value);
+                labels.push(Some(label));
+            }
+        }
+        if labels.contains(&None) {
+            // Pattern and comprehension contributions are attached to the
+            // destination arc even when a regular field already declared it.
+            for &id in &node.arcs {
+                let arc = self.store.v(id);
+                if arc
+                    .conjuncts
+                    .iter()
+                    .any(|c| !matches!(c.expr, ConjExpr::Expr(x) if direct.contains(&x)))
+                {
+                    generated.insert(arc.label);
+                }
+            }
+        }
+        Some(labels)
+    }
+
     fn static_container(&self, v: VertexId) -> bool {
         if let [c] = self.store.v(v).conjuncts.as_slice()
             && let ConjExpr::Expr(e) = c.expr
@@ -229,13 +392,19 @@ impl Engine {
             }
             return reused;
         }
-        // Only a direct contributor has an unambiguous corresponding position.
+        // A direct scalar has one contributor. A constrained scalar must
+        // still run the scheduler, including its late checks.
         let ([from], [to]) = (src.conjuncts.as_slice(), dst.conjuncts.as_slice()) else {
+            self.prepare_constrained_task(old, field);
             return false;
         };
         let (ConjExpr::Expr(x), ConjExpr::Expr(y)) = (&from.expr, &to.expr) else {
             return false;
         };
+        if !src.constraints().is_empty() || matches!(self.prog.ir(*x), Ir::Unify(..)) {
+            self.prepare_constrained_task(old, field);
+            return false;
+        }
         let Some(
             value
             @ (Value::Null | Value::Bool(_) | Value::Num(_) | Value::Str(_) | Value::Bytes(_)),
@@ -243,8 +412,7 @@ impl Engine {
         else {
             return false;
         };
-        if !src.constraints().is_empty()
-            || src.kind_expr != KindExpr::Scalar
+        if src.kind_expr != KindExpr::Scalar
             || src.pos != [self.prog.pos(*x)]
             || src.scalar_pos != self.prog.pos(*x)
             || src.kind_pos != src.scalar_pos
@@ -253,15 +421,130 @@ impl Engine {
         {
             return false;
         }
+        // The selected scalar literal is immutable. It supplies the spelling
+        // for encoders. The fresh conjunct supplies the diagnostic position.
+        let literal = src.extra.as_ref().and_then(|extra| extra.literal);
         let known = src.fields_known;
         self.meet(field, value.clone(), self.prog.pos(*y), to.close.def.id);
         if self.stop_reason().is_some() {
             return false;
         }
         let fresh = self.store.vm(field);
+        if let Some(lit) = literal {
+            fresh.extra().literal = Some(lit);
+        }
         fresh.fields_known = known;
         fresh.status = Status::Final;
         true
+    }
+
+    // Pair source and destination terms in declaration order. Positions are
+    // only compared within the old program. The new task supplies its own
+    // position, definition and closure, even when earlier edits moved the field.
+    fn prepare_constrained_task(&mut self, old: VertexId, field: VertexId) {
+        let src = self.store.v(old);
+        let dst = self.store.v(field);
+        if src.conjuncts.len() != dst.conjuncts.len()
+            || src.dynamic_binding
+            || src.arc_type != crate::ir::ArcType::Member
+            || src.extra.as_ref().is_some_and(|x| x.literal.is_some())
+        {
+            return;
+        }
+        let primitive = |v: &Value| {
+            matches!(
+                v,
+                Value::Null | Value::Bool(_) | Value::Num(_) | Value::Str(_) | Value::Bytes(_)
+            )
+        };
+        let (value, pos) = match &src.scalar {
+            Some(v) if primitive(v) => (v, src.scalar_pos),
+            None => {
+                let Some((bound, pos)) = src
+                    .constraints()
+                    .iter()
+                    .find(|(v, _)| matches!(v, Value::Bound(_, inner) if primitive(inner)))
+                else {
+                    return;
+                };
+                (bound, *pos)
+            }
+            _ => return,
+        };
+        if pos.is_none() {
+            return;
+        }
+        let mut target = None;
+        let mut terms = Vec::new();
+        for (from, to) in src.conjuncts.iter().zip(&dst.conjuncts) {
+            let (ConjExpr::Expr(x), ConjExpr::Expr(y)) = (&from.expr, &to.expr) else {
+                return;
+            };
+            if from.close.is_cyclic() || to.close.is_cyclic() {
+                return;
+            }
+            terms.push((*x, *y));
+            while let Some((x, y)) = terms.pop() {
+                match (self.prog.ir(x), self.prog.ir(y)) {
+                    (Ir::Unify(a, b), Ir::Unify(c, d)) => {
+                        terms.push((*b, *d));
+                        terms.push((*a, *c));
+                    }
+                    (Ir::Unify(..) | Ir::Disjunction { .. }, _)
+                    | (_, Ir::Unify(..) | Ir::Disjunction { .. }) => return,
+                    (a, b) if self.prog.pos(x) == pos => {
+                        let direct = match value {
+                            Value::Bound(op, _) => matches!((a, b),
+                                (Ir::Bound { op: left, .. }, Ir::Bound { op: right, .. })
+                                    if left == op && right == op),
+                            _ => {
+                                src.scalar_def == from.close.def.id
+                                    && std::mem::discriminant(a) == std::mem::discriminant(b)
+                                    && matches!(
+                                        a,
+                                        Ir::Null
+                                            | Ir::Bool(_)
+                                            | Ir::Num(_)
+                                            | Ir::Str(_)
+                                            | Ir::Bytes(_)
+                                            | Ir::Binary { .. }
+                                            | Ir::Interpolation { .. }
+                                            | Ir::Slice { .. }
+                                            | Ir::Call { .. }
+                                            | Ir::Unary {
+                                                op: crate::ir::UnOp::Neg | crate::ir::UnOp::Not,
+                                                ..
+                                            }
+                                    )
+                                    && self.closing_call(x).is_none()
+                            }
+                        };
+                        if !direct || target.replace((field, y, to.env)).is_some() {
+                            return;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if let Some(key) = target
+            && let Some(t) = &mut self.tracking
+            && let Some(Some(label)) = t.field(&self.store, field)
+        {
+            t.tasks.insert(key, (label, value.clone()));
+        }
+    }
+
+    pub(super) fn take_reused_task(&mut self, v: VertexId, e: ExprId, env: EnvId) -> Option<Value> {
+        let t = self.tracking.as_mut()?;
+        let (label, value) = t.tasks.remove(&(v, e, env))?;
+        t.reads.reused_fields.insert(label);
+        if let Value::Bound(_, inner) = &value
+            && let Err(err) = self.check_scalar_size(inner)
+        {
+            return Some(Value::Bottom(err));
+        }
+        Some(value)
     }
 
     /// A temporary expression belongs to its caller. A task forced by a
@@ -279,6 +562,14 @@ impl Engine {
             t.reader = outer;
         }
         result
+    }
+
+    pub(super) fn record_reservation(&mut self, parent: VertexId, label: Label) {
+        if let Some(t) = &mut self.tracking
+            && parent == t.root
+        {
+            t.reads.reserved.insert(label);
+        }
     }
 
     pub(super) fn record_read(&mut self, base: VertexId, label: Option<Label>) {

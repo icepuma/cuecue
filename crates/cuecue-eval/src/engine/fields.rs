@@ -107,7 +107,9 @@ impl Engine {
                 match &self.prog.strukt(sid).decls[i] {
                     Decl::Field { label, value, .. } => {
                         let value = *value;
-                        let a = self.field_arc(v, *label);
+                        let label = *label;
+                        self.record_reservation(v, label);
+                        let a = self.field_arc(v, label);
                         ctx.comp_contributes = true;
                         if self.store.v(a).status != Status::Final {
                             crate::engine::grow_stack(|| self.push_down_deps(ctx, a, value, None));

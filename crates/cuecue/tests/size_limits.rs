@@ -254,3 +254,49 @@ fn arena_growth_stops_imports_and_rejects_retries() -> Result<(), Error> {
     assert_eq!(fresh.export_json(good)?, r#"{"x":"A"}"#);
     Ok(())
 }
+
+#[test]
+fn tighter_limits_recheck_intermediates_in_cached_imports() -> Result<(), Box<dyn std::error::Error>>
+{
+    let mut fs = cuecue::MemFs::new();
+    fs.insert(
+        "cue.mod/module.cue",
+        "module: \"example.com\"\nlanguage: version: \"v0.18.0\"",
+    );
+    fs.insert("dep/dep.cue", "package dep\nN: len([1, 2, 3])");
+    let mut source = |pad| -> Result<_, cuecue::LoadError> {
+        fs.insert(
+            "main.cue",
+            format!("package p\nimport \"example.com/dep\"\nn: dep.N + 1\npad: {pad}"),
+        );
+        Ok(cuecue::Loader::new(&fs, "").load(&[".".into()])?.remove(0))
+    };
+    let original = source(0)?;
+    let edited = source(1)?;
+    let limits = SizeLimits {
+        max_list_len: 1,
+        ..Default::default()
+    };
+    let mut cold = Context::new();
+    cold.set_size_limits(limits);
+    let value = cold.build(&edited)?;
+    let expected = cold
+        .export_json(value)
+        .expect_err("imported list exceeds limit");
+    assert!(expected.to_string().contains("list length limit exceeded"));
+
+    let mut ctx = Context::new();
+    let first = ctx.build(&original)?;
+    assert_eq!(ctx.export_json(first)?, r#"{"n":4,"pad":0}"#);
+    ctx.set_size_limits(limits);
+    let second = ctx.build(&edited)?;
+    assert_eq!(ctx.export_json(second), Err(expected.clone()));
+
+    let mut ctx = Context::new();
+    let first = ctx.build_incremental(&original, None)?;
+    assert_eq!(ctx.export_json(first.value())?, r#"{"n":4,"pad":0}"#);
+    ctx.set_size_limits(limits);
+    let second = ctx.build_incremental(&edited, Some(&first))?;
+    assert_eq!(ctx.export_json(second.value()), Err(expected));
+    Ok(())
+}

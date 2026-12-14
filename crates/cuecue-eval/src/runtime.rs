@@ -87,6 +87,11 @@ impl Runtime {
         self.eng.store.arena_bytes()
     }
 
+    /// Limits applied to intermediate values as well as final results.
+    pub fn size_limits(&self) -> crate::SizeLimits {
+        self.eng.size_limits
+    }
+
     /// Set arena and value size limits for subsequent evaluation.
     pub fn set_size_limits(&mut self, limits: crate::SizeLimits) {
         self.eng.size_limits = limits;

@@ -311,7 +311,7 @@ def preview_yaml():
 
 
 def incremental():
-    result = re.search(r"Verified (\d+ cases, \d+ instances, \d+ load errors, \d+ reused fields)",
+    result = re.search(r"Verified (\d+ cases, \d+ instances, \d+ load errors, \d+ reused fields, \d+ reused after edits)",
                        read("incremental.log"))
     return (result[1] if result else NO_RESULT), []
 
