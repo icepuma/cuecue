@@ -7,10 +7,98 @@ use crate::getgo::render::numeric;
 // builtin result usable. Only Err suppresses checks of the enclosing expression.
 type NumericResult = Result<Vec<Diagnostic>, Vec<Diagnostic>>;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Ordered {
+    String,
+    Number,
+    Mixed,
+}
+
+impl Ty<'_> {
+    // Apply the component conversion to every term and retain its tilde.
+    pub(super) fn component_type(&self, name: &str, pos: super::token::Pos) -> Option<Self> {
+        let map = |t: &Self| {
+            let result = match (name, t.underlying().key().as_str()) {
+                ("complex", "float32") => "complex64",
+                ("complex", "float64") => "complex128",
+                ("real" | "imag", "complex64") => "float32",
+                ("real" | "imag", "complex128") => "float64",
+                _ => return None,
+            };
+            Some(t.at(values::basic(result)?))
+        };
+        let Some(bound) = self.bound() else {
+            return map(self);
+        };
+        let mut terms = bound.set().terms?;
+        for term in &mut terms {
+            term.ty = map(&term.ty)?;
+        }
+        Some(Self {
+            derived: Some(super::Rc::new(super::super::Derived { pos, terms })),
+            ..self.clone()
+        })
+    }
+
+    fn generic_component_error(&self, name: &str, arg: &Actual<'_>) -> Diagnostic {
+        let operand = arg.operand(self);
+        (
+            arg.x.pos(),
+            format!(
+                "{operand} not supported as argument to built-in {name} for go1.18 (see go.dev/issue/50937)"
+            ),
+        )
+    }
+
+    // All terms must be ordered. A union of numbers and strings is
+    // ordered but cannot accept an untyped number or string.
+    fn ordered(&self) -> Option<Ordered> {
+        let mut class = None;
+        for term in self.underlying_types() {
+            let kind = match term.text().as_str() {
+                "string" => Ordered::String,
+                n if numeric(n) => Ordered::Number,
+                _ => return None,
+            };
+            class = Some(if class.is_some_and(|k| k != kind) {
+                Ordered::Mixed
+            } else {
+                kind
+            });
+        }
+        class
+    }
+}
+
 impl Actual<'_> {
     pub(super) fn type_name(&self) -> String {
         self.untyped
             .map_or_else(|| self.ty.text(), |k| format!("untyped {k}"))
+    }
+
+    pub(super) fn conversion_error(&self, site: &Ty<'_>, target: &Ty<'_>) -> Option<Diagnostic> {
+        let kind = self.untyped?;
+        if target.bound().is_none() {
+            return self.implicit_error(site, &target.underlying().text());
+        }
+        for u in target.underlying_types() {
+            let invalid = if kind == "nil" {
+                !assign::nilable(&u)
+            } else {
+                self.implicit_error(site, &u.text()).is_some()
+            };
+            if invalid {
+                return Some((
+                    self.x.pos(),
+                    format!(
+                        "cannot convert {} to type {}",
+                        self.operand(site),
+                        target.text()
+                    ),
+                ));
+            }
+        }
+        None
     }
 
     pub(super) fn implicit_error(&self, site: &Ty<'_>, target: &str) -> Option<Diagnostic> {
@@ -58,8 +146,12 @@ impl Ty<'_> {
                 let target = self.at(values::basic("complex128").expect("predeclared complex128"));
                 Ok(self.update_expr_type(x.x, &target))
             }
-            _ if matches!(x.ty.underlying().key().as_str(), "complex64" | "complex128") => {
-                Ok(Vec::new())
+            _ if x.ty.component_type(name, self.x.pos()).is_some() => {
+                Ok(if x.ty.bound().is_some() {
+                    vec![self.generic_component_error(name, x)]
+                } else {
+                    Vec::new()
+                })
             }
             _ => Err(vec![(
                 x.x.pos(),
@@ -129,7 +221,7 @@ impl Ty<'_> {
                 } else if u.interface() {
                     *text = val.ty.text();
                 } else {
-                    if let Some(err) = val.implicit_error(self, &u.text()) {
+                    if let Some(err) = val.conversion_error(self, &typed.ty) {
                         return Err(vec![err]);
                     }
                     errors.extend(self.update_expr_type(val.x, &typed.ty));
@@ -139,7 +231,7 @@ impl Ty<'_> {
             }
         };
         let pos = x.x.pos();
-        if a != b {
+        if a != b || (x.untyped.is_none() && y.untyped.is_none() && x.ty.key() != y.ty.key()) {
             return Err(vec![(
                 pos,
                 format!(
@@ -147,6 +239,16 @@ impl Ty<'_> {
                     self.call_text()
                 ),
             )]);
+        }
+        let target = if x.untyped.is_some() { &y.ty } else { &x.ty };
+        if target.bound().is_some() && target.component_type("complex", self.x.pos()).is_some() {
+            let first = Actual {
+                ty: target.clone(),
+                untyped: None,
+                ..x.clone()
+            };
+            errors.push(self.generic_component_error("complex", &first));
+            return Ok(errors);
         }
         if !matches!(base.as_str(), "float32" | "float64" | "untyped float") {
             return Err(vec![(
@@ -162,18 +264,17 @@ impl Ty<'_> {
         let mut winner = 0;
         let mut converted = 0;
         for (i, arg) in args.iter().enumerate() {
-            let base = arg.ty.underlying().text();
-            if base != "string" && !numeric(&base) {
+            let Some(class) = arg.ty.ordered() else {
                 let desc = arg.operand(self);
                 return Err(vec![(
                     arg.x.pos(),
                     format!("invalid argument: {desc} cannot be ordered"),
                 )]);
-            }
+            };
             if i == 0 {
                 continue;
             }
-            if (base == "string") != (current.ty.underlying().text() == "string")
+            if Some(class) != current.ty.ordered()
                 || (current.untyped.is_none()
                     && arg.untyped.is_none()
                     && current.ty.key() != arg.ty.key())
@@ -189,7 +290,7 @@ impl Ty<'_> {
                 )]);
             }
             if current.untyped.is_none() {
-                if let Some(err) = arg.implicit_error(self, &current.ty.underlying().text()) {
+                if let Some(err) = arg.conversion_error(self, &current.ty) {
                     return Err(vec![err]);
                 }
             } else if arg.untyped.is_none() {
@@ -197,7 +298,7 @@ impl Ty<'_> {
                     untyped: current.untyped,
                     ..args[winner].clone()
                 };
-                if let Some(err) = selected.implicit_error(self, &base) {
+                if let Some(err) = selected.conversion_error(self, &arg.ty) {
                     return Err(vec![err]);
                 }
                 converted = i;
@@ -224,7 +325,7 @@ impl Ty<'_> {
             .iter()
             .enumerate()
             .filter(|(i, _)| *i != winner)
-            .filter_map(|(_, a)| a.implicit_error(self, &current.ty.underlying().text()))
+            .filter_map(|(_, a)| a.conversion_error(self, &current.ty))
             .chain(
                 args.iter()
                     .filter(|arg| arg.untyped.is_some())

@@ -882,6 +882,29 @@ pub(in crate::getgo) enum Bound {
     Offset,
 }
 
+impl<'a> Writer<'a> {
+    fn check_constant(
+        mut self,
+        iota: usize,
+        inherited: Option<token::Pos>,
+        file: &'a crate::getgo::File,
+        x: &'a Expr,
+    ) -> Result<Option<(Constant, Option<ConstantType<'a>>)>, String> {
+        self.require_constant = false;
+        self.inherited = inherited.map(|pos| file.positions.position(pos));
+        let value = self.evaluate(
+            Scope {
+                pkg: self.pkg,
+                file,
+            },
+            x,
+            iota,
+            &mut BTreeSet::new(),
+        );
+        self.constant_error.map_or(Ok(value), Err)
+    }
+}
+
 impl super::Extractor<'_> {
     // Runtime expressions are legal in variable initializers. An invalid
     // constant still has to report its original diagnostic.
@@ -893,11 +916,7 @@ impl super::Extractor<'_> {
         file: &'a crate::getgo::File,
         x: &'a Expr,
     ) -> Result<Option<(Constant, Option<ConstantType<'a>>)>, String> {
-        let mut writer = Writer::empty_for(self, pkg);
-        writer.require_constant = false;
-        writer.inherited = inherited.map(|pos| file.positions.position(pos));
-        let value = writer.evaluate(Scope { pkg, file }, x, iota, &mut BTreeSet::new());
-        writer.constant_error.map_or(Ok(value), Err)
+        Writer::empty_for(self, pkg).check_constant(iota, inherited, file, x)
     }
 
     /// go/types.keyVal after assignment to the map key type. The caller
@@ -1080,12 +1099,12 @@ impl super::Extractor<'_> {
     pub(in crate::getgo) fn bound_constant(
         &self,
         bound: Bound,
-        pkg: &crate::getgo::Package,
+        site: &crate::getgo::check::Ty<'_>,
         iota: usize,
         inherited: Option<token::Pos>,
-        file: &crate::getgo::File,
         x: &Expr,
     ) -> Result<Option<u64>, String> {
+        let (pkg, file) = (site.pkg, site.file);
         if bound == Bound::Index
             && matches!(x.unparen(), Expr::Ident(n) if n.name == "nil" && pkg.value_decl("nil").is_none())
         {
@@ -1095,7 +1114,9 @@ impl super::Extractor<'_> {
                     .position(inherited.unwrap_or_else(|| x.pos()))
             ));
         }
-        let Some((v, typ)) = self.optional_constant(pkg, iota, inherited, file, x)? else {
+        let mut writer = Writer::empty_for(self, pkg);
+        writer.params = site.parameters();
+        let Some((v, typ)) = writer.check_constant(iota, inherited, file, x)? else {
             return Ok(None);
         };
         self.checked_bound(file, x, &v, typ, bound)

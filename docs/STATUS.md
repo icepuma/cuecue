@@ -432,6 +432,10 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 - [x] Preserve inferred types in Go 1.26 new expressions. Distinguish
       pointer types from dereferences during layout calculations. Resolve
       package variables before predeclared names. Add 84 declaration cases.
+- [x] Apply generic constraints to min, max and integer sizes. Keep
+      the result type of generic complex, real and imag calls after Go's
+      diagnostic. Resolve slice element types for constant layout checks
+      in both declaration checking and schema generation. Add 33 cases.
 - [ ] Complete Go type checking and constant evaluation in `get go`, including
       builtin calls and diagnostics for invalid expressions.
 - [x] Compare 57 import commands with Go CUE. Check mode selection,

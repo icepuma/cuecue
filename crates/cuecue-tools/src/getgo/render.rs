@@ -1079,14 +1079,12 @@ impl<'a> Writer<'a> {
         if !alias && let Some(supported) = standard_support(s.pkg, name, codec) {
             return supported;
         }
-        let invalid = BTreeSet::new();
-        let body = Ty::new(self.e, s.pkg, s.file, typ, &invalid).underlying();
+        let body = Ty::new(self.e, s.pkg, s.file, typ, None).underlying();
         self.supported_type(&body, codec, &mut BTreeSet::new())
     }
 
     fn supported(&self, s: Scope<'a>, x: &'a Expr, codec: &str) -> bool {
-        let invalid = BTreeSet::new();
-        let t = Ty::new(self.e, s.pkg, s.file, x, &invalid);
+        let t = Ty::new(self.e, s.pkg, s.file, x, None);
         self.supported_type(&t, codec, &mut BTreeSet::new())
     }
 

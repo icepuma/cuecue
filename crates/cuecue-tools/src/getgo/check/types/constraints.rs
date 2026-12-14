@@ -21,9 +21,7 @@ pub(in crate::getgo) fn render_constraint(
     x: &Expr,
     params: &BTreeMap<&str, &Expr>,
 ) -> bool {
-    let invalid = BTreeSet::new();
-    let mut ty = Ty::new(e, pkg, file, x, &invalid);
-    ty.bounds = Rc::new(params.iter().map(|(&n, &t)| (n, (pkg, file, t))).collect());
+    let ty = Ty::for_render(e, pkg, file, x, params);
     (ty.named().is_some() && ty.underlying().interface())
         || ty.set().strictly_comparable(&mut BTreeSet::new())
 }
@@ -35,13 +33,16 @@ pub(in crate::getgo) struct Ty<'a> {
     origin: &'a Package,
     scope: Option<usize>,
     signature: Option<&'a crate::go::ast::FuncType>,
+    // go/types creates a distinct result parameter for each generic
+    // complex, real or imag call. Its constraint has no source AST.
+    derived: Option<Rc<Derived<'a>>>,
     // T.M has an explicit first parameter in the caller's package and scope.
     receiver: Option<Rc<(Ty<'a>, &'a str)>>,
     e: &'a Extractor<'a>,
     pub(in crate::getgo) pkg: &'a Package,
     pub(in crate::getgo) file: &'a File,
     pub(in crate::getgo) x: &'a Expr,
-    invalid: &'a BTreeSet<*const Expr>,
+    invalid: Option<&'a BTreeSet<*const Expr>>,
     bounds: Rc<Bounds<'a>>,
     args: Rc<BTreeMap<&'a str, Ty<'a>>>,
 }
@@ -65,7 +66,7 @@ pub(super) fn underlying_expr<'a>(
     t: &'a Expr,
     invalid: &'a BTreeSet<*const Expr>,
 ) -> &'a Expr {
-    Ty::new(e, pkg, file, t, invalid).underlying().x
+    Ty::new(e, pkg, file, t, Some(invalid)).underlying().x
 }
 
 // Keep checks with each operand until its value is needed. Go checks a
@@ -78,8 +79,7 @@ impl<'a> Checker<'a, '_> {
             return;
         }
         let mut operands = Operands::new();
-        let invalid = BTreeSet::new();
-        let ty = Ty::new(self.e, self.pkg, self.file, typ, &invalid);
+        let ty = Ty::new(self.e, self.pkg, self.file, typ, None);
         self.literal_inputs(&ty, elts, &mut operands);
         self.defer(Check::Literal(root, operands));
     }
@@ -209,6 +209,7 @@ impl<'a> Ty<'a> {
         Self {
             signature: None,
             receiver: None,
+            derived: None,
             inferred_length: self
                 .inferred_length
                 .filter(|_| std::ptr::eq(x.unparen(), self.x)),
@@ -217,12 +218,25 @@ impl<'a> Ty<'a> {
         }
     }
 
+    pub(in crate::getgo) fn for_render(
+        e: &'a Extractor<'a>,
+        pkg: &'a Package,
+        file: &'a File,
+        x: &'a Expr,
+        params: &BTreeMap<&'a str, &'a Expr>,
+    ) -> Self {
+        Self {
+            bounds: Rc::new(params.iter().map(|(&n, &t)| (n, (pkg, file, t))).collect()),
+            ..Self::new(e, pkg, file, x, None)
+        }
+    }
+
     pub(in crate::getgo) fn new(
         e: &'a Extractor<'a>,
         pkg: &'a Package,
         file: &'a File,
         x: &'a Expr,
-        invalid: &'a BTreeSet<*const Expr>,
+        invalid: Option<&'a BTreeSet<*const Expr>>,
     ) -> Self {
         Self {
             e,
@@ -234,6 +248,7 @@ impl<'a> Ty<'a> {
             x: x.unparen(),
             invalid,
             scope: None,
+            derived: None,
             signature: None,
             receiver: None,
             bounds: Rc::default(),
@@ -246,6 +261,10 @@ impl<'a> Ty<'a> {
             origin: self.origin,
             ..Self::new(self.e, pkg, file, x, self.invalid)
         }
+    }
+
+    pub(in crate::getgo) fn parameters(&self) -> BTreeMap<&'a str, &'a Expr> {
+        self.bounds.iter().map(|(&n, &(_, _, t))| (n, t)).collect()
     }
 
     fn bound(&self) -> Option<Self> {
@@ -312,7 +331,9 @@ impl<'a> Ty<'a> {
             else {
                 break;
             };
-            if self.invalid.contains(&std::ptr::from_ref(typ))
+            if self
+                .invalid
+                .is_some_and(|invalid| invalid.contains(&std::ptr::from_ref(typ)))
                 || (aliases_only && *assign == token::NO_POS)
                 || !seen.insert((&pkg.import_path, name))
             {
@@ -345,7 +366,7 @@ impl<'a> Ty<'a> {
             self.inferred_length
         } else {
             self.e
-                .bound_constant(Bound::Array, self.pkg, self.iota, None, self.file, n)
+                .bound_constant(Bound::Array, self, self.iota, None, n)
                 .ok()
                 .flatten()
         }
@@ -354,6 +375,20 @@ impl<'a> Ty<'a> {
     // Preserve aliases in diagnostics. Identity resolves aliases, including
     // the two predeclared aliases rune and byte, and scopes named types.
     fn format_type(&self, mode: TypeFormat, trail: &[*const Expr]) -> String {
+        if let Some(result) = &self.derived {
+            if self.bound().is_none() {
+                let union = result
+                    .terms
+                    .iter()
+                    .map(Term::text)
+                    .collect::<Vec<_>>()
+                    .join(" | ");
+                return format!("interface{{{union}}}");
+            }
+            if mode.canonical() {
+                return format!("$result@{}", result.pos);
+            }
+        }
         let signature = self.signature.or(match self.x {
             Expr::FuncType(sig) => Some(sig),
             _ => None,
@@ -500,11 +535,14 @@ impl<'a> Ty<'a> {
         self.format_type(TypeFormat::Text, &[])
     }
     fn invalid_type(&self) -> bool {
-        !self.invalid.is_empty()
+        let Some(invalid) = self.invalid else {
+            return false;
+        };
+        !invalid.is_empty()
             && self
                 .named()
                 .and_then(|(p, n)| p.decl(n))
-                .is_some_and(|(_, x, _)| self.invalid.contains(&std::ptr::from_ref(x)))
+                .is_some_and(|(_, x, _)| invalid.contains(&std::ptr::from_ref(x)))
     }
     fn interface(&self) -> bool {
         // A method expression retains its receiver's syntax for name lookup.
@@ -544,6 +582,11 @@ impl<'a> Ty<'a> {
         seen.remove(&std::ptr::from_ref(self.x));
         result
     }
+}
+
+struct Derived<'a> {
+    pos: token::Pos,
+    terms: Vec<Term<'a>>,
 }
 
 #[derive(Clone)]
@@ -617,6 +660,62 @@ impl Set<'_> {
 }
 
 impl<'a> Ty<'a> {
+    // Go's commonUnder permits a mix of bidirectional and restricted
+    // channels only when all elements agree and the directions agree.
+    fn common_under(&self, check: impl Fn(Self) -> Result<Self, String>) -> Result<Self, String> {
+        use crate::go::ast::{RECV, SEND};
+        let terms = match self.bound() {
+            Some(bound) => bound.set().terms.ok_or("no specific type")?,
+            None => return check(self.underlying()),
+        };
+        let mut common: Option<(Ty<'_>, Ty<'_>)> = None;
+        for term in terms {
+            let t = term.ty;
+            let u = check(t.underlying())?;
+            if let Some((first, base)) = &common {
+                if let (
+                    Expr::ChanType {
+                        dir: d, value: v, ..
+                    },
+                    Expr::ChanType {
+                        dir: e, value: w, ..
+                    },
+                ) = (base.x, u.x)
+                {
+                    if base.at(v).key() != u.at(w).key() {
+                        return Err(format!(
+                            "channels {} and {} have different element types",
+                            first.text(),
+                            t.text()
+                        ));
+                    }
+                    if *d != SEND | RECV {
+                        if d != e && *e != SEND | RECV {
+                            return Err(format!(
+                                "channels {} and {} have conflicting directions",
+                                first.text(),
+                                t.text()
+                            ));
+                        }
+                        continue;
+                    }
+                } else if base.key() != u.key() {
+                    return Err(format!(
+                        "{} and {} have different underlying types",
+                        first.text(),
+                        t.text()
+                    ));
+                } else {
+                    continue;
+                }
+            }
+            common = Some((t, u));
+        }
+        common
+            .map(|(_, u)| u)
+            .ok_or_else(|| "no specific type".into())
+    }
+
     // go/types.typeset visits the underlying type of every permitted term.
     // A type parameter without specific terms cannot guarantee any shape.
     fn underlying_types(&self) -> impl Iterator<Item = Self> + '_ {
@@ -634,6 +733,12 @@ impl<'a> Ty<'a> {
         self.type_set(&mut BTreeSet::new())
     }
     fn type_set(&self, seen: &mut BTreeSet<*const Expr>) -> Set<'a> {
+        if let Some(result) = &self.derived {
+            return Set {
+                terms: Some(result.terms.clone()),
+                ..Set::default()
+            };
+        }
         if !seen.insert(self.x) {
             return Set::default();
         }
@@ -731,66 +836,15 @@ pub(super) struct Pending<'a> {
 }
 
 impl<'a> Checker<'a, '_> {
-    // Go's commonUnder permits a mix of bidirectional and restricted
-    // channels only when all elements agree and the directions agree.
     pub(super) fn make_arity(&self, x: &'a Expr) -> Result<usize, String> {
-        use crate::go::ast::{RECV, SEND};
-        let mut ty = Ty::new(self.e, self.pkg, self.file, x, &self.checks.invalid);
+        let mut ty = Ty::new(self.e, self.pkg, self.file, x, Some(&self.checks.invalid));
         ty.bounds = self.bounds.clone();
-        let terms = match ty.bound() {
-            Some(bound) => bound.set().terms.ok_or("no specific type")?,
-            None => vec![Term { ty, tilde: false }],
-        };
-        let mut common: Option<(Ty<'_>, Ty<'_>)> = None;
-        for term in terms {
-            let t = term.ty;
-            let u = t.underlying();
-            if !matches!(
-                u.x,
-                Expr::ArrayType { len: None, .. } | Expr::MapType { .. } | Expr::ChanType { .. }
-            ) {
-                return Err("type must be slice, map, or channel".into());
+        let base = ty.common_under(|u| match u.x {
+            Expr::ArrayType { len: None, .. } | Expr::MapType { .. } | Expr::ChanType { .. } => {
+                Ok(u)
             }
-            if let Some((first, base)) = &common {
-                if let (
-                    Expr::ChanType {
-                        dir: d, value: v, ..
-                    },
-                    Expr::ChanType {
-                        dir: e, value: w, ..
-                    },
-                ) = (base.x, u.x)
-                {
-                    if base.at(v).key() != u.at(w).key() {
-                        return Err(format!(
-                            "channels {} and {} have different element types",
-                            first.text(),
-                            t.text()
-                        ));
-                    }
-                    if *d != SEND | RECV {
-                        if d != e && *e != SEND | RECV {
-                            return Err(format!(
-                                "channels {} and {} have conflicting directions",
-                                first.text(),
-                                t.text()
-                            ));
-                        }
-                        continue;
-                    }
-                } else if base.key() != u.key() {
-                    return Err(format!(
-                        "{} and {} have different underlying types",
-                        first.text(),
-                        t.text()
-                    ));
-                } else {
-                    continue;
-                }
-            }
-            common = Some((t, u));
-        }
-        let (_, base) = common.ok_or("no specific type")?;
+            _ => Err("type must be slice, map, or channel".into()),
+        })?;
         Ok(if matches!(base.x, Expr::ArrayType { .. }) {
             2
         } else {
@@ -958,7 +1012,7 @@ impl Pending<'_> {
 impl<'a> Context<'a> {
     fn bound_constant(&self, bound: Bound, x: &Expr) -> Result<Option<u64>, String> {
         self.e
-            .bound_constant(bound, self.pkg, self.iota, self.inherited, self.file, x)
+            .bound_constant(bound, &self.ty(x), self.iota, self.inherited, x)
     }
 
     fn has_invalid_operand(&self, x: &Expr) -> bool {
@@ -996,7 +1050,7 @@ impl<'a> Context<'a> {
         Ty {
             bounds: self.bounds.clone(),
             iota: self.iota,
-            ..Ty::new(self.e, self.pkg, self.file, x, self.invalid)
+            ..Ty::new(self.e, self.pkg, self.file, x, Some(self.invalid))
         }
     }
 

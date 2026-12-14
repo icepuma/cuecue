@@ -6,7 +6,7 @@ use crate::getgo::exported;
 
 impl<'a> Ty<'a> {
     pub(super) fn receiver(&self, seen: &mut BTreeSet<*const Expr>) -> Option<(Actual<'a>, bool)> {
-        if super::super::super::is_type(self.e, self.pkg, self.file, self.x) {
+        if super::super::super::is_type(self.e, self.pkg, self.file, &self.bounds, self.x) {
             // The type checker reports invalid instantiations before
             // selection. They have no signature to check at the call site.
             let mut ty = self.clone();
@@ -123,7 +123,7 @@ pub(in crate::getgo::check) fn selector_error(
     let Expr::Selector { x, sel } = expr else {
         return None;
     };
-    let base = Ty::new(e, pkg, file, x, invalid);
+    let base = Ty::new(e, pkg, file, x, Some(invalid));
     let (arg, type_expr) = base.receiver(&mut BTreeSet::new())?;
     if arg.ty.invalid_type() {
         return None;

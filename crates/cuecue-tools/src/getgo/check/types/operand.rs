@@ -39,6 +39,7 @@ pub(in crate::getgo) fn is_type(
     e: &Extractor<'_>,
     pkg: &Package,
     file: &File,
+    parameters: &std::collections::BTreeMap<&str, impl Sized>,
     mut x: &Expr,
 ) -> bool {
     loop {
@@ -52,6 +53,7 @@ pub(in crate::getgo) fn is_type(
             | Expr::InterfaceType { .. } => return true,
             Expr::Star { x: base, .. } => x = base,
             Expr::Index { .. } | Expr::IndexList { .. } => x = application(x).0,
+            Expr::Ident(n) if parameters.contains_key(n.name.as_str()) => return true,
             Expr::Ident(n) if e.target.basic(&n.name).is_some() || n.name == "comparable" => {
                 return !file.imports.contains_key(&n.name)
                     && pkg.value_decl(&n.name).is_none()
@@ -100,7 +102,7 @@ impl<'a> Checker<'a, '_> {
             } else if name == "iota" && self.iota.is_none() && !self.names.contains_key(name) {
                 Some("cannot use iota outside constant declaration".to_owned())
             } else if self.builtin_operand(len)
-                || is_type(self.e, self.pkg, self.file, len)
+                || is_type(self.e, self.pkg, self.file, &self.bounds, len)
                 || self.bounds.contains_key(name)
             {
                 Some(format!("invalid array length {name}"))
@@ -163,7 +165,7 @@ impl<'a> Checker<'a, '_> {
     pub(super) fn new_arg(&mut self, arg: &'a Expr, call: &'a Expr) {
         use super::constraints::Check;
         let before = self.errors.len();
-        if self.parameter(arg) || is_type(self.e, self.pkg, self.file, arg) {
+        if is_type(self.e, self.pkg, self.file, &self.bounds, arg) {
             self.type_operand(arg, false);
             if before == self.errors.len() {
                 self.defer(Check::Value(arg));
@@ -325,7 +327,7 @@ impl<'a> Checker<'a, '_> {
     }
 
     pub(super) fn value_or_type(&mut self, expr: &'a Expr) {
-        if is_type(self.e, self.pkg, self.file, expr) {
+        if is_type(self.e, self.pkg, self.file, &self.bounds, expr) {
             self.type_operand(expr, false);
         } else {
             self.initializer_usage(expr, "value or type");

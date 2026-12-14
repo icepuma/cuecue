@@ -477,7 +477,7 @@ impl<'a> Checker<'a, '_> {
                         if self.bounds.contains_key(name)
                             || self.pkg.value_decl(name).is_some()
                             || function(self.unqualified(name), name).is_some()
-                            || is_type(self.e, self.pkg, self.file, x)
+                            || is_type(self.e, self.pkg, self.file, &self.bounds, x)
                             || matches!(name, "true" | "false" | "nil")
                         {
                             self.error(
@@ -727,7 +727,7 @@ impl<'a> Checker<'a, '_> {
                 );
                 return false;
             }
-            if is_type(self.e, self.pkg, self.file, expr) {
+            if is_type(self.e, self.pkg, self.file, &self.bounds, expr) {
                 self.type_operand(expr, true);
                 return false;
             }
@@ -785,7 +785,7 @@ impl<'a> Checker<'a, '_> {
                 }
                 Expr::Selector { x, .. } => {
                     // A type before a selector denotes a method expression.
-                    if !is_type(self.e, self.pkg, self.file, x) {
+                    if !is_type(self.e, self.pkg, self.file, &self.bounds, x) {
                         return true;
                     }
                     self.type_operand(x, false);
@@ -822,7 +822,7 @@ impl<'a> Checker<'a, '_> {
                     ..
                 } => {
                     let before = self.errors.len();
-                    if is_type(self.e, self.pkg, self.file, fun) {
+                    if is_type(self.e, self.pkg, self.file, &self.bounds, fun) {
                         self.type_operand(fun, false);
                         if self.errors.len() == before {
                             for arg in args {

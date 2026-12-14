@@ -130,24 +130,17 @@ pub(super) fn check_value(
     };
     // An untyped operand must be representable by every specific type
     // of the parameter. A failure names the parameter, not a single term.
-    if let Some(kind) = arg.untyped
-        && want.bound().is_some()
-    {
-        for ty in want.underlying_types() {
-            if kind == "nil" {
-                if !nilable(&ty) {
-                    return Err(error("nil".into(), want, ""));
-                }
-            } else if arg.implicit_error(call, &ty.text()).is_some() {
-                return Err(error(arg.operand(call), want, ""));
-            } else {
-                let diagnostics = call.update_expr_type(arg.x, &ty);
-                if !diagnostics.is_empty() {
-                    return Ok(diagnostics);
-                }
-            }
+    if arg.untyped.is_some() && want.bound().is_some() {
+        if arg.conversion_error(call, want).is_some() {
+            return Err(error(arg.operand(call), want, ""));
         }
-        return Ok(Vec::new());
+        return Ok(want
+            .underlying_types()
+            .find_map(|ty| {
+                let diagnostics = call.update_expr_type(arg.x, &ty);
+                (!diagnostics.is_empty()).then_some(diagnostics)
+            })
+            .unwrap_or_default());
     }
     if arg.untyped == Some("nil") {
         return if nilable(&u) {

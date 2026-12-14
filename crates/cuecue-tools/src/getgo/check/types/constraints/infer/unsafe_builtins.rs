@@ -2,6 +2,21 @@
 use super::{Actual, BTreeSet, Context, Diagnostic, Expr, Ty, assign, values::basic};
 
 impl<'a> Ty<'a> {
+    pub(in crate::getgo) fn unsafe_element(
+        &self,
+        name: &str,
+        args: &'a [Expr],
+        seen: &mut BTreeSet<*const Expr>,
+    ) -> Option<Self> {
+        let first = self.at(args.first()?).values(seen)?.into_iter().next()?;
+        let u = first.ty.common_under(Ok).ok()?;
+        match (name, u.x) {
+            ("Slice", Expr::Star { x, .. }) => Some(u.at(x)),
+            ("SliceData", Expr::ArrayType { len: None, elt, .. }) => Some(u.at(elt)),
+            _ => None,
+        }
+    }
+
     pub(super) fn unsafe_result(
         &self,
         name: &str,
@@ -13,15 +28,8 @@ impl<'a> Ty<'a> {
             "Pointer" | "Add" => self.at(basic("unsafe.Pointer")?),
             "String" => self.at(basic("string")?),
             "StringData" => self.at(basic("byte")?).pointer(),
-            "Slice" | "SliceData" => {
-                let first = self.at(args.first()?).values(seen)?.into_iter().next()?;
-                let u = first.ty.underlying();
-                match (name, u.x) {
-                    ("Slice", Expr::Star { x, .. }) => u.at(x).slice(),
-                    ("SliceData", Expr::ArrayType { len: None, elt, .. }) => u.at(elt).pointer(),
-                    _ => return None,
-                }
-            }
+            "Slice" => self.unsafe_element(name, args, seen)?.slice(),
+            "SliceData" => self.unsafe_element(name, args, seen)?.pointer(),
             _ => return None,
         })
     }
@@ -42,10 +50,10 @@ impl<'a> Ty<'a> {
                 return assign::check_value(self, arg, &arg.ty, context);
             }
             "Slice" | "SliceData" => {
-                let u = arg.ty.underlying();
-                let expected = match (name, u.x) {
-                    ("Slice", Expr::Star { .. })
-                    | ("SliceData", Expr::ArrayType { len: None, .. }) => None,
+                let u = arg.ty.common_under(Ok).ok();
+                let expected = match (name, u.as_ref().map(|t| t.x)) {
+                    ("Slice", Some(Expr::Star { .. }))
+                    | ("SliceData", Some(Expr::ArrayType { len: None, .. })) => None,
                     ("Slice", _) => Some("pointer"),
                     _ => Some("slice"),
                 };
@@ -95,10 +103,9 @@ impl crate::getgo::Extractor<'_> {
         x: &Expr,
         iota: usize,
     ) -> String {
-        let invalid = BTreeSet::new();
         let site = Ty {
             iota,
-            ..Ty::new(self, pkg, file, x, &invalid)
+            ..Ty::new(self, pkg, file, x, None)
         };
         let text = file.operand_text(x);
         match site.single(&mut BTreeSet::new()) {

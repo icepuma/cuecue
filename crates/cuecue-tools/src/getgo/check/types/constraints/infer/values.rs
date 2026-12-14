@@ -280,8 +280,12 @@ impl<'a> Ty<'a> {
                 match self.pkg.builtin(fun) {
                     Some("new") => {
                         let x = args.first()?;
-                        let ty = if super::super::super::operand::is_type(
-                            self.e, self.pkg, self.file, x,
+                        let ty = if crate::getgo::check::is_type(
+                            self.e,
+                            self.pkg,
+                            self.file,
+                            &self.bounds,
+                            x,
                         ) {
                             self.at(x)
                         } else {
@@ -309,21 +313,8 @@ impl<'a> Ty<'a> {
                         let result = match name {
                             "min" | "max" => best,
                             "complex" if best.untyped.is_some() => literal("complex")?,
-                            "complex" => {
-                                typed(self.at(basic(match best.ty.underlying().key().as_str() {
-                                    "float32" => "complex64",
-                                    "float64" => "complex128",
-                                    _ => return None,
-                                })?))
-                            }
                             _ if best.untyped.is_some() => literal("float")?,
-                            _ => {
-                                typed(self.at(basic(match best.ty.underlying().key().as_str() {
-                                    "complex64" => "float32",
-                                    "complex128" => "float64",
-                                    _ => return None,
-                                })?))
-                            }
+                            _ => typed(best.ty.component_type(name, self.x.pos())?),
                         };
                         // A variable shift can leave all arguments untyped.
                         // Go gives nonconstant numeric results their default type.

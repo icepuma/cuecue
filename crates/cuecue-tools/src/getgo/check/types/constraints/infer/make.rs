@@ -100,7 +100,11 @@ impl Ty<'_> {
             }
             return Ok(self.update_expr_type(arg.x, &int));
         }
-        if matches!(arg.ty.underlying().x, Expr::Ident(n) if super::binary::integer(&n.name)) {
+        if arg
+            .ty
+            .underlying_types()
+            .all(|u| matches!(u.x, Expr::Ident(n) if super::binary::integer(&n.name)))
+        {
             return Ok(Vec::new());
         }
         let source = arg.source(self);

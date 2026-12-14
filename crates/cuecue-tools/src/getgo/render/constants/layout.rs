@@ -259,6 +259,29 @@ impl<'a> Measure<'_, 'a> {
                 Some("StringData") => {
                     Kind::Pointer(o.typ(crate::getgo::check::basic_type("byte")?))
                 }
+                // The result of unsafe.Slice or unsafe.SliceData has a
+                // fixed layout even if its argument is a type parameter.
+                Some(name @ ("Slice" | "SliceData")) if !self.writer.params.is_empty() => {
+                    let site = crate::getgo::check::Ty::for_render(
+                        self.writer.e,
+                        s.pkg,
+                        s.file,
+                        o.expr,
+                        &self.writer.params,
+                    );
+                    let ty = site.unsafe_element(name, args, &mut BTreeSet::new())?;
+                    let elem = Operand {
+                        scope: Scope {
+                            pkg: ty.pkg,
+                            file: ty.file,
+                        },
+                        ..o.typ(ty.x)
+                    };
+                    if name == "Slice" {
+                        return Some(self.slice(elem));
+                    }
+                    Kind::Pointer(elem)
+                }
                 Some("SliceData") => {
                     let Kind::Slice(elem) = self.shape(&o.at(args.first()?))?.kind else {
                         return None;
@@ -278,7 +301,13 @@ impl<'a> Measure<'_, 'a> {
                 Some("new") => {
                     let arg = args.first()?;
                     Kind::Pointer(Operand {
-                        is_type: crate::getgo::check::is_type(self.writer.e, s.pkg, s.file, arg),
+                        is_type: crate::getgo::check::is_type(
+                            self.writer.e,
+                            s.pkg,
+                            s.file,
+                            &self.writer.params,
+                            arg,
+                        ),
                         ..o.at(arg)
                     })
                 }
