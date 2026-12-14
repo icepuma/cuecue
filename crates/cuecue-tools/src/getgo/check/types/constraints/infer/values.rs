@@ -137,6 +137,10 @@ impl<'a> Ty<'a> {
         result
     }
 
+    pub(in crate::getgo) fn untyped_kind(&self) -> Option<&'static str> {
+        self.single(&mut BTreeSet::new())?.untyped
+    }
+
     pub(super) fn single(&self, seen: &mut BTreeSet<*const Expr>) -> Option<Actual<'a>> {
         let mut values = self.values(seen)?;
         if values.len() == 1 {

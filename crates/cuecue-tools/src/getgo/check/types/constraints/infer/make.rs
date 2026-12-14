@@ -31,7 +31,7 @@ impl Context<'_> {
             return None;
         }
         match self.bound_constant(Bound::Index, size) {
-            Err(msg) => self.errors.push(msg),
+            Err(err) => self.errors.extend(err.diagnostic),
             Ok(Some(n)) => {
                 if let Some(max) = limit
                     && n >= max

@@ -196,18 +196,12 @@ impl Context<'_> {
         if arg.mode != Mode::Variable && arg.ty.signature.is_some_and(|s| s.type_params.is_some()) {
             return;
         }
-        if arg.untyped == Some("nil") {
-            if constant {
-                return self.error(x.pos(), "nil is not constant");
-            }
-            if typ.is_none() {
-                return self.error(x.pos(), "use of untyped nil in variable declaration");
-            }
-        }
+        // A failed constant binding owns its initializer diagnostics.
+        // Check the binding before assigning the inferred operand type.
         if constant
             || matches!(
                 x.unparen(),
-                Expr::Binary { .. } | Expr::Unary { .. } | Expr::BasicLit(_)
+                Expr::Binary { .. } | Expr::Unary { .. } | Expr::BasicLit(_) | Expr::Ident(_)
             )
         {
             match self
@@ -217,9 +211,12 @@ impl Context<'_> {
                 Ok(false) if constant => {
                     return self.error(x.pos(), format!("{} is not constant", arg.operand(&site)));
                 }
-                Err(msg) => return self.errors.push(msg),
+                Err(err) => return self.errors.extend(err.diagnostic),
                 _ => {}
             }
+        }
+        if arg.untyped == Some("nil") && typ.is_none() {
+            return self.error(x.pos(), "use of untyped nil in variable declaration");
         }
         if typ.is_none() && (constant || arg.untyped.is_none()) {
             return;

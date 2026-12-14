@@ -49,8 +49,8 @@ impl Context<'_> {
                 .is_constant(self.pkg, self.iota, self.inherited, self.file, call)
             {
                 Ok(true) => return true,
-                Err(msg) => {
-                    self.errors.push(msg);
+                Err(err) => {
+                    self.errors.extend(err.diagnostic);
                     return false;
                 }
                 Ok(false) => {}

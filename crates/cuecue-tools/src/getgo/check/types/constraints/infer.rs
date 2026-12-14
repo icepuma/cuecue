@@ -100,9 +100,11 @@ impl<'ctx> Context<'ctx> {
                 x.unparen(),
                 Expr::Binary { .. } | Expr::Unary { .. } | Expr::BasicLit(_)
             )
+            && let Err(err) = self
+                .e
+                .is_constant(self.pkg, self.iota, self.inherited, self.file, x)
         {
-            self.e
-                .is_constant(self.pkg, self.iota, self.inherited, self.file, x)?;
+            return err.diagnostic.map_or(Ok(None), Err);
         }
         Ok(arg)
     }

@@ -103,11 +103,11 @@ impl Context<'_> {
     // Even in a variable declaration the compiler checks the result fits
     // in the signed 64-bit size used by go/types.
     pub(super) fn check_layout(&mut self, call: &Expr) -> bool {
-        if let Err(msg) = self
+        if let Err(err) = self
             .e
             .is_constant(self.pkg, self.iota, self.inherited, self.file, call)
         {
-            self.errors.push(msg);
+            self.errors.extend(err.diagnostic);
             return false;
         }
         true

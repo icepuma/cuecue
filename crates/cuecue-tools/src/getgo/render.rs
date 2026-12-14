@@ -4,7 +4,7 @@ use super::{
     BTreeMap, BTreeSet, Decl, Expr, Extractor, FieldList, File, Package, Spec, def, exported,
     quote, tags, token,
 };
-pub(super) use constants::Bound;
+pub(super) use constants::{Bound, ConstantError};
 use cuecue_format::{FormatOptions, Node, RelPos};
 use std::fmt::Write as _;
 
@@ -75,6 +75,7 @@ pub(super) struct Writer<'a> {
     literal_spellings: BTreeMap<String, &'a crate::go::ast::BasicLit>,
     enum_members: BTreeMap<&'a str, Vec<&'a str>>,
     render_error: Option<String>,
+    constant_failure: Option<constants::ConstantFailure>,
     inherited: Option<token::Position>,
     require_constant: bool,
     invalid: Option<&'a BTreeSet<*const Expr>>,
@@ -303,6 +304,7 @@ impl<'a> Writer<'a> {
             literal_spellings: BTreeMap::new(),
             enum_members: BTreeMap::new(),
             render_error: None,
+            constant_failure: None,
             inherited: None,
             require_constant: true,
             invalid: None,

@@ -707,12 +707,34 @@ impl<'a> Writer<'a> {
                 let init = decl.initializer?;
                 let value = self.evaluate_origin(owner, init, decl.index, seen, origin);
                 seen.remove(&key);
-                let (v, t) = value?;
-                let typ = decl.typ.map(|x| ConstantType::Declared(owner, x)).or(t);
-                if typ.is_some() {
-                    origin.get_or_insert((std::ptr::from_ref(init), decl.index));
+                let declared = decl.typ.map(|x| ConstantType::Declared(owner, x));
+                let value = value.and_then(|(v, t)| {
+                    let v = if let Some(target) = declared {
+                        self.convert(owner, init, v, t, target, Conversion::Implicit)?
+                    } else {
+                        v
+                    };
+                    let typ = declared.or(t);
+                    if typ.is_some() {
+                        origin.get_or_insert((std::ptr::from_ref(init), decl.index));
+                    }
+                    Some((v, typ))
+                });
+                if value.is_none() {
+                    self.constant_failure = Some(
+                        if declared.is_some()
+                            || matches!(
+                                self.constant_failure,
+                                Some(ConstantFailure::Overflow | ConstantFailure::UnknownBinding)
+                            )
+                        {
+                            ConstantFailure::UnknownBinding
+                        } else {
+                            ConstantFailure::InvalidBinding
+                        },
+                    );
                 }
-                Some((v.converted(typ.and_then(|t| t.basic(self.e)))?, typ))
+                value
             }
             Expr::Call { fun, .. }
                 if matches!(s.pkg.builtin(fun), Some("complex" | "real" | "imag")) =>
@@ -766,7 +788,8 @@ impl<'a> Writer<'a> {
 pub(in crate::getgo) struct Binding<'a> {
     pub(in crate::getgo) file: &'a crate::getgo::File,
     pub(in crate::getgo) token: Token,
-    index: usize,
+    pub(in crate::getgo) name: &'a crate::go::ast::Ident,
+    pub(in crate::getgo) index: usize,
     pub(in crate::getgo) typ: Option<&'a Expr>,
     pub(in crate::getgo) initializer: Option<&'a Expr>,
     pub(in crate::getgo) result_index: Option<usize>,
@@ -803,6 +826,7 @@ impl crate::getgo::Package {
                         return Some(Binding {
                             file,
                             token: *tok,
+                            name: &names[i],
                             index,
                             typ: typ.as_ref(),
                             initializer: values.get(if result_index.is_some() { 0 } else { i }),
@@ -869,7 +893,7 @@ impl<'a> Writer<'a> {
             return None;
         };
         let bound = if keyed { Bound::Index } else { Bound::Array };
-        match self.e.checked_bound(s.file, x, &constant, typ, bound) {
+        match self.e.checked_bound(s.file, x, &constant, typ, bound, None) {
             Ok(value) => u64::try_from(value).ok(),
             Err(msg) => {
                 self.render_error = Some(format!("{}: {msg}", self.constant_position(s, x.pos())));
@@ -887,6 +911,30 @@ pub(in crate::getgo) enum Bound {
     Offset,
 }
 
+// go/types keeps a constant's type after precision overflow, or when
+// an explicit type outlives a failed initializer.
+pub(super) enum ConstantFailure {
+    Overflow,
+    InvalidBinding,
+    UnknownBinding,
+}
+
+// A failed reference has its diagnostic at its declaration. Only a
+// constant with a surviving type can cause another length error at use.
+pub(in crate::getgo) struct ConstantError {
+    pub(in crate::getgo) diagnostic: Option<String>,
+    pub(in crate::getgo) unknown: bool,
+}
+
+impl From<String> for ConstantError {
+    fn from(msg: String) -> Self {
+        Self {
+            diagnostic: Some(msg),
+            unknown: false,
+        }
+    }
+}
+
 impl<'a> Writer<'a> {
     fn check_constant(
         mut self,
@@ -894,7 +942,7 @@ impl<'a> Writer<'a> {
         inherited: Option<token::Pos>,
         file: &'a crate::getgo::File,
         x: &'a Expr,
-    ) -> Result<Option<(Constant, Option<ConstantType<'a>>)>, String> {
+    ) -> Result<Option<(Constant, Option<ConstantType<'a>>)>, ConstantError> {
         self.require_constant = false;
         self.inherited = inherited.map(|pos| file.positions.position(pos));
         let value = self.evaluate(
@@ -906,7 +954,17 @@ impl<'a> Writer<'a> {
             iota,
             &mut BTreeSet::new(),
         );
-        self.render_error.map_or(Ok(value), Err)
+        if let Some(failure) = self.constant_failure {
+            return Err(ConstantError {
+                diagnostic: if matches!(failure, ConstantFailure::Overflow) {
+                    self.render_error
+                } else {
+                    None
+                },
+                unknown: !matches!(failure, ConstantFailure::InvalidBinding),
+            });
+        }
+        self.render_error.map_or(Ok(value), |msg| Err(msg.into()))
     }
 }
 
@@ -920,7 +978,7 @@ impl super::Extractor<'_> {
         inherited: Option<token::Pos>,
         file: &'a crate::getgo::File,
         x: &'a Expr,
-    ) -> Result<Option<(Constant, Option<ConstantType<'a>>)>, String> {
+    ) -> Result<Option<(Constant, Option<ConstantType<'a>>)>, ConstantError> {
         Writer::empty_for(self, pkg).check_constant(iota, inherited, file, x)
     }
 
@@ -1064,7 +1122,7 @@ impl super::Extractor<'_> {
         inherited: Option<token::Pos>,
         file: &crate::getgo::File,
         call: &Expr,
-    ) -> Result<bool, String> {
+    ) -> Result<bool, ConstantError> {
         Ok(self
             .optional_constant(pkg, iota, inherited, file, call)?
             .is_some())
@@ -1108,7 +1166,7 @@ impl super::Extractor<'_> {
         iota: usize,
         inherited: Option<token::Pos>,
         x: &Expr,
-    ) -> Result<Option<u64>, String> {
+    ) -> Result<Option<u64>, ConstantError> {
         let (pkg, file) = (site.pkg, site.file);
         if bound == Bound::Index
             && matches!(x.unparen(), Expr::Ident(n) if n.name == "nil" && pkg.value_decl("nil").is_none())
@@ -1117,7 +1175,8 @@ impl super::Extractor<'_> {
                 "{}: cannot convert nil to type int",
                 file.positions
                     .position(inherited.unwrap_or_else(|| x.pos()))
-            ));
+            )
+            .into());
         }
         let mut writer = Writer::empty_for(self, pkg);
         writer.params = site.parameters();
@@ -1125,7 +1184,7 @@ impl super::Extractor<'_> {
         let Some((v, typ)) = writer.check_constant(iota, inherited, file, x)? else {
             return Ok(None);
         };
-        self.checked_bound(file, x, &v, typ, bound)
+        self.checked_bound(file, x, &v, typ, bound, Some(site))
             .map(|n| u64::try_from(n).expect("non-negative index"))
             .map(Some)
             .map_err(|msg| {
@@ -1134,6 +1193,7 @@ impl super::Extractor<'_> {
                     file.positions
                         .position(inherited.unwrap_or_else(|| x.pos()))
                 )
+                .into()
             })
     }
 
@@ -1153,7 +1213,7 @@ impl super::Extractor<'_> {
         } else {
             Bound::Length
         };
-        Some(self.checked_bound(file, x, &v, typ, bound))
+        Some(self.checked_bound(file, x, &v, typ, bound, None))
     }
 
     fn checked_bound(
@@ -1163,6 +1223,7 @@ impl super::Extractor<'_> {
         constant: &Constant,
         typ: Option<ConstantType<'_>>,
         bound: Bound,
+        site: Option<&crate::getgo::check::Ty<'_>>,
     ) -> Result<i64, String> {
         let base = typ.and_then(|t| t.basic(self));
         let number = match constant {
@@ -1183,6 +1244,16 @@ impl super::Extractor<'_> {
 
         let source = file.operand_text(x);
         let (kind, value) = constant.diagnostic();
+        // go/constant stores runes as integers. The operand type retains
+        // their distinction in diagnostics, including through references.
+        let kind = if typ.is_none()
+            && kind == "int"
+            && site.is_some_and(|ty| ty.at(x).untyped_kind() == Some("rune"))
+        {
+            "rune"
+        } else {
+            kind
+        };
         let desc = match (typ, base) {
             (Some(t), Some(name)) if t.name() != name => {
                 format!("constant {value} of {name} type {}", t.name())
@@ -1190,7 +1261,7 @@ impl super::Extractor<'_> {
             _ => constant_description(typ, kind, &value, &source),
         };
         if bound == Bound::Array {
-            return Err(if integer.is_some() {
+            return Err(if matches!(kind, "int" | "rune") {
                 format!("invalid array length {source} ({desc})")
             } else {
                 format!("array length {source} ({desc}) must be integer")
@@ -1202,7 +1273,7 @@ impl super::Extractor<'_> {
         if typ.is_none() && fits.is_none() {
             return Err(match kind {
                 "float" | "complex" => format!("{source} ({desc}) truncated to int"),
-                "int" => format!("{source} ({desc}) overflows int"),
+                "int" | "rune" => format!("{source} ({desc}) overflows int"),
                 _ => format!("cannot convert {source} ({desc}) to type int"),
             });
         }
@@ -1336,6 +1407,7 @@ impl<'a> Writer<'a> {
                 } => (*op_pos, "bitwise complement "),
                 _ => (x.pos(), ""),
             };
+            self.constant_failure = Some(ConstantFailure::Overflow);
             self.render_error = Some(format!(
                 "{}: constant {operation}overflow",
                 self.constant_position(s, pos)

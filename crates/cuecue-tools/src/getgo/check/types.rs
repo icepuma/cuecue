@@ -21,6 +21,7 @@ pub(super) struct Checks {
     pub(super) invalid: super::BTreeSet<*const Expr>,
     pub(super) applications: Applications,
     aliases: super::BTreeSet<*const Expr>,
+    constants: super::BTreeSet<*const super::Ident>,
     // A reference may be evaluated again while resolving a cycle.
     // Report argument errors after its missing callee on each visit.
     pub(super) argument_errors: super::BTreeMap<(*const Expr, Option<token::Pos>), Vec<String>>,
@@ -34,65 +35,79 @@ pub(super) fn check(
 ) -> Checks {
     let mut checks = Checks::default();
     let mut delayed = Vec::new();
-    for file in &pkg.files {
-        let mut c = Checker {
-            e,
-            pkg,
-            file,
-            dots: file.dot_imports(e),
-            checks: &mut checks,
-            names,
-            bounds: Rc::default(),
-            errors,
-            delayed: &mut delayed,
-            iota: None,
-            in_argument: false,
-            inherited: None,
-        };
-        for decl in &file.ast.decls {
-            match decl {
-                Decl::Gen { tok, specs, .. } => {
-                    let mut last = (None, &[][..]);
-                    for (i, spec) in specs.iter().enumerate() {
-                        c.iota = (*tok == Token::Const).then_some(i);
-                        if let Spec::Value {
-                            names, typ, values, ..
-                        } = spec
-                        {
-                            if *tok != Token::Const || typ.is_some() || !values.is_empty() {
-                                last = (typ.as_ref(), values.as_slice());
+    // go/types checks type declarations first. A bound can require a
+    // package constant before its declaration is visited in source order.
+    for types in [true, false] {
+        for file in &pkg.files {
+            let mut c = Checker {
+                e,
+                pkg,
+                file,
+                dots: file.dot_imports(e),
+                checks: &mut checks,
+                names,
+                bounds: Rc::default(),
+                errors,
+                delayed: &mut delayed,
+                iota: None,
+                in_argument: false,
+                inherited: None,
+            };
+            for decl in &file.ast.decls {
+                if matches!(
+                    decl,
+                    Decl::Gen {
+                        tok: Token::Type,
+                        ..
+                    }
+                ) != types
+                {
+                    continue;
+                }
+                match decl {
+                    Decl::Gen { tok, specs, .. } => {
+                        let mut last = (None, &[][..]);
+                        for (i, spec) in specs.iter().enumerate() {
+                            c.iota = (*tok == Token::Const).then_some(i);
+                            if let Spec::Value {
+                                names, typ, values, ..
+                            } = spec
+                            {
+                                if *tok != Token::Const || typ.is_some() || !values.is_empty() {
+                                    last = (typ.as_ref(), values.as_slice());
+                                }
+                                c.declaration(names, last.0, last.1, *tok);
+                            } else {
+                                c.spec(spec);
                             }
-                            c.declaration(names, last.0, last.1, *tok);
-                        } else {
-                            c.spec(spec);
+                        }
+                        c.iota = None;
+                    }
+                    Decl::Func {
+                        recv,
+                        name,
+                        typ,
+                        body,
+                        ..
+                    } => {
+                        c.bounds = Rc::default();
+                        if let Some(recv) = recv
+                            && let Some(t) = recv.list.first().and_then(|f| f.typ.as_ref())
+                        {
+                            c.receiver(t);
+                        }
+                        c.parameters(typ.type_params.as_ref());
+                        c.signature(typ);
+                        // go/types.funcDecl checks the declaration's own type
+                        // parameters, even when function bodies are ignored.
+                        if body.is_none()
+                            && typ.type_params.as_ref().is_some_and(|p| p.num_fields() > 0)
+                        {
+                            c.error(name.pos(), "generic function is missing function body");
                         }
                     }
-                    c.iota = None;
+                    Decl::Bad { .. } => {}
                 }
-                Decl::Func {
-                    recv,
-                    name,
-                    typ,
-                    body,
-                    ..
-                } => {
-                    c.bounds = Rc::default();
-                    if let Some(recv) = recv
-                        && let Some(t) = recv.list.first().and_then(|f| f.typ.as_ref())
-                    {
-                        c.receiver(t);
-                    }
-                    c.parameters(typ.type_params.as_ref());
-                    c.signature(typ);
-                    // go/types.funcDecl checks the declaration's own type
-                    // parameters, even when function bodies are ignored.
-                    if body.is_none()
-                        && typ.type_params.as_ref().is_some_and(|p| p.num_fields() > 0)
-                    {
-                        c.error(name.pos(), "generic function is missing function body");
-                    }
-                }
-                Decl::Bad { .. } => {}
             }
         }
     }
@@ -320,6 +335,49 @@ impl<'a> Checker<'a, '_> {
         self.checks.invalid.contains(&key)
     }
 
+    fn constant_dependency(&mut self, name: &str) {
+        if self.bounds.contains_key(name) || !self.names.contains_key(name) {
+            return;
+        }
+        let Some(binding) = self.pkg.value_decl(name) else {
+            return;
+        };
+        if binding.token != Token::Const
+            || self
+                .checks
+                .constants
+                .contains(&std::ptr::from_ref(binding.name))
+        {
+            return;
+        }
+        let Some(init) = binding.initializer else {
+            return;
+        };
+        let mut errors = Vec::new();
+        let mut checker = Checker {
+            file: binding.file,
+            dots: binding.file.dot_imports(self.e),
+            iota: Some(binding.index),
+            inherited: None,
+            bounds: Rc::default(),
+            checks: self.checks,
+            delayed: self.delayed,
+            errors: &mut errors,
+            ..*self
+        };
+        stacker::maybe_grow(256 * 1024, 4 * 1024 * 1024, || {
+            checker.declaration(
+                std::slice::from_ref(binding.name),
+                binding.typ,
+                std::slice::from_ref(init),
+                Token::Const,
+            );
+        });
+        for msg in errors {
+            self.defer(constraints::Check::Error(msg));
+        }
+    }
+
     fn declaration(
         &mut self,
         names: &'a [super::Ident],
@@ -328,6 +386,19 @@ impl<'a> Checker<'a, '_> {
         tok: Token,
     ) {
         use constraints::Check;
+        // A declared type can itself contain a reference to this constant.
+        // Mark the names before walking either the type or the initializer.
+        let mut checked = Vec::new();
+        if tok == Token::Const {
+            for (i, name) in names.iter().enumerate() {
+                if !self.checks.constants.insert(std::ptr::from_ref(name)) {
+                    checked.push(i);
+                }
+            }
+            if checked.len() == names.len() {
+                return;
+            }
+        }
         self.bounds = Rc::default();
         let before_type = self.errors.len();
         if let Some(t) = typ {
@@ -357,6 +428,9 @@ impl<'a> Checker<'a, '_> {
         };
         for (i, value) in values.iter().enumerate() {
             let Some(name) = names.get(i) else { break };
+            if checked.contains(&i) {
+                continue;
+            }
             self.inherited = (value.pos() < name.pos()).then(|| name.pos());
             let start = self.delayed.len();
             let before = self.errors.len();
@@ -859,6 +933,7 @@ impl<'a> Checker<'a, '_> {
                 {
                     self.checks.invalid.insert(std::ptr::from_ref(expr));
                 }
+                Expr::Ident(id) if self.in_argument => self.constant_dependency(&id.name),
                 Expr::CompositeLit { typ, elts, .. } => {
                     if let Some(t) = typ {
                         self.composite_type(t);

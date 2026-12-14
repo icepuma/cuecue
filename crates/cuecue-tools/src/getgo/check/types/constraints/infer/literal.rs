@@ -11,7 +11,21 @@ impl<'ctx> Context<'ctx> {
         }
         match self.bound_constant(Bound::Array, length) {
             Ok(Some(_)) => {}
-            Err(msg) => self.errors.push(msg),
+            Err(err) => {
+                self.errors.extend(err.diagnostic);
+                if err.unknown
+                    && let Ok(Some(arg)) = self.single_operand(length, "value")
+                {
+                    let source = self.file.operand_text(length);
+                    let desc = assign::constant(&source, "unknown", arg.untyped, &arg.ty);
+                    let message = if arg.ty.all_integer() {
+                        format!("invalid array length {desc}")
+                    } else {
+                        format!("array length {desc} must be integer")
+                    };
+                    self.error(length.pos(), message);
+                }
+            }
             Ok(None) => {
                 if let Expr::Ident(n) = length {
                     self.error(n.pos(), format!("invalid array length {}", n.name));

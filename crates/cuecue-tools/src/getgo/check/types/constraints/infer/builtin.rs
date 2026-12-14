@@ -34,11 +34,11 @@ impl Context<'_> {
         if let [arg] = args.as_slice()
             && name != "Offsetof"
             && matches!(arg.unparen(), Expr::Binary { .. } | Expr::Unary { .. })
-            && let Err(msg) =
+            && let Err(err) =
                 self.e
                     .is_constant(self.pkg, self.iota, self.inherited, self.file, arg)
         {
-            self.errors.push(msg);
+            self.errors.extend(err.diagnostic);
             return false;
         }
         let site = self.ty(call);

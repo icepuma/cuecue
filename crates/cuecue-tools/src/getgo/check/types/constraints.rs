@@ -1,7 +1,7 @@
 //! Go type sets. A union adds alternatives. An interface intersects
 //! its embedded sets and collects their method requirements.
 mod infer;
-use crate::getgo::render::Bound;
+use crate::getgo::render::{Bound, ConstantError};
 mod methods;
 mod union;
 use super::{Checker, Expr, Extractor, FieldList, File, Package, Spec, Token, application, token};
@@ -1102,7 +1102,7 @@ impl Pending<'_> {
 }
 
 impl<'a> Context<'a> {
-    fn bound_constant(&self, bound: Bound, x: &Expr) -> Result<Option<u64>, String> {
+    fn bound_constant(&self, bound: Bound, x: &Expr) -> Result<Option<u64>, ConstantError> {
         self.e
             .bound_constant(bound, &self.ty(x), self.iota, self.inherited, x)
     }
