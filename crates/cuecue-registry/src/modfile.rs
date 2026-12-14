@@ -271,21 +271,13 @@ impl ModFile {
         // The main module is always the default for its own major version.
         let mut defaults = std::collections::BTreeSet::from([main_path.to_owned()]);
         for (m, dep) in &self.deps {
-            let v = Version::new(m, &dep.version).map_err(|e| {
-                format!(
-                    "cannot make version from module {m:?}, version {:?}: {e}",
-                    dep.version
-                )
-            })?;
-            if strict && v.path() != m {
-                return Err(format!("no major version in {m:?}"));
-            }
-            if dep.default && !defaults.insert(v.base_path().to_owned()) {
-                return Err(format!(
-                    "multiple default major versions found for {}",
-                    v.base_path()
-                ));
-            }
+            cuecue_syntax::module_path::check_dependency(
+                m,
+                &dep.version,
+                dep.default,
+                strict,
+                &mut defaults,
+            )?;
         }
         cuecue_syntax::module_path::check_main_version(main_path, main_major)
     }
@@ -654,6 +646,48 @@ custom: "x.com": {a: [1, "b"], n: -2}
             "foo.com/baz@v1.2.0"
         );
         assert!(mf.module_for_import("foo.com/baz").is_none());
+    }
+
+    #[test]
+    fn loose_dependency_versions() {
+        let header = "module: \"example.com/main\"\nlanguage: version: \"v0.18.0\"\ndeps: ";
+        let mf = p(&format!(r#"{header}"example.org": v: "v1.2.3""#)).unwrap();
+        assert_eq!(mf.dep_versions()[0].path(), "example.org@v1");
+        for (dep, reason) in [
+            (
+                r#""example.org": v: "bad""#,
+                r#"cannot make version from module "example.org", version "bad": version "bad" (of module "example.org") is not well formed"#,
+            ),
+            (
+                r#""example.org": v: "v1""#,
+                r#"cannot make version from module "example.org", version "v1": version "v1" (of module "example.org") is not canonical"#,
+            ),
+            (
+                r#""bad": v: "v1.0.0""#,
+                r#"cannot make version from module "bad", version "v1.0.0": malformed module path "bad@v1": missing dot in first path element"#,
+            ),
+            (
+                r#""example.org@v1": v: "v2.0.0""#,
+                r#"cannot make version from module "example.org@v1", version "v2.0.0": mismatched major version suffix in "example.org@v1" (version v2.0.0)"#,
+            ),
+            (
+                r#""example.org@v1": v: "none""#,
+                r#"cannot make version from module "example.org@v1", version "none": example.org@v1@none: invalid version: not a semantic version"#,
+            ),
+            (
+                r#""example.com/main": {v:"v1.0.0",default:true}"#,
+                "multiple default major versions found for example.com/main",
+            ),
+            (
+                r#"{"example.org@v1": {v:"v1.0.0",default:true}, "example.org@v2": {v:"v2.0.0",default:true}}"#,
+                "multiple default major versions found for example.org",
+            ),
+        ] {
+            assert_eq!(
+                p(&format!("{header}{dep}")).unwrap_err().to_string(),
+                format!("invalid module file cue.mod/module.cue: {reason}")
+            );
+        }
     }
 
     #[test]

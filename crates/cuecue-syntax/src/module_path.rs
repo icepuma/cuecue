@@ -43,6 +43,125 @@ pub fn check_main_version(path: &str, major: &str) -> Result<(), String> {
         .map_err(|e| format!("malformed module path {}: {e}", go_quote(&qualified)))
 }
 
+/// Keep path and version failures distinct for the registry's typed errors.
+#[derive(Debug)]
+pub enum VersionError {
+    Resolve(String),
+    Path {
+        path: String,
+        reason: String,
+    },
+    InvalidVersion {
+        path: String,
+        version: String,
+        reason: String,
+    },
+}
+
+impl std::fmt::Display for VersionError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Resolve(message) => f.write_str(message),
+            Self::Path { path, reason } => {
+                write!(f, "malformed module path {}: {reason}", go_quote(path))
+            }
+            Self::InvalidVersion {
+                path,
+                version,
+                reason,
+            } => write!(f, "{path}@{version}: invalid version: {reason}"),
+        }
+    }
+}
+
+/// Go's `module.NewVersion`. Infer the major suffix from a concrete version,
+/// or require an explicit suffix when the caller provides only the path.
+pub fn version_path(path: &str, version: &str) -> Result<String, VersionError> {
+    use VersionError::Resolve;
+    let (base, suffix, qualified) = split_path_version(path);
+    let mut full = path.to_owned();
+    if path == "local" {
+        if !version.is_empty() {
+            return Err(Resolve("module 'local' cannot have version".into()));
+        }
+    } else if version.is_empty() || version == "none" {
+        if !qualified {
+            return Err(Resolve(format!(
+                "path {} has no major version",
+                go_quote(path)
+            )));
+        }
+        if base == "local" {
+            return Err(Resolve("module 'local' cannot have version".into()));
+        }
+    } else {
+        if !semver::is_valid(version) {
+            return Err(Resolve(format!(
+                "version {} (of module {}) is not well formed",
+                go_quote(version),
+                go_quote(path)
+            )));
+        }
+        if semver::canonical(version) != version {
+            return Err(Resolve(format!(
+                "version {} (of module {}) is not canonical",
+                go_quote(version),
+                go_quote(path)
+            )));
+        }
+        let major = semver::major(version);
+        if qualified && suffix != major {
+            return Err(Resolve(format!(
+                "mismatched major version suffix in {} (version {version})",
+                go_quote(path)
+            )));
+        }
+        if !qualified {
+            full.push('@');
+            full.push_str(major);
+        }
+    }
+    if let Err(reason) = check_path(&full) {
+        return Err(VersionError::Path { path: full, reason });
+    }
+    // "none" requires an explicit path like an empty version, but is still
+    // subject to module.Check after validating that path.
+    if version == "none" {
+        return Err(VersionError::InvalidVersion {
+            path: full,
+            version: version.to_owned(),
+            reason: "not a semantic version".into(),
+        });
+    }
+    Ok(full)
+}
+
+/// Check one dependency after schema validation. Seed `defaults` with the
+/// main module's base path, which already has a default major version.
+pub fn check_dependency(
+    path: &str,
+    version: &str,
+    default: bool,
+    strict: bool,
+    defaults: &mut std::collections::BTreeSet<String>,
+) -> Result<(), String> {
+    let full = version_path(path, version).map_err(|e| {
+        format!(
+            "cannot make version from module {}, version {}: {e}",
+            go_quote(path),
+            go_quote(version)
+        )
+    })?;
+    if strict && full != path {
+        return Err(format!("no major version in {}", go_quote(path)));
+    }
+    let base = split_path_version(&full).0;
+    if default && !defaults.insert(base.to_owned()) {
+        return Err(format!("multiple default major versions found for {base}"));
+    }
+    Ok(())
+}
+
 /// `module.CheckPath`: a module path, optionally with a major version.
 pub fn check_path(mpath: &str) -> Result<(), String> {
     if mpath == "local" {

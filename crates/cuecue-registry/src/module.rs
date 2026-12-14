@@ -21,48 +21,18 @@ pub struct Version {
 impl Version {
     /// `NewVersion`: `path` may omit the major version when `version` is concrete.
     pub fn new(path: &str, version: &str) -> Result<Self> {
-        let mut path = path.to_owned();
-        if path == "local" {
-            if !version.is_empty() {
-                return Err(Error::Resolve("module 'local' cannot have version".into()));
-            }
-        } else if version.is_empty() || version == "none" {
-            let (base, _, ok) = split_path_version(&path);
-            if !ok {
-                return Err(Error::Resolve(format!(
-                    "path {path:?} has no major version"
-                )));
-            }
-            if base == "local" {
-                return Err(Error::Resolve("module 'local' cannot have version".into()));
-            }
-        } else {
-            if !semver::is_valid(version) {
-                return Err(Error::Resolve(format!(
-                    "version {version:?} (of module {path:?}) is not well formed"
-                )));
-            }
-            if semver::canonical(version) != version {
-                return Err(Error::Resolve(format!(
-                    "version {version:?} (of module {path:?}) is not canonical"
-                )));
-            }
-            let maj = semver::major(version);
-            match split_path_version(&path) {
-                (_, vmaj, true) if vmaj != maj => {
-                    return Err(Error::Resolve(format!(
-                        "mismatched major version suffix in {path:?} (version {version})"
-                    )));
-                }
-                (_, _, true) => {}
-                _ => path = format!("{path}@{maj}"),
-            }
-        }
-        if version.is_empty() {
-            check_path(&path)?;
-        } else {
-            check(&path, version)?;
-        }
+        use module_path::VersionError;
+        let path = module_path::version_path(path, version).map_err(|err| match err {
+            VersionError::Resolve(message) => Error::Resolve(message),
+            VersionError::Path { path, reason } => Error::InvalidPath {
+                kind: "module",
+                path,
+                reason,
+            },
+            VersionError::InvalidVersion {
+                version, reason, ..
+            } => Error::InvalidVersion { version, reason },
+        })?;
         Ok(Version {
             path,
             version: version.to_owned(),
@@ -227,23 +197,6 @@ fn invalid_version(version: &str, reason: impl Into<String>) -> Error {
         version: version.to_owned(),
         reason: reason.into(),
     }
-}
-
-/// `module.Check`: a module path with major version, plus a matching version.
-pub(crate) fn check(path: &str, version: &str) -> Result<()> {
-    check_path(path)?;
-    if !semver::is_valid(version) {
-        return Err(invalid_version(version, "not a semantic version"));
-    }
-    let (_, path_major, _) = split_path_version(path);
-    let m = semver::major(version);
-    if m != path_major {
-        return Err(invalid_version(
-            version,
-            format!("should be {path_major}, not {m}"),
-        ));
-    }
-    Ok(())
 }
 
 /// `module.CheckPath`: a module path, optionally with a major version.
