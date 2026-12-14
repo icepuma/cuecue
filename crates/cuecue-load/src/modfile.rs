@@ -1,5 +1,5 @@
-//! The parts of `cue.mod/module.cue` the loader needs: the module path and language version.
-//! Full module-file handling (dependencies, validation for publishing) is `cuecue-registry`'s.
+//! Module paths, language versions and dependency versions from `cue.mod/module.cue`.
+//! `cuecue-registry` handles dependency resolution and validation for publishing.
 
 use cuecue_syntax::literal::unquote;
 use cuecue_syntax::module_path;
@@ -11,6 +11,8 @@ use crate::form::{self, Form};
 
 /// The language version of the pinned `cue`.
 pub const LATEST_LANGUAGE_VERSION: &str = cuecue_syntax::version::LATEST;
+
+type DependencyVersions = std::collections::BTreeMap<String, String>;
 
 /// A module: its root directory and what `cue.mod/module.cue` declares.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -29,12 +31,20 @@ pub struct Module {
     pub language_version: Option<String>,
     /// An explicitly empty dependency map differs from an omitted one.
     pub declares_deps: bool,
+    dependencies: DependencyVersions,
 }
 
 impl Module {
     /// The module path without its major version suffix.
     pub fn path_unversioned(&self) -> &str {
         module_path::split_path_version(&self.path).0
+    }
+
+    /// The minimum version declared under this exact key in `deps`.
+    /// Include the major suffix if the key has one. A dependency without a
+    /// version returns an empty string. An absent key returns `None`.
+    pub fn dependency(&self, path: &str) -> Option<&str> {
+        self.dependencies.get(path).map(String::as_str)
     }
 
     /// Check a module file or its local overlay for a top-level `deps` field.
@@ -91,12 +101,13 @@ pub(crate) fn parse_module(
     if let Some(err) = LoadError::join(errors) {
         return Err(err);
     }
-    let (path, version) = schema::read(src, ast, &file, display)?;
+    let (path, version, dependencies) = schema::read(src, ast, &file, display)?;
     Ok(Module {
         root: root.to_owned(),
         display_root: None,
         resolved_module: None,
         declares_deps: Module::has_deps_field(ast, src),
+        dependencies,
         path,
         language_version: Some(version),
     })
@@ -139,6 +150,27 @@ mod tests {
             let msg = err(&format!(r#"module: "a.b", language: version: "{v}""#));
             assert!(msg.contains(expected), "{msg}");
         }
+    }
+
+    #[test]
+    fn declared_dependency_versions() {
+        let src = r#"
+            module: "example.org/app"
+            language: version: "v0.18.0"
+            deps: "example.org/lib@v1": v: "v1.2.3"
+            deps: {
+                "example.org/lib@v2": {v: "v2.0.0-beta.1", default: true}
+                "example.org/tool": v: "v0.4.0"
+                "example.org/local@v0": {replaceWith: "./local"}
+            }
+        "#;
+        let m = parse_module("", src, "m", "").unwrap();
+        assert_eq!(m.dependency("example.org/lib@v1"), Some("v1.2.3"));
+        assert_eq!(m.dependency("example.org/lib@v2"), Some("v2.0.0-beta.1"));
+        assert_eq!(m.dependency("example.org/lib"), None);
+        assert_eq!(m.dependency("example.org/tool"), Some("v0.4.0"));
+        assert_eq!(m.dependency("example.org/local@v0"), Some(""));
+        assert_eq!(m.dependency("example.org/absent"), None);
     }
 
     #[test]

@@ -1,5 +1,6 @@
 //! Validate module data with the schema from CUE v0.18.0, mod/modfile/schema.cue.
 //! Keep the upstream file intact so diagnostics name the same lines as Go CUE.
+use super::DependencyVersions;
 use crate::error::{ErrorKind, ErrorPos, LoadError};
 use cuecue_eval::{
     Bottom, ErrCode, Exported, Kind, Pos, Runtime, SourceFile, VertexId, builtin::Registry,
@@ -166,15 +167,16 @@ fn language(rt: &mut Runtime, data: VertexId, file: &ModuleSource) -> Result<Str
 
 const DECODE: &str = "internal error: cannot decode into modFile struct";
 
-fn check_dependencies(
+fn read_dependencies(
     rt: &mut Runtime,
     data: VertexId,
     file: &ModuleSource,
     base: &str,
     display: &str,
-) -> Result<(), LoadError> {
+) -> Result<DependencyVersions, LoadError> {
+    let mut versions = DependencyVersions::new();
     let Some(deps) = rt.lookup_path(data, &["deps"]) else {
-        return Ok(());
+        return Ok(versions);
     };
     let mut defaults = std::collections::BTreeSet::from([base.to_owned()]);
     let mut fields = rt.fields(deps);
@@ -200,8 +202,9 @@ fn check_dependencies(
             &mut defaults,
         )
         .map_err(|reason| LoadError::new(format!("invalid module file {display}: {reason}")))?;
+        versions.insert(field.name, version);
     }
-    Ok(())
+    Ok(versions)
 }
 
 // Go decodes required fields after validation. If a value is absent, its
@@ -265,7 +268,7 @@ pub(super) fn read(
     ast: &Ast,
     file: &ModuleSource,
     display: &str,
-) -> Result<(String, String), LoadError> {
+) -> Result<(String, String, DependencyVersions), LoadError> {
     let mut rt = Runtime::new(Registry::with_core());
     let data = compile(&mut rt, &file.path, 0, src, ast)?;
     validate(&mut rt, data, &[file], true)?;
@@ -298,7 +301,7 @@ pub(super) fn read(
             "language version {version} is not canonical"
         )));
     }
-    check_dependencies(&mut rt, data, file, main_path, display)?;
+    let dependencies = read_dependencies(&mut rt, data, file, main_path, display)?;
     module_path::check_main_version(main_path, major).map_err(invalid)?;
-    Ok((path, version))
+    Ok((path, version, dependencies))
 }
