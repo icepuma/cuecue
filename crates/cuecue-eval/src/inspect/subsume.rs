@@ -246,7 +246,9 @@ impl Runtime {
             return false;
         }
         let extra = &ys[xs.len()..];
-        let closed = s.options.final_data || self.list_closed(b, s.options.defaults());
+        let closed = s.options.final_data
+            || self.eng.store.v(b).evaluated_data()
+            || self.list_closed(b, s.options.defaults());
         if closed && extra.is_empty() {
             return true;
         }
@@ -295,7 +297,7 @@ impl Runtime {
                         // A regular field of `x` that `y` does not have.
                         return false;
                     }
-                    if s.options.final_data {
+                    if s.options.final_data || self.eng.store.v(y).evaluated_data() {
                         continue;
                     }
                     // Go: a field `y` does not accept is bottom there, so subsumed
@@ -340,12 +342,13 @@ impl Runtime {
 
     /// Go's `subsumer.patterns`: the pattern constraints of `x` against those of `y`.
     fn patterns_subsume(&mut self, x: VertexId, y: VertexId, x_closed: bool, s: &mut Sub) -> bool {
+        let final_data = s.options.final_data || self.eng.store.v(y).evaluated_data();
         let (px, py) = (self.patterns(x), self.patterns(y));
         if py.is_empty() {
             // Any field `x`'s patterns allow is bottom in a closed `y`.
-            return px.is_empty() || s.options.final_data || self.closed_struct(y);
+            return px.is_empty() || final_data || self.closed_struct(y);
         }
-        if px.len() > py.len() || (px.len() < py.len() && x_closed) {
+        if px.len() > py.len() || (px.len() < py.len() && x_closed && !final_data) {
             s.inexact = true;
             return false;
         }

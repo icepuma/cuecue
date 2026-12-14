@@ -370,6 +370,8 @@ impl Validation {
 /// Additional state for expanded vertices.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Extra {
+    /// Value.Eval treats this vertex, but not its children, as data.
+    pub evaluated_data: bool,
     pub checks: Option<Box<Validation>>,
     /// The product whose scalar read depends on this disjunction's default.
     pub default_attempt: Option<VertexId>,
@@ -541,6 +543,10 @@ pub(crate) struct Vertex {
 }
 
 impl Vertex {
+    pub(crate) fn evaluated_data(&self) -> bool {
+        self.extra.as_ref().is_some_and(|e| e.evaluated_data)
+    }
+
     pub(crate) fn new(label: Label, parent: Option<VertexId>) -> Vertex {
         Vertex {
             label,

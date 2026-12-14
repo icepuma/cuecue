@@ -651,6 +651,9 @@ impl Runtime {
 
     /// If `v` is declared by exactly one reference (`x: #A`, `x: pkg.#B`), where it points.
     pub fn reference(&mut self, v: VertexId) -> Option<Reference> {
+        if self.eng.store.v(v).evaluated_data() {
+            return None;
+        }
         let cs = self.eng.store.v(v).conjuncts.clone();
         let [c] = cs.as_slice() else { return None };
         let ConjExpr::Expr(mut e) = c.expr else {

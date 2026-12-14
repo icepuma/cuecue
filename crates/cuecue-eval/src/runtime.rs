@@ -424,12 +424,33 @@ impl Runtime {
         Ok(x)
     }
 
+    /// Go CUE's `Value.Eval` resolves a reference and marks only its root as data.
+    pub fn eval(&mut self, v: VertexId) -> VertexId {
+        self.eng.finalize(v);
+        let w = self.eng.store.deref(v);
+        let mut data = self.eng.store.v(w).clone();
+        data.extra().evaluated_data = true;
+        self.eng.store.push_vertex(data)
+    }
+
+    fn operands(&mut self, v: VertexId) -> Vec<crate::store::Conjunct> {
+        let x = self.eng.store.v(v);
+        if !x.evaluated_data() {
+            return x.conjuncts.clone();
+        }
+        vec![crate::store::Conjunct {
+            expr: crate::store::ConjExpr::value(crate::value::Value::Vertex(v)),
+            env: self.eng.root_env(),
+            close: crate::store::CloseCtx::default(),
+        }]
+    }
+
     /// A new value: the unification of `values` (like `a & b`, conjuncts are shared).
     pub fn unify(&mut self, values: &[VertexId]) -> VertexId {
         let x = self.eng.store.new_vertex(Label::index(0), None);
         self.eng.store.vm(x).arc_type = crate::ir::ArcType::Member;
         for &v in values {
-            let cs = self.eng.store.v(v).conjuncts.clone();
+            let cs = self.operands(v);
             self.eng.store.vm(x).conjuncts.extend(cs);
         }
         x
@@ -445,7 +466,7 @@ impl Runtime {
         let x = self.eng.store.new_vertex(label, parent);
         self.eng.store.vm(x).arc_type = crate::ir::ArcType::Member;
         for u in [v, w] {
-            let cs = self.eng.store.v(u).conjuncts.clone();
+            let cs = self.operands(u);
             self.eng.store.vm(x).conjuncts.extend(cs);
         }
         x
@@ -458,7 +479,7 @@ impl Runtime {
         self.eng.store.vm(x).arc_type = crate::ir::ArcType::Member;
         let scopes = self.eng.groups.open_pair();
         for (u, scope) in [v, w].into_iter().zip(scopes) {
-            let mut cs = self.eng.store.v(u).conjuncts.clone();
+            let mut cs = self.operands(u);
             for c in &mut cs {
                 if self.eng.groups.is_embedding(c.close.group) {
                     c.close.group = self.eng.groups.nest(c.close.group, scope);

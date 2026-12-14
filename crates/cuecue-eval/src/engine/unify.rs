@@ -2207,7 +2207,7 @@ impl Engine {
         {
             self.stat_alloc(w);
         }
-        if self.store.v(w).conjuncts.is_empty() {
+        if self.store.v(w).conjuncts.is_empty() || self.store.v(w).evaluated_data() {
             self.add_computed(ctx, w, close);
             return;
         }
@@ -2415,7 +2415,7 @@ impl Engine {
                     });
                     return;
                 }
-                if self.store.v(w).conjuncts.is_empty() {
+                if self.store.v(w).conjuncts.is_empty() || self.store.v(w).evaluated_data() {
                     // A data struct contributes only its fields (Go's insertValueConjunct).
                     if !self.store.v(w).is_struct {
                         ctx.update_cyclic_status(close);
@@ -2472,6 +2472,7 @@ impl Engine {
     pub(super) fn add_computed(&mut self, ctx: &mut NodeCtx, w: VertexId, close: CloseCtx) {
         let v = ctx.v;
         let mut wx = self.store.v(w).clone();
+        let data = wx.evaluated_data();
         if let Some(e) = wx.err {
             self.add_err(v, e);
         }
@@ -2535,6 +2536,9 @@ impl Engine {
         }
         for a in wx.arcs {
             let ax = self.store.v(a);
+            if data && ax.arc_type != crate::ir::ArcType::Member {
+                continue;
+            }
             let (label, at) = (ax.label, ax.arc_type);
             let cc = self.child_ctx(close, label, u32::MAX);
             self.insert_field(

@@ -166,6 +166,9 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 - [x] Check `Value.Subsume` results for 96 operand pairs under all eight
       combinations of Raw, Schema and Final. Include the OpenLists experiment.
       Check five recursive lists with and without default selection.
+- [x] Add `Context::eval` for Go CUE's `Value.Eval`. Compare unification
+      in both directions for nine pairs, including nested constraints.
+      Check raw subsumption before and after evaluation for eight pairs.
 - [x] Support `Value.Null` with `Context::value_null`. Compare its diagnostics
       and `is_null` with Go for 12 inputs, including defaults and conflicts.
 - [x] Support `Value.Len` on lists, strings and bytes. Open lists return

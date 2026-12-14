@@ -128,6 +128,9 @@ impl Runtime {
     /// conjuncts is `And` of them. Operands are detached values: their references resolve
     /// where `v`'s did, so [`Runtime::reference`] works on them.
     pub fn expr(&mut self, v: VertexId) -> (Op, Vec<VertexId>) {
+        if self.eng.store.v(v).evaluated_data() {
+            return self.eval_expr(v);
+        }
         let cs = self.eng.store.v(v).conjuncts.clone();
         let start = self.eng.store.vertices.len();
         let (op, xs) = match cs.as_slice() {

@@ -225,6 +225,12 @@ impl Context {
         self.rt.is_closed(v.0)
     }
 
+    /// Resolve `v` as data for unification, keeping constraints on nested values.
+    /// This is Go CUE's `Value.Eval`. The original value is unchanged.
+    pub fn eval(&mut self, v: Value) -> Value {
+        Value(self.rt.eval(v.0), v.1)
+    }
+
     /// Where `v` points if it is declared by exactly one reference (`x: #A`).
     pub fn reference(&mut self, v: Value) -> Option<Reference> {
         self.rt.reference(v.0)
