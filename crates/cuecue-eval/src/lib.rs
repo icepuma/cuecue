@@ -42,7 +42,7 @@ pub use cuecue_num::Int;
 pub use engine::{Engine, Limits, grow_stack};
 pub use error::{Bottom, ErrCode, sanitize};
 pub use export::{ExportError, Exported};
-pub use inspect::trim::{Conjunct, ConjunctInfo, Src, SrcKind};
+pub use inspect::trim::{Conjunct, ConjunctInfo, Src, SrcKind, ValueSource};
 pub use inspect::{
     Attr, Clause, Constraint, Decl, Dependency, DependencyVisitor, Disjunction, Elem, Expr,
     FieldInfo, Hoisted, LinkTarget, Literal, Op, PatternLabel, PivotSession, Reference,

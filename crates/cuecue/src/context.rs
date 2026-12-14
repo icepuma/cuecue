@@ -48,7 +48,13 @@ enum SourceMode<'a> {
     Cue(CompileOptions<'a>),
 }
 
+enum Syntax {
+    Package(PkgId, usize),
+    Direct(Box<cuecue_syntax::Ast>, String),
+}
+
 struct SrcFile {
+    syntax: Option<Syntax>,
     display: String,
     /// The file name positions sort by (Go's `token.Pos.Compare`): the loader's path of a
     /// loaded file, else `display`.
@@ -133,6 +139,7 @@ pub struct Context {
     parent_ids: HashMap<Value, std::num::NonZeroUsize>,
     pkgs: HashMap<ImportKey, PkgId>,
     instances: HashMap<PkgId, Arc<Instance>>,
+    pub(crate) ranges: HashMap<String, cuecue_syntax::Ast>,
     /// The import path each imported package was first written as, by package key.
     import_paths: HashMap<String, String>,
     anon: u32,
@@ -283,6 +290,7 @@ impl Context {
             parent_ids: HashMap::new(),
             pkgs: HashMap::new(),
             instances: HashMap::new(),
+            ranges: HashMap::new(),
             import_paths: HashMap::new(),
             anon: 0,
             dir: String::new(),
@@ -773,6 +781,24 @@ impl Context {
             .map_or_else(String::new, |f| f.key.clone())
     }
 
+    pub(crate) fn syntax_file(&self, file: u32) -> Option<(&str, &str, &cuecue_syntax::Ast)> {
+        let f = self.files.get(file as usize)?;
+        match f.syntax.as_ref()? {
+            Syntax::Package(id, i) => {
+                let input = self.instances.get(id)?.files.get(*i)?;
+                Some((&input.path, &input.src, &input.parsed.ast))
+            }
+            Syntax::Direct(ast, text) => Some((&f.key, text, ast)),
+        }
+    }
+
+    fn register_instance(&mut self, id: PkgId, base: usize, inst: Arc<Instance>) {
+        for i in 0..inst.files.len() {
+            self.files[base + i].syntax = Some(Syntax::Package(id, i));
+        }
+        self.instances.insert(id, inst);
+    }
+
     pub(crate) fn file_count(&self) -> usize {
         self.files.len()
     }
@@ -780,6 +806,7 @@ impl Context {
     /// Registers a file the loader read from `path`; returns its index.
     pub(crate) fn add_loaded_file(&mut self, path: &str, src: &str) -> usize {
         self.push_file(SrcFile {
+            syntax: None,
             key: path.to_owned(),
             loaded: true,
             display: self.display(path),
@@ -800,6 +827,7 @@ impl Context {
     /// Registers a source file for positions; returns its index.
     fn add_file(&mut self, display: String, src: &str, remap: Vec<(u32, u32)>) -> usize {
         self.push_file(SrcFile {
+            syntax: None,
             key: display.clone(),
             loaded: false,
             display,
@@ -836,6 +864,7 @@ impl Context {
         let fi = self.files.len();
         let f = &self.files[real];
         self.push_file(SrcFile {
+            syntax: None,
             display: f.display.clone(),
             key: f.key.clone(),
             loaded: f.loaded,
@@ -924,8 +953,12 @@ impl Context {
         let key = format!("data:{}", self.anon);
         let id = self.rt.declare_package(&key);
         let mut instance = None;
+        let mut direct = None;
         let (ast, scope) = match mode {
-            SourceMode::Data(scope) => (&parsed.ast, scope.unwrap_or(&key)),
+            SourceMode::Data(scope) => {
+                let data = direct.insert(Box::new(parsed.ast));
+                (&**data, scope.unwrap_or(&key))
+            }
             SourceMode::Cue(opts) => {
                 let scopes = self.scope_chain(opts.scope);
                 self.rt
@@ -964,7 +997,9 @@ impl Context {
             return Err(self.compile_errors(&errs));
         }
         if let Some(inst) = instance {
-            self.instances.insert(id, Arc::new(inst));
+            self.register_instance(id, fi, Arc::new(inst));
+        } else if let Some(ast) = direct {
+            self.files[fi].syntax = Some(Syntax::Direct(ast, text.to_owned()));
         }
         Ok(Value::new(self.rt.root(id)))
     }
@@ -1035,10 +1070,12 @@ impl Context {
             ast: &p.ast,
             src: expr,
         };
-        self.rt
+        let value = self
+            .rt
             .scoped_expression(&scopes, source, infer_imports)
-            .map(Value::new)
-            .map_err(|errs| self.compile_errors(&errs))
+            .map_err(|errs| self.compile_errors(&errs))?;
+        self.files[fi].syntax = Some(Syntax::Direct(Box::new(p.ast), expr.to_owned()));
+        Ok(Value::new(value))
     }
 
     /// Compile an expression at the longest existing prefix of the path,
@@ -1530,6 +1567,7 @@ impl Context {
                 None => (f.src.as_str(), Vec::new()),
             };
             self.push_file(SrcFile {
+                syntax: None,
                 display: self.display(&f.path),
                 key: f.path.clone(),
                 loaded: true,
@@ -1568,7 +1606,10 @@ impl Context {
         if !errs.is_empty() {
             return Err(self.compile_errors(&errs));
         }
-        self.instances.insert(id, inst);
+        self.register_instance(id, base as usize, inst);
+        for (_, _, _, file, input, text) in parsed {
+            self.files[file as usize].syntax = Some(Syntax::Direct(Box::new(input.ast), text));
+        }
         Ok(id)
     }
 

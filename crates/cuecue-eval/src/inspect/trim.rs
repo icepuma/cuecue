@@ -13,6 +13,10 @@ use crate::store::{ConjExpr, Conjunct as Conj, EnvId, Status, VertexId};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum SrcKind {
+    /// A complete file, starting at its first declaration or package clause.
+    File,
+    /// A scalar selected by evaluation. Its syntax is in the original file.
+    Scalar,
     /// A field, pattern constraint or dynamic field: the offset of its label.
     Field,
     /// A `let` declaration of a struct: the offset of `let`.
@@ -44,6 +48,14 @@ pub struct Src {
     pub file: u32,
     pub offset: u32,
     pub kind: SrcKind,
+}
+
+/// Syntax of a value. A predeclared range has a synthetic expression without a file.
+#[derive(Clone, Debug)]
+pub enum ValueSource {
+    Syntax(Src),
+    Expression(u32, cuecue_syntax::ExprId),
+    BuiltinRange(String),
 }
 
 impl Src {
@@ -112,20 +124,21 @@ impl Runtime {
         Src::at(self.eng.prog.pos(e), self.src_kind(e))
     }
 
+    fn declaration_src(&self, e: ExprId) -> Option<Src> {
+        let prog = &self.eng.prog;
+        if let Some(&p) = prog.label_pos.get(&e) {
+            return Src::at(p, SrcKind::Field);
+        }
+        if let Some(i) = prog.lets.iter().position(|&x| x == e) {
+            return Src::at(*prog.let_pos.get(i)?, SrcKind::Let);
+        }
+        self.expr_src(e)
+    }
+
     fn conjunct_info(&self, owner: VertexId, c: &Conj) -> ConjunctInfo {
         let (field, expr, default_branches) = match c.expr {
             ConjExpr::Expr(e) => {
-                let prog = &self.eng.prog;
-                // The `let` whose expression `e` is.
-                let let_pos = || {
-                    let i = prog.lets.iter().position(|&x| x == e)?;
-                    prog.let_pos.get(i).copied()
-                };
-                let field = match (prog.label_pos.get(&e), let_pos()) {
-                    (Some(&p), _) => Src::at(p, SrcKind::Field),
-                    (None, Some(p)) => Src::at(p, SrcKind::Let),
-                    (None, None) => self.expr_src(e),
-                };
+                let field = self.declaration_src(e);
                 let defaults = match self.eng.prog.ir(e) {
                     Ir::Disjunction {
                         elems,
@@ -146,6 +159,52 @@ impl Runtime {
             expr,
             default_branches,
         }
+    }
+
+    /// Go's `Value.Source`. A single declaration belongs to the original
+    /// vertex, even when that declaration points to another field. For a
+    /// merge, only the evaluated value itself can supply a source.
+    pub fn value_source(&mut self, v: VertexId) -> Option<ValueSource> {
+        if self.is_zero(v) {
+            return None;
+        }
+        let w = self.resolved(v);
+        let prog = &self.eng.prog;
+        if let [c] = self.source_conjuncts(v)
+            && let ConjExpr::Expr(e) = c.expr
+        {
+            if prog.file_lits.contains(&e) {
+                return Src::at(prog.pos(e), SrcKind::File).map(ValueSource::Syntax);
+            }
+            if let Some(src) = self.declaration_src(e) {
+                if !matches!(src.kind, SrcKind::Field | SrcKind::Let) {
+                    if matches!(prog.ir(e), Ir::Builtin(_)) {
+                        return None;
+                    }
+                    if let Some(id) = prog.exprs[e.0 as usize].syntax {
+                        return Some(ValueSource::Expression(src.file, id));
+                    }
+                }
+                return Some(ValueSource::Syntax(src));
+            }
+            if let Some(name) = prog.ranges.get(&e) {
+                return crate::compile::builtin_range_source(name, " & ")
+                    .map(ValueSource::BuiltinRange);
+            }
+        }
+
+        let x = self.eng.store.v(w);
+        if x.err.is_some() || x.is_struct || x.is_list || x.is_disjunction {
+            return None;
+        }
+        let pos = if x.scalar.is_some() {
+            x.scalar_pos
+        } else {
+            *self.eng.value_pos(w).first()?
+        };
+        // A computed scalar can originate in a different file. Its position
+        // selects the original syntax even when the compiler folded the expression.
+        Src::at(pos, SrcKind::Scalar).map(ValueSource::Syntax)
     }
 
     /// The conjuncts of `v` as declared (Go's `Vertex.LeafConjuncts`), in order, after

@@ -376,6 +376,8 @@ pub(crate) enum Clause {
 pub(crate) struct Node {
     pub ir: Ir,
     pub pos: Pos,
+    /// Original expression in the file at `pos`. Nested operands can share a start offset.
+    pub syntax: Option<cuecue_syntax::ExprId>,
 }
 
 /// All compiled IR of a runtime.
@@ -480,7 +482,11 @@ pub(crate) struct FieldMeta {
 impl Program {
     pub(crate) fn add(&mut self, ir: Ir, pos: Pos) -> ExprId {
         let id = ExprId(u32::try_from(self.exprs.len()).unwrap_or(u32::MAX));
-        self.exprs.push(Node { ir, pos });
+        self.exprs.push(Node {
+            ir,
+            pos,
+            syntax: None,
+        });
         id
     }
 

@@ -22,7 +22,13 @@ impl Compiler<'_> {
 
     /// Nesting recurses here; it runs on a grown stack, as Go's goroutine stacks grow.
     pub(crate) fn expr(&mut self, e: AstExpr) -> ExprId {
-        crate::engine::grow_stack(|| self.expr_inner(e))
+        let id = crate::engine::grow_stack(|| self.expr_inner(e));
+        let node = &mut self.prog.exprs[id.0 as usize];
+        if node.pos.file == self.file {
+            // Parentheses compile to their inner expression.
+            node.syntax.get_or_insert(e);
+        }
+        id
     }
 
     fn expr_inner(&mut self, e: AstExpr) -> ExprId {
@@ -334,20 +340,7 @@ impl Compiler<'_> {
 
     /// A synthetic predeclared range has its own source (Go's `BuiltinRange.expr`).
     pub(super) fn range_source(&self, id: ExprId, separator: &str) -> Option<String> {
-        let (_, (lo, hi, kind)) = range(self.prog.ranges.get(&id)?)?;
-        let mut s = String::new();
-        if kind == Kind::INT {
-            s.push_str("__int");
-            s.push_str(separator);
-        }
-        s.push_str(">=");
-        s.push_str(lo?);
-        if let Some(hi) = hi {
-            s.push_str(separator);
-            s.push_str("<=");
-            s.push_str(hi);
-        }
-        Some(s)
+        builtin_range_source(self.prog.ranges.get(&id)?, separator)
     }
 
     pub(super) fn term_text(&self, src: AstExpr, id: ExprId) -> String {
@@ -437,6 +430,23 @@ impl Compiler<'_> {
         self.prog.ranges.insert(e, name);
         Some(e)
     }
+}
+
+pub(crate) fn builtin_range_source(name: &str, separator: &str) -> Option<String> {
+    let (_, (lo, hi, kind)) = range(name)?;
+    let mut s = String::new();
+    if kind == Kind::INT {
+        s.push_str("__int");
+        s.push_str(separator);
+    }
+    s.push_str(">=");
+    s.push_str(lo?);
+    if let Some(hi) = hi {
+        s.push_str(separator);
+        s.push_str("<=");
+        s.push_str(hi);
+    }
+    Some(s)
 }
 
 type Range = (Option<&'static str>, Option<&'static str>, Kind);

@@ -40,6 +40,7 @@ mod length;
 mod number;
 mod path;
 mod print;
+mod source;
 mod textproto;
 
 pub use args::{ArgOptions, Built, Selected};
@@ -65,3 +66,4 @@ pub use inspect::{ConjunctInfo, Disjunction, Field, FieldEntry, FieldOption, Pat
 pub use interpret::{Converted, Interpreter, Schema, detect};
 pub use path::{Path, parse_path};
 pub use print::{DefOutput, LinkedTree, PrintOptions};
+pub use source::{Source, SourceNode};

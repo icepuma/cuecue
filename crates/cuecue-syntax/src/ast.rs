@@ -492,6 +492,11 @@ impl Ast {
             .map(|i| self.function_starts[i].1)
     }
 
+    /// Number of declarations, including declarations inside struct literals.
+    pub fn decl_count(&self) -> usize {
+        self.decls.len()
+    }
+
     /// Number of expression nodes.
     pub fn expr_count(&self) -> usize {
         self.exprs.len()
