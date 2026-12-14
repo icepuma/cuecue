@@ -1065,23 +1065,34 @@ impl Context {
             .map_err(Error::msg)
     }
 
-    /// The unification of `values` (`a & b`).
+    /// Unify at the first nonzero value's path. An empty input returns the zero value.
     pub fn unify(&mut self, values: &[Value]) -> Value {
-        if let [v] = values {
-            return *v;
-        }
-        let ids: Vec<_> = values.iter().map(|v| v.0).collect();
-        Value::new(self.rt.unify(&ids))
+        let parent = values
+            .iter()
+            .find(|v| !self.rt.is_zero(v.0))
+            .and_then(|v| v.1);
+        Value(self.rt.unify(values.iter().map(|v| &v.0)), parent)
     }
 
     /// Unify two open operands and check the resulting fields against `accept`.
+    ///
+    /// # Panics
+    /// If both operands are nonzero and `accept` is the zero value.
     pub fn unify_accept(&mut self, v: Value, w: Value, accept: Value) -> Value {
-        Value::new(self.rt.unify_accept(v.0, w.0, accept.0))
+        let (id, origin) = self.rt.unify_accept_with_origin(v.0, w.0, accept.0);
+        let parent = if origin == v.0 {
+            v.1
+        } else if origin == w.0 {
+            w.1
+        } else {
+            accept.1
+        };
+        Value(id, parent)
     }
 
     /// `v` unified with `w`, keeping the path of `v` (Go's `Value.Unify`).
     pub fn unify_at(&mut self, v: Value, w: Value) -> Value {
-        Value::new(self.rt.unify_at(v.0, w.0))
+        self.unify(&[v, w])
     }
 
     fn compile_errors(&self, errs: &[cuecue_eval::CompileError]) -> Error {

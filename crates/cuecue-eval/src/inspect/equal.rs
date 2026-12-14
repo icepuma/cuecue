@@ -23,7 +23,7 @@ impl Runtime {
     /// optional fields are ignored, and non-concrete values compare as written (`int`,
     /// `>0`, `strings.MinRunes(3)`, `1 | 2`, in order).
     pub fn equals(&mut self, a: VertexId, b: VertexId) -> bool {
-        self.equal_vertex(a, b, &mut Walk::default())
+        !self.is_zero(a) && !self.is_zero(b) && self.equal_vertex(a, b, &mut Walk::default())
     }
 
     /// [`Runtime::equals`] with Go's `RegularOnly` (`list.UniqueItems`): definitions and

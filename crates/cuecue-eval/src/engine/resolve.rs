@@ -859,7 +859,7 @@ impl Engine {
     }
 
     /// Go's `Vertex.IsOpenStruct`: open with an ellipsis, closed by closedness that applies.
-    fn is_open_struct(&self, p: VertexId) -> bool {
+    pub(crate) fn is_open_struct(&self, p: VertexId) -> bool {
         let x = self.store.v(p);
         let allowed = x.allowed();
         // A lookup can see the field set before the struct marker is final.

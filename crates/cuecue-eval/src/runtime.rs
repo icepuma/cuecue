@@ -426,7 +426,7 @@ impl Runtime {
 
     /// Go CUE's `Value.Eval` resolves a reference and marks only its root as data.
     pub fn eval(&mut self, v: VertexId) -> VertexId {
-        if self.eng.store.zero == Some(v) {
+        if self.is_zero(v) {
             return v;
         }
         self.eng.finalize(v);
@@ -448,36 +448,65 @@ impl Runtime {
         }]
     }
 
-    /// A new value: the unification of `values` (like `a & b`, conjuncts are shared).
-    pub fn unify(&mut self, values: &[VertexId]) -> VertexId {
-        let x = self.eng.store.new_vertex(Label::index(0), None);
-        self.eng.store.vm(x).arc_type = crate::ir::ArcType::Member;
-        for &v in values {
-            let cs = self.operands(v);
-            self.eng.store.vm(x).conjuncts.extend(cs);
-        }
-        x
+    /// The zero value has no vertex in Go. A failed lookup still has one.
+    pub fn is_zero(&self, v: VertexId) -> bool {
+        self.eng.store.zero == Some(v)
     }
 
-    /// `v` unified with `w`, at the place of `v`: its parent and label, so errors carry
-    /// its path (Go's `Value.Unify`).
-    pub fn unify_at(&mut self, v: VertexId, w: VertexId) -> VertexId {
-        let (label, parent) = {
-            let x = self.eng.store.v(v);
-            (x.label, x.parent)
+    /// Go's cue.Unify ignores zero values and repeats of the first vertex.
+    /// When no other operand remains, keep that vertex and its identity.
+    pub fn unify<'a>(&mut self, values: impl IntoIterator<Item = &'a VertexId>) -> VertexId {
+        let zero = self.eng.store.zero;
+        let mut values = values.into_iter().copied().filter(|&v| Some(v) != zero);
+        let Some(first) = values.next() else {
+            return self.eng.store.zero_value();
         };
-        let x = self.eng.store.new_vertex(label, parent);
+        let mut rest = values.filter(|&v| v != first);
+        let Some(second) = rest.next() else {
+            return first;
+        };
+        let v = self.eng.store.v(first);
+        let x = self.eng.store.new_vertex(v.label, v.parent);
         self.eng.store.vm(x).arc_type = crate::ir::ArcType::Member;
-        for u in [v, w] {
+        for u in [first, second].into_iter().chain(rest) {
             let cs = self.operands(u);
             self.eng.store.vm(x).conjuncts.extend(cs);
         }
         x
     }
 
+    /// Go's Value.Unify.
+    pub fn unify_at(&mut self, v: VertexId, w: VertexId) -> VertexId {
+        self.unify(&[v, w])
+    }
+
     /// Go's Value.UnifyAccept. Each operand forms an embedding. If an operand
     /// itself came from `UnifyAccept`, its inner definitions must still agree.
+    ///
+    /// # Panics
+    /// If both operands are nonzero and `accept` is the zero value.
     pub fn unify_accept(&mut self, v: VertexId, w: VertexId, accept: VertexId) -> VertexId {
+        self.unify_accept_with_origin(v, w, accept).0
+    }
+
+    /// Return the result and the operand whose path it inherits.
+    /// A rejected field belongs to the accepting schema.
+    ///
+    /// # Panics
+    /// If both operands exist and `accept` is the zero value.
+    pub fn unify_accept_with_origin(
+        &mut self,
+        v: VertexId,
+        w: VertexId,
+        accept: VertexId,
+    ) -> (VertexId, VertexId) {
+        if self.is_zero(v) {
+            return (w, w);
+        }
+        if self.is_zero(w) {
+            return (v, v);
+        }
+        assert!(!self.is_zero(accept), "accept must exist");
         let x = self.eng.store.new_vertex(Label::index(0), None);
         self.eng.store.vm(x).arc_type = crate::ir::ArcType::Member;
         let scopes = self.eng.groups.open_pair();
@@ -493,21 +522,26 @@ impl Runtime {
             self.eng.store.vm(x).conjuncts.extend(cs);
         }
         self.eng.finalize(x);
-        self.eng.store.vm(x).label = self.eng.store.v(v).label;
-        self.eng.store.set_parent(x, self.eng.store.v(v).parent);
+        self.place_result(v, x);
         if self.eng.finalized_fault(x).is_none() {
             self.eng.expand(accept);
+            if !Engine::fixed_length_list(self.eng.store.v(accept))
+                && self.eng.is_open_struct(accept)
+            {
+                return (x, v);
+            }
             for a in self.eng.store.v(x).arcs.clone() {
                 let label = self.eng.store.v(a).label;
                 if !self.eng.accepts(accept, label) {
                     let msg = format!("field not allowed: {}", label.selector(&self.eng.int));
-                    self.eng
-                        .add_err(x, Arc::new(crate::error::Bottom::eval(msg)));
-                    break;
+                    let error = self
+                        .eng
+                        .value_vertex(crate::value::Value::bottom(crate::Bottom::eval(msg)));
+                    return (self.place_result(accept, error), accept);
                 }
             }
         }
-        x
+        (x, v)
     }
 
     /// The declaration attributes (`{x, @name(...)}`) of the struct literals unified into
@@ -804,7 +838,7 @@ impl Runtime {
 
     /// Whether a value exists, including existing fields with evaluation errors.
     pub fn exists(&mut self, v: VertexId) -> bool {
-        self.eng.store.zero != Some(v) && !self.bottom(v).is_some_and(|b| b.not_exists)
+        !self.is_zero(v) && !self.bottom(v).is_some_and(|b| b.not_exists)
     }
 
     /// The error `v` evaluated to, if any (Go's `BaseValue` bottom of the finalized value):
@@ -818,6 +852,11 @@ impl Runtime {
         &mut self,
         v: VertexId,
     ) -> Option<(VertexId, std::sync::Arc<crate::Bottom>)> {
+        if self.is_zero(v) {
+            let mut err = crate::Bottom::incomplete("undefined value");
+            err.not_exists = true;
+            return Some((v, Arc::new(err)));
+        }
         self.eng.finalize(v);
         let (origin, mut err) = self.eng.fault(v)?;
         self.eng.render_error(&mut err);

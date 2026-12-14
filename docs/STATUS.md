@@ -176,6 +176,9 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 - [x] Check `Value.Subsume` results for 96 operand pairs under all eight
       combinations of Raw, Schema and Final. Include the OpenLists experiment.
       Check five recursive lists with and without default selection.
+- [x] Preserve zero values and the first operand's path in unification.
+      Report rejected fields at the accepting schema. Compare chained
+      and variadic unification, including closed definitions and defaults.
 - [x] Add `Context::eval` for Go CUE's `Value.Eval`. Compare unification
       in both directions for nine pairs, including nested constraints.
       Check raw subsumption before and after evaluation for eight pairs.
