@@ -1451,6 +1451,37 @@ fn equal_pattern_filters_combine_their_constraints() {
 }
 
 #[test]
+fn comprehensions_require_a_single_default_at_each_clause() {
+    for (source, clause, value) in [
+        (
+            "x: [for i in ([1]|[2]) {i}]",
+            "for",
+            "[1] | [2] (type list)",
+        ),
+        ("x: {for i in (1|2) {y:i}}", "for", "1 | 2 (type int)"),
+        ("x: [if (true|false) {1}]", "if", "true | false (type bool)"),
+        (
+            "x: [for i in [1] if (*1|*2|3) {i}]",
+            "if",
+            "*1 | *2 | 3 (type int)",
+        ),
+    ] {
+        let (mut rt, root) = compile(source).unwrap();
+        let errors = rt.export_json(root).unwrap_err();
+        assert_eq!(errors.len(), 1, "{source}");
+        let err = &errors[0].err;
+        assert!(err.is_incomplete(), "{source}");
+        assert_eq!(err.msg, format!("unresolved disjunction {value}"));
+        assert_eq!(err.pos.len(), 1);
+        assert_eq!(err.pos[0].offset as usize, source.find(clause).unwrap());
+    }
+    ok(
+        "x: [for i in (*[1]|[2]) if (*true|false) {i}]",
+        r#"{"x":[1]}"#,
+    );
+}
+
+#[test]
 fn guard_type_error_points_to_the_failing_if_and_value() {
     let source = "n: 2\na: {if true if n {b:1}}";
     let (mut rt, root) = compile(source).unwrap();
@@ -1459,6 +1490,25 @@ fn guard_type_error_points_to_the_failing_if_and_value() {
     assert_eq!(positions.len(), 2);
     assert_eq!(&source[positions[0].offset as usize..], "if n {b:1}}");
     assert_eq!(positions[1].offset, 3);
+}
+
+#[test]
+fn guard_errors_preserve_the_selected_value_positions() {
+    for (source, expected) in [
+        ("x: [if ([1][0]) {1}]", &[4, 9][..]),
+        ("x: [if (*1|2) {1}]", &[4, 9]),
+        ("x: [if (*bool|1) {1}]", &[9]),
+        ("x: [if (*[1]|[2]) {1}]", &[4]),
+        ("a: {}\nx: [if a {1}]", &[10, 3]),
+        ("a: [1]\na: [int]\nx: [if a {1}]", &[20, 3, 10]),
+        ("a: int & >0\nx: [if a {1}]", &[16]),
+    ] {
+        let (mut rt, root) = compile(source).unwrap();
+        let errors = rt.export_json(root).unwrap_err();
+        let err = &errors.last().unwrap().err;
+        let offsets: Vec<_> = err.pos.iter().map(|pos| pos.offset).collect();
+        assert_eq!(offsets, expected, "{source}");
+    }
 }
 
 #[test]

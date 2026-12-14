@@ -1182,6 +1182,18 @@ impl Engine {
         Value::Vertex(w)
     }
 
+    /// Like Go's getDefault, report ambiguous alternatives at the operation
+    /// that needs a single value, before checking its kind.
+    pub(super) fn require_default(&mut self, value: &Value, pos: crate::ir::Pos) -> Value {
+        let v = self.concrete(value);
+        if let Value::Vertex(w) = v
+            && self.store.v(w).is_disjunction
+        {
+            return Value::bottom(self.unresolved_disjunction(&v, pos));
+        }
+        v
+    }
+
     /// The kind of a value.
     pub(crate) fn kind_of(&mut self, v: &Value) -> Kind {
         let Value::Vertex(w) = v else {
@@ -1491,13 +1503,7 @@ impl Engine {
 
     /// `xe` is the operand expression and `e` the unary expression (Go's `x.X` and `x`).
     fn unary(&mut self, op: UnOp, x: &Value, xe: ExprId, e: ExprId) -> Value {
-        let c = self.concrete(x);
-        // Go resolves disjunctions before checking the operator's operand kind.
-        if let Value::Vertex(w) = c
-            && self.store.v(w).is_disjunction
-        {
-            return Value::bottom(self.unresolved_disjunction(&c, self.prog.pos(e)));
-        }
+        let c = self.require_default(x, self.prog.pos(e));
         match (op, &c) {
             (_, Value::Bottom(_)) => c,
             (UnOp::Neg, Value::Num(n)) => Value::Num(n.neg()),

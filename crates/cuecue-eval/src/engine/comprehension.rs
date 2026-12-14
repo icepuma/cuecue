@@ -352,7 +352,7 @@ impl Engine {
 
     /// A for clause needs the field set. A stronger read would resume
     /// unrelated tasks and may report their errors at the loop.
-    fn for_source(&mut self, src: ExprId, env: EnvId) -> Value {
+    fn for_source(&mut self, src: ExprId, env: EnvId, at: Pos) -> Value {
         let outer = std::mem::replace(&mut self.in_for_source, true);
         let value = crate::engine::grow_stack(|| {
             self.eval_expr_inner(src, env, super::expr::ReadMode::ForSource)
@@ -363,7 +363,7 @@ impl Engine {
         {
             return value;
         }
-        self.concrete(&value)
+        self.require_default(&value, at)
     }
 
     pub(super) fn fields_known_source(&self, w: VertexId) -> Option<Value> {
@@ -505,15 +505,22 @@ impl Engine {
                 self.check_host_limits()?;
                 match cl {
                     Clause::If(cond, pos) => {
-                        let v = self.eval_scalar(*cond, e);
-                        match self.concrete(&v) {
+                        let mut source = None;
+                        let v = self.eval_with_source(
+                            *cond,
+                            e,
+                            super::expr::ReadMode::Scalar,
+                            &mut source,
+                        );
+                        match self.require_default(&v, *pos) {
                             Value::Bool(true) => next.push(e),
                             Value::Bool(false) => {}
                             Value::Bottom(b) => return Err(b),
                             other => {
                                 // Go typeError uses the clause as the primary source
                                 // for a type mismatch and the value for incompleteness.
-                                let mut err = self.bool_error(*cond, e, &other);
+                                let raw = source.map(Value::Vertex).unwrap_or(v);
+                                let mut err = self.bool_error(*cond, e, &raw, &other);
                                 if !err.is_incomplete() {
                                     err = err.first_at(*pos).primary();
                                 }
@@ -553,7 +560,7 @@ impl Engine {
                         pos: at,
                     } => {
                         let pos = self.prog.pos(*src);
-                        let w = match self.for_source(*src, e) {
+                        let w = match self.for_source(*src, e, *at) {
                             Value::Vertex(w) => self.store.deref(w),
                             Value::Bottom(b) => return Err(b),
                             other => {
@@ -712,7 +719,7 @@ impl Engine {
     }
 
     /// An `if` condition that is not a boolean (Go's `typeError`), reported at the value.
-    fn bool_error(&mut self, cond: ExprId, env: EnvId, v: &Value) -> Bottom {
+    fn bool_error(&mut self, cond: ExprId, env: EnvId, raw: &Value, v: &Value) -> Bottom {
         let s = self.fmt_value(v);
         let k = self.kind_of(v);
         let b = if !self.is_concrete_deep(v) && k.overlaps(crate::kind::Kind::BOOL) {
@@ -720,30 +727,7 @@ impl Engine {
         } else {
             Bottom::eval(format!("cannot use {s} (type {}) as type bool", k.name()))
         };
-        // Go's `Pos(v)`: where the value comes from.
-        let refers = matches!(
-            self.prog.ir(cond),
-            Ir::FieldRef { .. }
-                | Ir::Selector { .. }
-                | Ir::Index { .. }
-                | Ir::LetRef { .. }
-                | Ir::ValueRef { .. }
-                | Ir::Import(_)
-        );
-        if !refers {
-            return b.at(self.prog.pos(cond)).primary();
-        }
-        match self.resolve(cond, env) {
-            Ok(Some(w)) => {
-                let w = self.store.deref(w);
-                let pos = self.store.v(w).pos.clone();
-                if pos.is_empty() {
-                    b
-                } else {
-                    b.at_all(&pos).primary()
-                }
-            }
-            _ => b,
-        }
+        let positions = self.value_operand_positions(raw, cond, env);
+        b.at_all(&positions).primary_if_placed()
     }
 }

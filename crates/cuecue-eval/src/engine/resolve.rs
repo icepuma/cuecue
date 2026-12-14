@@ -990,6 +990,11 @@ impl Engine {
                 continue;
             }
             if x.is_struct || x.is_list {
+                // A selected Go disjunct has no leaf conjuncts. Our
+                // overlay retains the parent's inputs to replay unification.
+                if self.is_selected_default(w) {
+                    return Vec::new();
+                }
                 return self.node_positions(w);
             }
             if !x.scalar_pos.is_none() {
