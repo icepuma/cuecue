@@ -408,7 +408,14 @@ impl SchemaValue for CueValue<'_> {
 
     fn subsumes_raw(&self, other: &Self) -> bool {
         match (self.value(), other.value()) {
-            (Some(a), Some(b)) => self.ctx.borrow_mut().subsumes(a, b),
+            (Some(a), Some(b)) => self.ctx.borrow_mut().subsumes_with(
+                a,
+                b,
+                cuecue::SubsumeOptions {
+                    raw: true,
+                    ..Default::default()
+                },
+            ),
             _ => false,
         }
     }
@@ -432,7 +439,14 @@ impl SchemaValue for CueValue<'_> {
                     return false;
                 };
                 let u = ctx.unify(&[*v, s]);
-                ctx.subsumes(u, s)
+                ctx.subsumes_with(
+                    u,
+                    s,
+                    cuecue::SubsumeOptions {
+                        final_data: true,
+                        ..Default::default()
+                    },
+                )
             }
             N::Func(_) => false,
             N::Top => true,

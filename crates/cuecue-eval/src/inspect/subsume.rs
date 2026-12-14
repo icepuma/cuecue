@@ -252,7 +252,9 @@ impl Runtime {
         if closed && extra.is_empty() {
             return true;
         }
-        if self.list_closed(a, s.left_default) {
+        // LeftDefault selects disjuncts only. An explicit tail on the
+        // schema still constrains every extra element of a default list.
+        if self.list_closed(a, false) {
             return false;
         }
         let tail = self.list_tail(a);
