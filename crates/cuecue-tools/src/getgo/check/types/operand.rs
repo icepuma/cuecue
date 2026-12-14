@@ -101,9 +101,14 @@ impl<'a> Checker<'a, '_> {
                 ))
             } else if name == "iota" && self.iota.is_none() && !self.names.contains_key(name) {
                 Some("cannot use iota outside constant declaration".to_owned())
-            } else if super::Local::lookup(self.locals, len)
-                .is_some_and(|local| local.constant.is_none())
-                || self.builtin_operand(len)
+            } else if super::Local::lookup(self.locals, len).map_or_else(
+                || {
+                    self.pkg
+                        .value_decl(name)
+                        .is_some_and(|v| v.token == token::Token::Var)
+                },
+                |local| local.constant.is_none(),
+            ) || self.builtin_operand(len)
                 || self.is_type_operand(len)
                 || self.bounds.contains_key(name)
             {

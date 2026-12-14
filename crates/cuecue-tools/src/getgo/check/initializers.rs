@@ -8,18 +8,13 @@ use super::{
 struct Node<'a> {
     file: &'a File,
     name: &'a Ident,
+    inferred: bool,
     constant: bool,
     expr: &'a Expr,
     deps: BTreeSet<usize>,
 }
 
-pub(super) fn check(
-    e: &Extractor<'_>,
-    pkg: &Package,
-    checks: &super::types::Checks,
-    names: &super::Names<'_>,
-    errors: &mut Vec<String>,
-) {
+fn declarations(pkg: &Package) -> (Vec<Node<'_>>, BTreeMap<&str, usize>) {
     let mut nodes = Vec::new();
     let mut ids = BTreeMap::new();
     for file in &pkg.files {
@@ -50,6 +45,7 @@ pub(super) fn check(
                     nodes.push(Node {
                         file,
                         name,
+                        inferred: typ.is_none(),
                         constant,
                         expr,
                         deps: BTreeSet::new(),
@@ -58,6 +54,64 @@ pub(super) fn check(
             }
         }
     }
+    (nodes, ids)
+}
+
+// Go's objDecl marks an inferred variable or constant invalid on recursive entry.
+// Do this before deferred operand checks so a builtin's known result type
+// cannot supply the type of its own argument. Explicit types stay usable.
+pub(super) fn mark_cycles(pkg: &Package, checks: &mut super::types::Checks) {
+    let (mut nodes, ids) = declarations(pkg);
+    let mut uses = vec![Vec::new(); nodes.len()];
+    for node in &mut nodes {
+        visit(node.expr, node.file, checks, false, &mut |expr, _| {
+            if let Expr::Ident(id) = expr
+                && let Some(&j) = ids.get(id.name.as_str())
+            {
+                node.deps.insert(j);
+                uses[j].push(std::ptr::from_ref(expr));
+            }
+            true
+        });
+    }
+    let mut entered = vec![false; nodes.len()];
+    let mut active = vec![None; nodes.len()];
+    for start in 0..nodes.len() {
+        if entered[start] {
+            continue;
+        }
+        let mut path = vec![(start, nodes[start].deps.iter())];
+        entered[start] = true;
+        active[start] = Some(0);
+        while let Some((current, edges)) = path.last_mut() {
+            let Some(&next) = edges.next() else {
+                active[*current] = None;
+                path.pop();
+                continue;
+            };
+            if let Some(first) = active[next] {
+                for (i, _) in &path[first..] {
+                    if nodes[*i].inferred {
+                        checks.invalid.extend(uses[*i].drain(..));
+                    }
+                }
+            } else if !entered[next] {
+                entered[next] = true;
+                active[next] = Some(path.len());
+                path.push((next, nodes[next].deps.iter()));
+            }
+        }
+    }
+}
+
+pub(super) fn check(
+    e: &Extractor<'_>,
+    pkg: &Package,
+    checks: &super::types::Checks,
+    names: &super::Names<'_>,
+    errors: &mut Vec<String>,
+) {
+    let (mut nodes, ids) = declarations(pkg);
     let mut users = vec![Vec::new(); nodes.len()];
     for i in 0..nodes.len() {
         let (prior, rest) = nodes.split_at_mut(i);
@@ -124,10 +178,11 @@ fn visit(
     expr: &Expr,
     file: &File,
     checks: &super::types::Checks,
-    f: &mut dyn FnMut(&Expr) -> bool,
+    in_bound: bool,
+    f: &mut dyn FnMut(&Expr, bool) -> bool,
 ) {
     ast::inspect_exprs(expr, &mut |x| match x {
-        _ if checks.unused_args.contains(&std::ptr::from_ref(x)) || !f(x) => false,
+        _ if checks.unused_args.contains(&std::ptr::from_ref(x)) || !f(x, in_bound) => false,
         Expr::Call {
             fun,
             args,
@@ -139,33 +194,56 @@ fn visit(
                     Expr::Selector { x, .. } => x.as_ref(),
                     _ => arg,
                 };
-                visit(base, file, checks, f);
+                visit(base, file, checks, in_bound, f);
             }
             false
         }
-        Expr::CompositeLit { elts, .. } => {
+        Expr::CompositeLit { typ, elts, .. } => {
+            if let Some(t) = typ {
+                visit_bounds(t, file, checks, f);
+            }
             for elt in elts {
-                visit(elt, file, checks, f);
+                visit(elt, file, checks, in_bound, f);
             }
             false
         }
-        Expr::FuncLit { .. }
-        | Expr::FuncType(_)
+        Expr::FuncLit { .. } => false,
+        Expr::FuncType(_)
         | Expr::InterfaceType { .. }
         | Expr::StructType { .. }
         | Expr::MapType { .. }
-        | Expr::ChanType { .. } => false,
-        Expr::TypeAssert { x, .. } => {
-            visit(x, file, checks, f);
+        | Expr::ArrayType { .. }
+        | Expr::ChanType { .. } => {
+            visit_bounds(x, file, checks, f);
             false
         }
-        Expr::ArrayType { len, .. } => {
-            if let Some(len) = len {
-                visit(len, file, checks, f);
-            }
+        Expr::TypeAssert { x, .. } => {
+            visit(x, file, checks, in_bound, f);
             false
         }
         _ => true,
+    });
+}
+
+// Type checking already diagnoses bound operands. Only their value
+// dependencies belong here. array_length excludes bare nonconstants.
+fn visit_bounds(
+    typ: &Expr,
+    file: &File,
+    checks: &super::types::Checks,
+    f: &mut dyn FnMut(&Expr, bool) -> bool,
+) {
+    ast::inspect_exprs(typ, &mut |t| {
+        if let Expr::ArrayType { len, elt, .. } = t {
+            if let Some(n) = len
+                && !matches!(n.as_ref(), Expr::Ellipsis { .. })
+            {
+                visit(n, file, checks, true, f);
+            }
+            visit_bounds(elt, file, checks, f);
+            return false;
+        }
+        true
     });
 }
 
@@ -305,9 +383,9 @@ fn references(
             })
     };
     let inherited = (node.expr.pos() < node.name.pos()).then(|| node.name.pos());
-    visit(node.expr, file, checks, &mut |expr| {
+    visit(node.expr, file, checks, false, &mut |expr, in_bound| {
         let key = std::ptr::from_ref(expr);
-        if let Some(messages) = checks.argument_errors.get(&(key, inherited)) {
+        if !in_bound && let Some(messages) = checks.argument_errors.get(&(key, inherited)) {
             errors.extend_from_slice(messages);
         }
         if checks.applications.contains_key(&key) {
@@ -329,7 +407,7 @@ fn references(
             }
             return false;
         }
-        if file.imports.contains_key(name) || declared(pkg, file, &dots, names, name) {
+        if in_bound || file.imports.contains_key(name) || declared(pkg, file, &dots, names, name) {
             return false;
         }
         let direct =

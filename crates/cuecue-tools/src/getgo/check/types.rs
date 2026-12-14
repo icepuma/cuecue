@@ -121,6 +121,7 @@ pub(super) fn check(
         if types {
             super::cycles::check_bounds(pkg, &mut checks, errors);
         } else {
+            super::initializers::mark_cycles(pkg, &mut checks);
             // Keep deferred checks in registration order after declarations.
             delayed.sort_by_key(constraints::Pending::deferred);
         }
