@@ -162,6 +162,7 @@ impl GenError<CueValue<'_>> {
                     msg: self.to_string(),
                     positions: Vec::new(),
                     primary: false,
+                    help: None,
                     incomplete: false,
                 }],
             };
@@ -182,6 +183,7 @@ impl GenError<CueValue<'_>> {
                 msg,
                 primary: !positions.is_empty(),
                 positions,
+                help: None,
                 incomplete: false,
             }],
         }

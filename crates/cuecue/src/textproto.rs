@@ -212,6 +212,7 @@ impl Decoder<'_> {
             msg,
             primary: !positions.is_empty(),
             positions,
+            help: None,
             incomplete: false,
         });
     }
@@ -510,6 +511,7 @@ fn not_struct(ctx: &mut Context, v: Value) -> Option<Diagnostic> {
         msg: format!("cannot use value {s} (type {}) as struct", k.name()),
         primary: !positions.is_empty(),
         positions,
+        help: None,
         incomplete: false,
     })
 }
@@ -521,6 +523,7 @@ fn promoted(msg: String) -> Diagnostic {
         msg,
         positions: Vec::new(),
         primary: false,
+        help: None,
         incomplete: false,
     }
 }
@@ -681,6 +684,7 @@ fn encode_value(
             msg: format!("textproto: unknown type {}", kind.name()),
             primary: !positions.is_empty(),
             positions,
+            help: None,
             incomplete: false,
         });
         return;

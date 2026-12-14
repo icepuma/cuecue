@@ -74,6 +74,7 @@ fn parse(path: &str, name: &str, src: &str) -> Result<Profile> {
                     msg,
                     positions: vec![format!("{display}:{}:{}", at.line, at.col)],
                     primary: true,
+                    help: None,
                     incomplete: false,
                 }
             })

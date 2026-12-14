@@ -67,6 +67,7 @@ pub(crate) struct Deferred {
     /// The path in a function result, relative to the call site.
     pub relative: Option<Vec<Label>>,
     pub message: Option<Message>,
+    pub suggestion: Option<String>,
 }
 
 /// An error interpolation can reorder, repeat or omit its arguments.
@@ -85,6 +86,11 @@ pub(crate) enum MessageArg {
 }
 
 impl Bottom {
+    /// A unique replacement selector for a missing field, separate from the CUE message.
+    pub fn suggestion(&self) -> Option<&str> {
+        self.deferred.as_ref()?.suggestion.as_deref()
+    }
+
     /// Go's error list prints the first message and the number of others.
     pub(crate) fn write_summary(&self, out: &mut String) {
         out.push_str(&self.msg);

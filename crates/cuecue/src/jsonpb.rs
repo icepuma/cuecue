@@ -238,6 +238,7 @@ impl Rewriter<'_> {
                         path: String::new(),
                         msg: format!("{path}: invalid string enum: {msg}"),
                         positions,
+                        help: None,
                         incomplete: false,
                         primary: true,
                     });
@@ -260,6 +261,7 @@ impl Rewriter<'_> {
             path: String::new(),
             msg,
             positions,
+            help: None,
             incomplete: false,
             primary: true,
         });

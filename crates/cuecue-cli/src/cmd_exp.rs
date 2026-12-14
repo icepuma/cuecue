@@ -109,6 +109,7 @@ fn gengotypes(a: &GengotypesArgs) -> Result<()> {
             msg: crate::os_err(&e),
             positions: Vec::new(),
             primary: false,
+            help: None,
             incomplete: false,
         }],
     };

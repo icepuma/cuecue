@@ -22,6 +22,7 @@ fn error(msg: impl Into<String>) -> Error {
             msg: msg.into(),
             positions: Vec::new(),
             primary: false,
+            help: None,
             incomplete: false,
         }],
     }
@@ -408,6 +409,7 @@ fn preamble_attrs_error(ctx: &Context, insts: &[Instance]) -> Result<(), Error> 
                         msg: "@go attribute must follow the package clause and imports".to_owned(),
                         positions: vec![format!("{}:{line}:{col}", ctx.display(&f.path))],
                         primary: true,
+                        help: None,
                         incomplete: false,
                     });
                 }

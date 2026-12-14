@@ -20,6 +20,7 @@ struct Part {
     msg: String,
     pos: Option<Pos>,
     inputs: Vec<Pos>,
+    help: Option<String>,
     incomplete: bool,
     /// An error already rendered (from [`TaskError::from_error`]).
     rendered: Option<Diagnostic>,
@@ -53,6 +54,7 @@ impl TaskError {
                 pos: pos.map(|p| p.0),
                 inputs: Vec::new(),
                 incomplete: false,
+                help: None,
                 rendered: None,
             }],
             cue: true,
@@ -79,6 +81,7 @@ impl TaskError {
                     pos: None,
                     inputs: Vec::new(),
                     incomplete: d.incomplete,
+                    help: None,
                     rendered: Some(d),
                 })
                 .collect(),
@@ -101,6 +104,7 @@ impl TaskError {
             pos: pos.map(|p| p.0),
             inputs: Vec::new(),
             incomplete: false,
+            help: None,
             rendered: None,
         };
         self.wrapped_by(&parent)
@@ -126,6 +130,7 @@ impl TaskError {
                         pos: parent.pos.or(c.pos),
                         inputs,
                         incomplete: c.incomplete,
+                        help: c.help,
                         rendered: c.rendered,
                     }
                 })
@@ -162,6 +167,7 @@ impl TaskError {
             pos: None,
             inputs: Vec::new(),
             incomplete: false,
+            help: None,
             rendered: None,
         };
         self.wrapped_by(&parent)
@@ -186,6 +192,7 @@ impl Context {
                         msg: p.msg.clone(),
                         positions: self.positions_from(&ps, p.pos.is_some()),
                         primary: p.pos.is_some(),
+                        help: p.help.clone(),
                         incomplete: p.incomplete,
                     }
                 })
@@ -218,6 +225,7 @@ impl Context {
             pos,
             inputs,
             incomplete: b.is_incomplete(),
+            help: b.suggestion().map(|name| format!("Did you mean {name}?")),
             rendered: None,
         });
         for c in &b.children {
@@ -293,6 +301,7 @@ impl Context {
                 pos,
                 inputs: Vec::new(),
                 incomplete,
+                help: None,
                 rendered: None,
             }],
         };
@@ -539,6 +548,7 @@ impl<'a> TaskContext<'a> {
             pos,
             inputs,
             incomplete: false,
+            help: None,
             rendered: None,
         };
         match wrap {

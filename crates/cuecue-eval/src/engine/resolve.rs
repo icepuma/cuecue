@@ -737,12 +737,32 @@ impl Engine {
         } else {
             ErrCode::Eval
         };
-        let msg = self.missing_field(p, label);
-        Err(Bottom::new(code, msg)
-            .at(pos)
-            .at_all(&decls)
-            .primary()
-            .arc())
+        let mut err = Bottom::new(code, self.missing_field(p, label));
+        if label.is_regular()
+            && let Some(candidate) = self.field_suggestion(p, label)
+        {
+            err.deferred().suggestion = Some(candidate.selector(&self.int));
+        }
+        Err(err.at(pos).at_all(&decls).primary().arc())
+    }
+
+    /// Only suggest a public field that can be selected and has no competing match.
+    fn field_suggestion(&self, p: VertexId, label: Label) -> Option<Label> {
+        let name = self.int.str(label.sym());
+        let mut found = None;
+        for &id in &self.store.v(p).arcs {
+            let arc = self.store.v(id);
+            if arc.arc_type == ArcType::Member
+                && arc.label.is_regular()
+                && one_edit_apart(name, self.int.str(arc.label.sym()))
+            {
+                if found.is_some_and(|prev| prev != arc.label) {
+                    return None;
+                }
+                found = Some(arc.label);
+            }
+        }
+        found
     }
 
     /// Whether `label` of `p` is declared by a comprehension of `p` blocked on a vertex still
@@ -976,5 +996,22 @@ impl Engine {
     pub(crate) fn default_vertex(&mut self, d: VertexId) -> Option<VertexId> {
         let pick = Disjunct::unique_default(self.store.v(d).disjuncts())?.clone();
         Some(self.value_vertex(pick))
+    }
+}
+
+/// One Unicode scalar insertion, deletion or substitution.
+fn one_edit_apart(a: &str, b: &str) -> bool {
+    let (mut left, mut right) = (a.chars(), b.chars());
+    loop {
+        let (a, b) = (left.as_str(), right.as_str());
+        match (left.next(), right.next()) {
+            (None, None) => return false,
+            (x, y) if x == y => {}
+            _ => {
+                return left.as_str() == right.as_str()
+                    || left.as_str() == b
+                    || a == right.as_str();
+            }
+        }
     }
 }

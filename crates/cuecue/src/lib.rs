@@ -79,7 +79,7 @@ pub use cuecue_syntax as syntax;
 pub use debug::DebugFlags;
 #[cfg(feature = "serde")]
 pub use encode::EncodeOptions;
-pub use error::{Diagnostic, Error, SubsumeError};
+pub use error::{Diagnostic, Error, InputNote, SubsumeError};
 pub use frozen::FrozenValue;
 pub use inspect::{ConjunctInfo, Disjunction, Field, FieldEntry, FieldOption, PatternField, Src};
 pub use interpret::{Converted, Interpreter, Schema, detect};

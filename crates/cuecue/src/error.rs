@@ -17,6 +17,32 @@ pub struct Diagnostic {
     /// The value is not concrete or not complete yet (Go's incomplete errors) rather than
     /// wrong.
     pub incomplete: bool,
+    /// Optional guidance for the host. CUE text output omits this field.
+    pub help: Option<String>,
+}
+
+/// A secondary input location for a diagnostic.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InputNote<'a> {
+    pub position: &'a str,
+}
+
+impl Diagnostic {
+    /// The location of the error itself, if present.
+    pub fn primary_position(&self) -> Option<&str> {
+        self.positions
+            .first()
+            .filter(|_| self.primary)
+            .map(String::as_str)
+    }
+
+    /// The contributing input locations in CUE display order.
+    pub fn notes(&self) -> impl Iterator<Item = InputNote<'_>> {
+        self.positions
+            .iter()
+            .skip(usize::from(self.primary))
+            .map(|position| InputNote { position })
+    }
 }
 
 /// A list of errors, displayed like `cue` does.
@@ -54,6 +80,7 @@ impl Error {
                     msg,
                     positions: Vec::new(),
                     primary: false,
+                    help: None,
                     incomplete: false,
                 })
                 .collect(),
@@ -249,6 +276,7 @@ mod tests {
             msg: msg.into(),
             positions: positions.iter().map(|p| (*p).to_owned()).collect(),
             primary,
+            help: None,
             incomplete: false,
         }
     }

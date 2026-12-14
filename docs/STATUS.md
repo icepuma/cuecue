@@ -350,8 +350,9 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       lengths and field counts. Test cached and imported values too.
 - [x] Share a frozen graph between concurrent readers. Test independent
       constraints in three workers after the original context is dropped.
-- [ ] Check typed diagnostic notes and suggestions separately from exact
-      CUE message text.
+- [x] Expose input notes and the primary position separately. Suggest a
+      unique public sibling field one edit away in `Diagnostic::help`.
+      Keep the CUE message and its display unchanged.
 
 ### CLI
 

@@ -771,6 +771,7 @@ impl Context {
             path: String::new(),
             msg: e.cue_message(&name),
             positions: Vec::new(),
+            help: None,
             incomplete: false,
             primary: true,
         };
@@ -1129,6 +1130,7 @@ impl Context {
                         file,
                         offset: d.span.start,
                     }]),
+                    help: None,
                     incomplete: false,
                     primary: true,
                 })
@@ -1300,6 +1302,7 @@ impl Context {
                 path: String::new(),
                 msg,
                 positions: this.positions(&[Pos { file, offset }]),
+                help: None,
                 incomplete: false,
                 primary: true,
             }],
@@ -1490,6 +1493,7 @@ impl Context {
                         None => e.msg.clone(),
                     },
                     positions: self.positions(&[e.pos]),
+                    help: None,
                     incomplete: false,
                     primary: true,
                 })
@@ -1683,6 +1687,7 @@ impl Context {
                             path: String::new(),
                             msg: format!("yaml: conflicting tags {} and {}", q(t), q(val)),
                             positions: self.positions(&[*pos]),
+                            help: None,
                             incomplete: false,
                             primary: true,
                         }],
@@ -1735,6 +1740,7 @@ impl Context {
             path: path.to_owned(),
             msg: b.msg.clone(),
             positions: self.positions_from(&b.pos, primary),
+            help: b.suggestion().map(|name| format!("Did you mean {name}?")),
             incomplete: b.is_incomplete(),
             primary,
         });
@@ -1864,6 +1870,7 @@ impl Context {
                     path: String::new(),
                     msg: d.message.clone(),
                     positions: vec![format!("{name}:{}:{}", pos.line, pos.col)],
+                    help: None,
                     incomplete: false,
                     primary: true,
                 });
