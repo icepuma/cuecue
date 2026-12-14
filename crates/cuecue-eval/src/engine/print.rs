@@ -4,7 +4,7 @@ use std::fmt::Write as _;
 
 use crate::builtin::FuncId;
 use crate::engine::Engine;
-use crate::error::{Bottom, ErrCode, Message, MessageArg};
+use crate::error::{Bottom, ErrCode, Message, MessageArg, MessageNode};
 use crate::ir::{ArcType, Clause, Comprehension, Decl, ExprId, Ir, LetId, ListElem, UnOp};
 use crate::kind::{DefaultMode, Kind};
 use crate::label::quote;
@@ -272,18 +272,66 @@ impl Engine {
     }
 
     pub(super) fn format_message(&mut self, msg: &Message) -> String {
-        use cuecue_stdlib::template::sprintf_strings;
+        use cuecue_stdlib::template::{StringArg, sprintf_args};
         use std::borrow::Cow;
-        let args = msg.args.iter().map(|arg| match arg {
-            MessageArg::Scalar(s) => ("string", Cow::Borrowed(s.as_slice())),
-            MessageArg::Node(s) => ("adt.Formatter", Cow::Borrowed(s.as_bytes())),
-            MessageArg::Terms(w) => ("adt.Formatter", Cow::Owned(self.fmt_terms(*w).into_bytes())),
-            MessageArg::Vertex(w) => (
-                "adt.Formatter",
-                Cow::Owned(self.fmt_value(&Value::Vertex(*w)).into_bytes()),
-            ),
-        });
-        String::from_utf8_lossy(&sprintf_strings(&msg.format, args)).into_owned()
+
+        // Formatting a live term can grow the arena. Only borrow the node
+        // identities after all the compact representations are complete.
+        let text: Vec<Cow<'_, [u8]>> = msg
+            .args
+            .iter()
+            .map(|arg| match arg {
+                MessageArg::Scalar(s) => Cow::Borrowed(s.as_slice()),
+                MessageArg::Node(s, _) => Cow::Borrowed(s.as_bytes()),
+                MessageArg::Terms(w) => Cow::Owned(self.fmt_terms(*w).into_bytes()),
+                MessageArg::Vertex(w) => {
+                    Cow::Owned(self.fmt_value(&Value::Vertex(*w)).into_bytes())
+                }
+            })
+            .collect();
+        let engine: &Engine = self;
+        let args: Vec<_> = msg
+            .args
+            .iter()
+            .zip(&text)
+            .map(|(arg, text)| {
+                let (kind, node): (_, &(dyn std::fmt::Debug + Sync)) = match arg {
+                    MessageArg::Scalar(_) => {
+                        return StringArg {
+                            name: "string",
+                            text,
+                            fields: Vec::new(),
+                        };
+                    }
+                    MessageArg::Node(_, MessageNode::Expression(x, name)) => {
+                        (*name, engine.prog.ir(*x))
+                    }
+                    MessageArg::Node(_, MessageNode::Builtin(f)) => (
+                        "*adt.Builtin",
+                        engine.registry.func(*f).expect("registered builtin"),
+                    ),
+                    MessageArg::Vertex(w) | MessageArg::Node(_, MessageNode::Vertex(w)) => {
+                        ("*adt.Vertex", engine.store.v(*w))
+                    }
+                    MessageArg::Terms(w) => {
+                        let target = engine.wrapped_disjunction(*w).unwrap_or(*w);
+                        let node = engine.store.v(target);
+                        let kind = if node.is_disjunction {
+                            "*adt.Disjunction"
+                        } else {
+                            "*adt.Conjunction"
+                        };
+                        (kind, node)
+                    }
+                };
+                StringArg {
+                    name: "adt.Formatter",
+                    text,
+                    fields: vec![("X", kind, node), ("R", "*runtime.Runtime", engine)],
+                }
+            })
+            .collect();
+        String::from_utf8_lossy(&sprintf_args(&msg.format, &args)).into_owned()
     }
 
     pub(crate) fn render_error(&mut self, err: &mut std::sync::Arc<Bottom>) {

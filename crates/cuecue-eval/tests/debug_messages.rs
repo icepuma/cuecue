@@ -627,3 +627,69 @@ a:error("\(j & _)")"#
         message(&src, want, Some("j & _"));
     }
 }
+
+fn formatter_node(message: &str, kind: &str, runtime: usize) -> usize {
+    let node = message
+        .strip_prefix(&format!("adt.Formatter{{X:(*adt.{kind})(0x"))
+        .and_then(|s| s.strip_suffix(&format!("), R:(*runtime.Runtime)({runtime:#x})}}")));
+    assert!(node.is_some(), "expected {kind} in {message}");
+    usize::from_str_radix(node.unwrap(), 16).unwrap()
+}
+
+#[test]
+fn formatter_directives_use_the_same_live_references() {
+    let (mut rt, root) =
+        compile(r#"a: error("%#[1]v|%#[1]v|%[1]d|%[1]p|%[1]w|%[1]T|%[1]q|%+[1]v \({n:1})")"#);
+    let runtime = std::ptr::from_ref(rt.engine()).addr();
+    let errors = rt.export_json(root).unwrap_err();
+    let msg = &errors[0].err.msg;
+    let parts: Vec<_> = msg.split('|').collect();
+    let node = formatter_node(parts[0], "Vertex", runtime);
+    assert_ne!(node, 0);
+    assert_eq!(parts[1], parts[0]);
+    assert_eq!(parts[2], format!("{{{node} {runtime}}}"));
+    for (part, verb) in [(parts[3], 'p'), (parts[4], 'w')] {
+        assert_eq!(
+            part,
+            format!("%!{verb}(adt.Formatter={{{node:#x} {runtime:#x}}})")
+        );
+    }
+    assert_eq!(
+        parts[5..],
+        ["adt.Formatter", r#""{n:1}""#, "{n:1} %!v(MISSING)"]
+    );
+}
+
+#[test]
+fn typed_nodes_follow_the_destination_arena() {
+    for (arg, kind) in [
+        ("int", "BasicType"),
+        ("null", "Null"),
+        ("_", "Top"),
+        (">=2", "BoundValue"),
+        ("len", "Builtin"),
+        ("1/0", "BinaryExpr"),
+        ("int8", "Conjunction"),
+        ("and([])", "Top"),
+        ("and([int])", "Conjunction"),
+        ("or([1,2])", "Disjunction"),
+        ("close(*1 | 2)", "Disjunction"),
+        ("matchN(1,[int])", "BuiltinValidator"),
+        ("*1|2", "Vertex"),
+    ] {
+        let (mut rt, root) = compile(&format!(r#"a: error("%#[1]v|%#[2]v|\({arg})\([1])")"#));
+        rt.finalize(root);
+        let mut dst = Runtime::new(Registry::with_core());
+        let local = dst.import_values(&rt, &[root], 0).roots[0];
+        for (engine, value) in [(&mut rt, root), (&mut dst, local)] {
+            let runtime = std::ptr::from_ref(engine.engine()).addr();
+            let errors = engine.export_json(value).unwrap_err();
+            let parts: Vec<_> = errors[0].err.msg.split('|').collect();
+            let node = formatter_node(parts[0], kind, runtime);
+            let list = formatter_node(parts[1], "Vertex", runtime);
+            assert_ne!(node, list, "{arg}");
+            assert_eq!(parts[2], "%!v(MISSING)%!v(MISSING)");
+        }
+    }
+    message(r#"a: error("%#[1]v|\(1)")"#, r#""1"|%!v(MISSING)"#, None);
+}

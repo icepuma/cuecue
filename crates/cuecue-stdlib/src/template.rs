@@ -35,6 +35,34 @@ pub fn sprintf_strings<'a>(
     fmt::sprintf(format, &args)
 }
 
+/// Field name, Go pointer type and the referenced host value.
+pub type PointerField<'a> = (&'static str, &'static str, &'a (dyn std::fmt::Debug + Sync));
+
+/// A string or a Go Stringer with pointer fields. The references are only
+/// borrowed for the duration of formatting, including indexed arguments.
+#[derive(Debug)]
+pub struct StringArg<'a> {
+    pub name: &'static str,
+    pub text: &'a [u8],
+    pub fields: Vec<PointerField<'a>>,
+}
+
+/// Like [`sprintf_strings`], but also accept a Stringer's underlying fields
+/// for directives such as `%#v` that bypass its String method.
+pub fn sprintf_args(format: &[u8], args: &[StringArg<'_>]) -> Vec<u8> {
+    let args: Vec<_> = args
+        .iter()
+        .map(|arg| {
+            Some(if arg.fields.is_empty() {
+                value::Go::Str(arg.text.into(), arg.name)
+            } else {
+                value::Go::Stringer(arg)
+            })
+        })
+        .collect();
+    fmt::sprintf(format, &args)
+}
+
 /// A parsed template: its source and every tree it defines.
 #[derive(Debug)]
 struct Parsed {

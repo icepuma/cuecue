@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use super::Transfer;
 use crate::builtin::FuncId;
-use crate::error::{Bottom, MessageArg};
+use crate::error::{Bottom, MessageArg, MessageNode};
 use crate::value::{FuncType, Value};
 
 impl Transfer<'_> {
@@ -102,8 +102,13 @@ impl Transfer<'_> {
             }
             if let Some(msg) = &mut d.message {
                 for arg in &mut msg.args {
-                    if let MessageArg::Vertex(v) | MessageArg::Terms(v) = arg {
-                        *v = self.vertex(*v);
+                    match arg {
+                        MessageArg::Vertex(v)
+                        | MessageArg::Terms(v)
+                        | MessageArg::Node(_, MessageNode::Vertex(v)) => *v = self.vertex(*v),
+                        MessageArg::Node(_, MessageNode::Expression(e, _)) => *e = self.expr(*e),
+                        MessageArg::Node(_, MessageNode::Builtin(f)) => *f = self.builtin(*f),
+                        MessageArg::Scalar(_) => {}
                     }
                 }
             }

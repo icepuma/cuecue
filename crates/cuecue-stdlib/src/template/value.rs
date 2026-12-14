@@ -168,6 +168,8 @@ impl std::fmt::Debug for Method {
 /// A non-nil Go value of one of the types a template can see.
 #[derive(Debug, Clone)]
 pub(crate) enum Go<'a> {
+    Stringer(&'a super::StringArg<'a>),
+    Reference(&'static str, &'a (dyn std::fmt::Debug + Sync)),
     Bool(bool),
     /// Go `int`: template constants and `len`.
     Int(i64),
@@ -431,7 +433,7 @@ impl<'a> Go<'a> {
             Go::Bytes(_) | Go::List(_) => Kind::Slice,
             Go::Map(..) => Kind::Map,
             Go::Object(o) if o.integer.is_some() => Kind::Int,
-            Go::Big(_) | Go::Object(_) => Kind::Pointer,
+            Go::Big(_) | Go::Object(_) | Go::Reference(..) | Go::Stringer(_) => Kind::Pointer,
         }
     }
 
@@ -443,11 +445,12 @@ impl<'a> Go<'a> {
             Go::Uint8(_) => "uint8",
             Go::Float(_) => "float64",
             Go::Complex(..) => "complex128",
-            Go::Str(_, name) | Go::Map(_, name, _) => name,
+            Go::Str(_, name) | Go::Map(_, name, _) | Go::Reference(name, _) => name,
             Go::Bytes(_) => "[]uint8",
             Go::List(l) => l.name,
             Go::Big(_) => "*big.Int",
             Go::Object(o) => o.name,
+            Go::Stringer(s) => s.name,
         }
     }
 

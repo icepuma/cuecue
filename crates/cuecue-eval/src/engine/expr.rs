@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use crate::builtin::{ArgumentForm, FuncId};
 use crate::engine::Engine;
-use crate::error::{Bottom, Message, MessageArg};
+use crate::error::{Bottom, Message, MessageArg, MessageNode};
 use crate::ir::{ArcType, ExprId, Ir, UnOp};
 use crate::kind::{DefaultMode, Kind};
 use crate::label::Label;
@@ -1767,7 +1767,9 @@ impl Engine {
         // and give the result the source positions of its elements.
         let callee = called.map(|origin| origin.func);
         match (self.argument_form(called, &v), &v) {
-            (ArgumentForm::Conjunction, Value::Top) => return MessageArg::Node("_".into()),
+            (ArgumentForm::Conjunction, Value::Top) => {
+                return MessageArg::Node("_".into(), MessageNode::Expression(x, "*adt.Top"));
+            }
             (ArgumentForm::Conjunction | ArgumentForm::Disjunction, Value::Vertex(w)) => {
                 return MessageArg::Terms(*w);
             }
@@ -1793,7 +1795,8 @@ impl Engine {
         match c {
             Value::Bottom(_) => {
                 inputs.push(self.prog.pos(x));
-                MessageArg::Node(self.fmt_expr(x))
+                let kind = error_expr_type(self.prog.ir(x));
+                MessageArg::Node(self.fmt_expr(x), MessageNode::Expression(x, kind))
             }
             Value::Vertex(w) => {
                 // A close call distributes over alternatives. The resulting
@@ -1811,7 +1814,7 @@ impl Engine {
                     if !node.is_disjunction {
                         inputs.extend(self.node_positions(w));
                     }
-                    MessageArg::Node(self.fmt_wrapped(w, source))
+                    MessageArg::Node(self.fmt_wrapped(w, source), MessageNode::Vertex(w))
                 } else {
                     let arg = origin.unwrap_or(w);
                     inputs.extend(self.node_positions(arg));
@@ -1820,10 +1823,19 @@ impl Engine {
                     if self.store.v(arg).shared
                         && (self.store.v(w).is_struct || self.store.v(w).is_list)
                     {
-                        return MessageArg::Node(self.fmt_wrapped(arg, w));
+                        return MessageArg::Node(
+                            self.fmt_wrapped(arg, w),
+                            MessageNode::Vertex(arg),
+                        );
                     }
                     if !self.store.v(w).constraints().is_empty() {
                         inputs.extend(self.value_pos(w));
+                    }
+                    if let Some(&name) = self.prog.ranges.get(&x) {
+                        return MessageArg::Node(
+                            name.into(),
+                            MessageNode::Expression(x, "*adt.Conjunction"),
+                        );
                     }
                     MessageArg::Vertex(self.message_value(w))
                 }
@@ -1844,7 +1856,9 @@ impl Engine {
                         inputs.extend(self.arg_pos(&c, Some((arg, env))));
                     }
                 }
-                MessageArg::Node(self.fmt_value(&c))
+                let reference = origin.or(source).filter(|_| callee.is_none());
+                let node = message_node(x, reference, &c);
+                MessageArg::Node(self.fmt_value(&c), node)
             }
         }
     }
@@ -1980,11 +1994,7 @@ impl Engine {
                 .at(pos)
                 .primary_if_placed()
                 .at_all(&inputs);
-            if msg
-                .args
-                .iter()
-                .any(|a| matches!(a, MessageArg::Vertex(_) | MessageArg::Terms(_)))
-            {
+            if msg.args.iter().any(|a| !matches!(a, MessageArg::Scalar(_))) {
                 b.deferred().message = Some(msg);
             }
             return Value::bottom(b);
@@ -2001,6 +2011,50 @@ impl Engine {
                 .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
             Value::Str(Arc::from(s))
         }
+    }
+}
+
+fn message_node(expr: ExprId, reference: Option<VertexId>, value: &Value) -> MessageNode {
+    if let Some(w) = reference {
+        return MessageNode::Vertex(w);
+    }
+    let kind = match value {
+        Value::Func(id, _) => return MessageNode::Builtin(*id),
+        Value::Top => "*adt.Top",
+        Value::Null => "*adt.Null",
+        Value::Basic(_) => "*adt.BasicType",
+        Value::Bound(..) => "*adt.BoundValue",
+        Value::Validator(_) => "*adt.BuiltinValidator",
+        Value::Fn(_) => "*adt.FuncValue",
+        _ => unreachable!("concrete scalars and vertices handled by error_argument"),
+    };
+    MessageNode::Expression(expr, kind)
+}
+
+// A failed interpolation argument retains its expression, not its result.
+fn error_expr_type(expr: &Ir) -> &'static str {
+    match expr {
+        Ir::Binary { .. } | Ir::Unify(..) => "*adt.BinaryExpr",
+        Ir::Unary { .. } => "*adt.UnaryExpr",
+        Ir::Bound { .. } => "*adt.BoundExpr",
+        Ir::Disjunction { .. } => "*adt.DisjunctionExpr",
+        Ir::Call { .. } => "*adt.CallExpr",
+        Ir::FieldRef { .. } => "*adt.FieldReference",
+        Ir::LetRef { .. } => "*adt.LetReference",
+        Ir::ValueRef {
+            field_alias: true, ..
+        } => "*adt.DynamicReference",
+        Ir::ValueRef { .. } => "*adt.ValueReference",
+        Ir::LabelRef { .. } => "*adt.LabelReference",
+        Ir::Import(_) => "*adt.ImportReference",
+        Ir::Selector { .. } => "*adt.SelectorExpr",
+        Ir::Index { .. } => "*adt.IndexExpr",
+        Ir::Slice { .. } => "*adt.SliceExpr",
+        Ir::Interpolation { .. } => "*adt.Interpolation",
+        Ir::Struct(_) => "*adt.StructLit",
+        Ir::List { .. } => "*adt.ListLit",
+        Ir::Open(_) => "*adt.OpenExpr",
+        _ => "*adt.Bottom",
     }
 }
 

@@ -271,6 +271,7 @@ impl Printer {
             Go::Map(v, ..) => std::ptr::from_ref(*v).addr(),
             Go::Object(v) if v.integer.is_none() => std::sync::Arc::as_ptr(v).addr(),
             Go::Big(v) => std::ptr::from_ref(*v).addr(),
+            Go::Reference(_, value) => std::ptr::from_ref(*value).addr(),
             _ => {
                 self.bad_verb(Some(g), verb);
                 return;
@@ -314,7 +315,9 @@ impl Printer {
         }
         match g {
             // `%w` is only valid in `Errorf`; `handleMethods` rejects it for composite values.
-            Go::List(_) | Go::Map(..) | Go::Big(_) if verb == 'w' && !self.erroring => {
+            Go::List(_) | Go::Map(..) | Go::Big(_) | Go::Stringer(_)
+                if verb == 'w' && !self.erroring =>
+            {
                 self.bad_verb(Some(g), verb);
             }
             Go::Bytes(b) => self.fmt_bytes(b, verb, "[]byte"),
@@ -385,13 +388,37 @@ impl Printer {
                 self.buf.push(if self.f.sharp_v { b'}' } else { b']' });
             }
             Go::Object(o) => self.fmt_object(o, verb, depth),
+            Go::Stringer(s) => self.fmt_stringer(g, s, verb),
             Go::Big(b) if depth == 0 => {
                 self.buf.push(b'&');
                 self.buf.extend_from_slice(big_struct(b).as_bytes());
             }
             Go::Big(b) if !self.erroring => self.format_big(b, verb),
-            Go::Big(_) => self.fmt_pointer(g, verb),
+            Go::Big(_) | Go::Reference(..) => self.fmt_pointer(g, verb),
         }
+    }
+
+    fn fmt_stringer(&mut self, g: &Go<'_>, s: &super::StringArg<'_>, verb: char) {
+        if !self.erroring && !self.f.sharp_v && matches!(verb, 'v' | 's' | 'x' | 'X' | 'q') {
+            self.fmt_string(g, s.text, verb);
+            return;
+        }
+        if self.f.sharp_v {
+            self.buf.extend_from_slice(s.name.as_bytes());
+        }
+        self.buf.push(b'{');
+        for (i, &(field, name, target)) in s.fields.iter().enumerate() {
+            if i != 0 {
+                self.buf
+                    .extend_from_slice(if self.f.sharp_v { b", " } else { b" " });
+            }
+            if self.f.plus_v || self.f.sharp_v {
+                self.buf.extend_from_slice(field.as_bytes());
+                self.buf.push(b':');
+            }
+            self.fmt_pointer(&Go::Reference(name, target), verb);
+        }
+        self.buf.push(b'}');
     }
 
     fn fmt_object(&mut self, o: &std::sync::Arc<Object>, verb: char, depth: usize) {

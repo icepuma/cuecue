@@ -81,10 +81,19 @@ pub(crate) struct Message {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum MessageArg {
     Scalar(Vec<u8>),
-    Node(String),
+    Node(String, MessageNode),
     Vertex(crate::store::VertexId),
     /// The original elements of an and/or call, before simplification.
     Terms(crate::store::VertexId),
+}
+
+/// The node backing a compact message. Resolve its identity in the
+/// current arena only when formatting, including after a graph transfer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MessageNode {
+    Expression(crate::ir::ExprId, &'static str),
+    Vertex(crate::store::VertexId),
+    Builtin(crate::builtin::FuncId),
 }
 
 impl Bottom {
