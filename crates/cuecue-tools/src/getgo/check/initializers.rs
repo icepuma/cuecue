@@ -202,24 +202,20 @@ pub(super) fn is_builtin(name: &str) -> bool {
 impl Package {
     // A package declaration takes precedence over the universe block.
     // Methods have their own namespace and cannot shadow a builtin here.
+    pub(in crate::getgo) fn declares(&self, name: &str) -> bool {
+        self.files
+            .iter()
+            .flat_map(|f| &f.ast.decls)
+            .flat_map(package_names)
+            .any(|n| n.name == name)
+    }
+
     pub(in crate::getgo) fn builtin<'b>(&self, fun: &'b Expr) -> Option<&'b str> {
         let Expr::Ident(id) = fun.unparen() else {
             return None;
         };
         let name = id.name.as_str();
-        if !is_builtin(name) {
-            return None;
-        }
-        if self
-            .files
-            .iter()
-            .flat_map(|f| &f.ast.decls)
-            .flat_map(package_names)
-            .any(|n| n.name == name)
-        {
-            return None;
-        }
-        Some(name)
+        (is_builtin(name) && !self.declares(name)).then_some(name)
     }
 }
 

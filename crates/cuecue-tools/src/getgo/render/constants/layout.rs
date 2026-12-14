@@ -275,7 +275,13 @@ impl<'a> Measure<'_, 'a> {
                 Some("min" | "max") => return self.common(o, args),
                 Some("append") => return self.first_argument(o, args),
                 Some("recover") => return self.scalar("any"),
-                Some("new") => Kind::Pointer(o.typ(args.first()?)),
+                Some("new") => {
+                    let arg = args.first()?;
+                    Kind::Pointer(Operand {
+                        is_type: crate::getgo::check::is_type(self.writer.e, s.pkg, s.file, arg),
+                        ..o.at(arg)
+                    })
+                }
                 Some("complex") => {
                     return match self.common(o, args)?.kind {
                         Kind::Untyped(_) => self.untyped(Token::Imag),
@@ -323,16 +329,6 @@ impl<'a> Measure<'_, 'a> {
                 *self.seen = saved;
                 return result;
             }
-            Expr::Ident(n) if n.name == "iota" => {
-                return Some(Shape {
-                    named: None,
-                    layout: word,
-                    kind: Kind::Untyped(Token::Int),
-                });
-            }
-            Expr::Ident(n) if matches!(n.name.as_str(), "true" | "false") => {
-                return self.scalar("bool");
-            }
             Expr::Ident(_)
             | Expr::Selector { .. }
             | Expr::Index { .. }
@@ -351,11 +347,14 @@ impl<'a> Measure<'_, 'a> {
                     Expr::Index { x, .. } | Expr::IndexList { x, .. } if basic(x).is_some() => {
                         return self.named(o, s.pkg, basic(x)?);
                     }
-                    Expr::Ident(n) => {
-                        return self
-                            .scalar(&n.name)
-                            .or_else(|| self.named(o, s.pkg, &n.name));
+                    Expr::Ident(n) if s.pkg.declares(&n.name) => {
+                        return self.named(o, s.pkg, &n.name);
                     }
+                    Expr::Ident(n) if n.name == "iota" => return self.untyped(Token::Int),
+                    Expr::Ident(n) if matches!(n.name.as_str(), "true" | "false") => {
+                        return self.scalar("bool");
+                    }
+                    Expr::Ident(n) => return self.scalar(&n.name),
                     _ => return None,
                 }
             }
@@ -464,7 +463,12 @@ impl<'a> Measure<'_, 'a> {
         let mut mode = |x: &'a Expr| self.mode(&o.at(x));
         match o.expr {
             Expr::BasicLit(_) => Constant,
-            Expr::Ident(n) if matches!(n.name.as_str(), "true" | "false" | "iota") => Constant,
+            Expr::Ident(n)
+                if matches!(n.name.as_str(), "true" | "false" | "iota")
+                    && !s.pkg.declares(&n.name) =>
+            {
+                Constant
+            }
             Expr::Ident(n) => declaration_mode(s.pkg, &n.name),
             Expr::Selector { x, .. } => {
                 if let Some((pkg, name)) = s.named(self.writer.e, o.expr) {

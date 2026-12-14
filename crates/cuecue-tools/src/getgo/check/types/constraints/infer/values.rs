@@ -285,7 +285,9 @@ impl<'a> Ty<'a> {
                         ) {
                             self.at(x)
                         } else {
-                            self.at(x).single(seen)?.ty
+                            let mut value = self.at(x).single(seen)?;
+                            value.instantiate_without_target(self.file).ok()?;
+                            value.ty
                         };
                         typed(ty.pointer())
                     }

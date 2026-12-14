@@ -617,6 +617,19 @@ impl Set<'_> {
 }
 
 impl<'a> Ty<'a> {
+    // go/types.typeset visits the underlying type of every permitted term.
+    // A type parameter without specific terms cannot guarantee any shape.
+    fn underlying_types(&self) -> impl Iterator<Item = Self> + '_ {
+        let terms = self
+            .bound()
+            .and_then(|b| b.set().terms)
+            .filter(|ts| !ts.is_empty());
+        let ordinary = terms.is_none().then(|| self.underlying());
+        ordinary
+            .into_iter()
+            .chain(terms.into_iter().flatten().map(|t| t.ty.underlying()))
+    }
+
     fn set(&self) -> Set<'a> {
         self.type_set(&mut BTreeSet::new())
     }
@@ -718,6 +731,73 @@ pub(super) struct Pending<'a> {
 }
 
 impl<'a> Checker<'a, '_> {
+    // Go's commonUnder permits a mix of bidirectional and restricted
+    // channels only when all elements agree and the directions agree.
+    pub(super) fn make_arity(&self, x: &'a Expr) -> Result<usize, String> {
+        use crate::go::ast::{RECV, SEND};
+        let mut ty = Ty::new(self.e, self.pkg, self.file, x, &self.checks.invalid);
+        ty.bounds = self.bounds.clone();
+        let terms = match ty.bound() {
+            Some(bound) => bound.set().terms.ok_or("no specific type")?,
+            None => vec![Term { ty, tilde: false }],
+        };
+        let mut common: Option<(Ty<'_>, Ty<'_>)> = None;
+        for term in terms {
+            let t = term.ty;
+            let u = t.underlying();
+            if !matches!(
+                u.x,
+                Expr::ArrayType { len: None, .. } | Expr::MapType { .. } | Expr::ChanType { .. }
+            ) {
+                return Err("type must be slice, map, or channel".into());
+            }
+            if let Some((first, base)) = &common {
+                if let (
+                    Expr::ChanType {
+                        dir: d, value: v, ..
+                    },
+                    Expr::ChanType {
+                        dir: e, value: w, ..
+                    },
+                ) = (base.x, u.x)
+                {
+                    if base.at(v).key() != u.at(w).key() {
+                        return Err(format!(
+                            "channels {} and {} have different element types",
+                            first.text(),
+                            t.text()
+                        ));
+                    }
+                    if *d != SEND | RECV {
+                        if d != e && *e != SEND | RECV {
+                            return Err(format!(
+                                "channels {} and {} have conflicting directions",
+                                first.text(),
+                                t.text()
+                            ));
+                        }
+                        continue;
+                    }
+                } else if base.key() != u.key() {
+                    return Err(format!(
+                        "{} and {} have different underlying types",
+                        first.text(),
+                        t.text()
+                    ));
+                } else {
+                    continue;
+                }
+            }
+            common = Some((t, u));
+        }
+        let (_, base) = common.ok_or("no specific type")?;
+        Ok(if matches!(base.x, Expr::ArrayType { .. }) {
+            2
+        } else {
+            1
+        })
+    }
+
     pub(super) fn parameter(&self, t: &Expr) -> bool {
         matches!(t.unparen(),Expr::Ident(n) if self.bounds.contains_key(n.name.as_str()))
     }

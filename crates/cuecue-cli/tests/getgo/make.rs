@@ -1,4 +1,10 @@
 &[
+    ("func F[A,B any](A,B){};var V=make([]int,F)", false),
+    ("func F[A,B any](A,B){};var V=make(chan int,F[int])", false),
+    ("func F[A any](A){};var V=make([]int,F[int])", false),
+    ("func F[A,B any](A,B){};var V=[]int{}[F]", false),
+    ("func F[A,B any](A,B){};var V=[]int{}[F[int]:]", false),
+    ("func G[S ~[]E,E any](s S) E{return s[0]};var V=make([]int,G[[]int])", false),
     ("var V=make(_...)", false),
     ("var V=make([]missing,missing...)", false),
     ("var V=make([]int,len(1)...)", false),

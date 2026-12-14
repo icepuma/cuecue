@@ -7,7 +7,7 @@ use crate::getgo::{Decl, Expr, Extractor, FieldList, File, Package, Spec, export
 use crate::go::ast::FuncType;
 pub(super) use constraints::selector_error;
 pub(in crate::getgo) use constraints::{Ty, render_constraint};
-use operand::is_type;
+pub(in crate::getgo) use operand::is_type;
 use std::rc::Rc;
 use token::Token;
 

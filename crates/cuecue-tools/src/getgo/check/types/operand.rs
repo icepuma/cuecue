@@ -35,7 +35,12 @@ fn declared_type<'a>(
     }
 }
 
-pub(super) fn is_type(e: &Extractor<'_>, pkg: &Package, file: &File, mut x: &Expr) -> bool {
+pub(in crate::getgo) fn is_type(
+    e: &Extractor<'_>,
+    pkg: &Package,
+    file: &File,
+    mut x: &Expr,
+) -> bool {
     loop {
         x = x.unparen();
         match x {
@@ -158,7 +163,7 @@ impl<'a> Checker<'a, '_> {
     pub(super) fn new_arg(&mut self, arg: &'a Expr, call: &'a Expr) {
         use super::constraints::Check;
         let before = self.errors.len();
-        if is_type(self.e, self.pkg, self.file, arg) {
+        if self.parameter(arg) || is_type(self.e, self.pkg, self.file, arg) {
             self.type_operand(arg, false);
             if before == self.errors.len() {
                 self.defer(Check::Value(arg));
@@ -200,6 +205,7 @@ impl<'a> Checker<'a, '_> {
                 ),
             );
         }
+        self.checks.invalid.insert(std::ptr::from_ref(call));
         // go/types checks the sizes only after the type and arity succeed.
         self.checks
             .unused_args
@@ -295,20 +301,13 @@ impl<'a> Checker<'a, '_> {
                 return None;
             }
         }
-        match super::constraints::underlying_expr(
-            self.e,
-            self.pkg,
-            self.file,
-            typ,
-            &BTreeSet::new(),
-        ) {
-            Expr::ArrayType { len: None, .. } => Some(2),
-            Expr::MapType { .. } | Expr::ChanType { .. } => Some(1),
-            _ => {
+        match self.make_arity(typ) {
+            Ok(min) => Some(min),
+            Err(reason) => {
                 self.error(
                     typ.pos(),
                     format!(
-                        "invalid argument: cannot make {}: type must be slice, map, or channel",
+                        "invalid argument: cannot make {}: {reason}",
                         self.file.type_expression(typ)
                     ),
                 );

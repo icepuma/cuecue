@@ -51,11 +51,14 @@ impl Context<'_> {
 
     fn check_size_type(&mut self, size: &Expr, literal: Option<&Expr>) {
         let mut seen = BTreeSet::from_iter(literal.map(std::ptr::from_ref));
-        let arg = match self.single_operand_in(size, "value", &mut seen) {
+        let mut arg = match self.single_operand_in(size, "value", &mut seen) {
             Ok(Some(arg)) => arg,
             Ok(None) => return,
             Err(msg) => return self.errors.push(msg),
         };
+        if let Err((pos, msg)) = arg.instantiate_without_target(self.file) {
+            return self.error(pos, msg);
+        }
         match self.ty(size).runtime_bound(&arg, "index") {
             Err((pos, msg)) => return self.error(pos, msg),
             Ok(errors) => self.report(errors),

@@ -29,19 +29,50 @@ pub(super) fn failure(actual: &Ty<'_>, want: &Ty<'_>) -> Option<String> {
     {
         return Some(": need type assertion".into());
     }
-    (actual.key() != want.key() && !assignable(actual, want)).then(String::new)
-}
-
-fn assignable(actual: &Ty<'_>, want: &Ty<'_>) -> bool {
     let a = actual.expand(true);
     let b = want.expand(true);
-    // Identical underlying types suffice when at least one type is unnamed.
-    // Predeclared basic types, like defined types, count as named.
-    let named = |ty: &Ty<'_>| {
-        ty.signature.is_none()
-            && (matches!(ty.x, Expr::Ident(_) | Expr::Selector { .. }) || ty.named().is_some())
+    // go/types.operand.assignableTo checks every specific term when
+    // the opposite operand has no name. Keep the first failing term.
+    let (bound, from_param) = match (a.bound(), b.bound()) {
+        (Some(t), _) if !named(&b) => (t, true),
+        (_, Some(t)) if !named(&a) => (t, false),
+        _ => return (!assignable(&a, &b)).then(String::new),
     };
-    if named(&a) && named(&b) {
+    let Some(terms) = bound.set().terms.filter(|t| !t.is_empty()) else {
+        return Some(String::new());
+    };
+    for term in terms {
+        let t = term.ty.expand(true);
+        if from_param && !assignable(&t, &b) {
+            return Some(format!(
+                ": cannot assign {} (in {}) to {}",
+                term.ty.text(),
+                a.text(),
+                want.text()
+            ));
+        }
+        if !from_param && !assignable(&a, &t) {
+            return Some(format!(
+                ": cannot assign {} to {} (in {})",
+                actual.text(),
+                term.ty.text(),
+                b.text()
+            ));
+        }
+    }
+    None
+}
+
+fn named(ty: &Ty<'_>) -> bool {
+    ty.signature.is_none()
+        && (matches!(ty.x, Expr::Ident(_) | Expr::Selector { .. }) || ty.named().is_some())
+}
+
+fn assignable(a: &Ty<'_>, b: &Ty<'_>) -> bool {
+    if a.key() == b.key() {
+        return true;
+    }
+    if named(a) && named(b) {
         return false;
     }
     let a = a.underlying();
@@ -97,6 +128,27 @@ pub(super) fn check_value(
             ),
         )
     };
+    // An untyped operand must be representable by every specific type
+    // of the parameter. A failure names the parameter, not a single term.
+    if let Some(kind) = arg.untyped
+        && want.bound().is_some()
+    {
+        for ty in want.underlying_types() {
+            if kind == "nil" {
+                if !nilable(&ty) {
+                    return Err(error("nil".into(), want, ""));
+                }
+            } else if arg.implicit_error(call, &ty.text()).is_some() {
+                return Err(error(arg.operand(call), want, ""));
+            } else {
+                let diagnostics = call.update_expr_type(arg.x, &ty);
+                if !diagnostics.is_empty() {
+                    return Ok(diagnostics);
+                }
+            }
+        }
+        return Ok(Vec::new());
+    }
     if arg.untyped == Some("nil") {
         return if nilable(&u) {
             Ok(Vec::new())
@@ -209,6 +261,9 @@ impl Actual<'_> {
 
 impl Ty<'_> {
     fn described_type(&self) -> String {
+        if let Some(bound) = self.bound() {
+            return format!("type {} constrained by {}", self.text(), bound.text());
+        }
         let ty = self;
         let kind = if ty
             .named()

@@ -214,36 +214,48 @@ impl<'a> Ty<'a> {
             return Ok(errors);
         }
         let arg = &args[0];
-        let base = arg.ty.underlying();
-        let error = match (name, base.x) {
-            ("clear", Expr::MapType { .. } | Expr::ArrayType { len: None, .. }) => {
-                return Ok(errors);
-            }
-            ("clear", _) => format!(
-                "invalid argument: cannot clear {}: argument must be (or constrained by) map or slice",
-                arg.operand(self)
-            ),
-            ("close", Expr::ChanType { dir, .. }) if *dir == crate::go::ast::RECV => format!(
-                "invalid operation: cannot close receive-only channel {}",
-                arg.operand(self)
-            ),
-            ("close", Expr::ChanType { .. }) => return Ok(errors),
-            ("close", _) => format!(
-                "invalid operation: cannot close non-channel {}",
-                arg.operand(self)
-            ),
-            ("delete", Expr::MapType { key, .. }) => {
-                return assign::check(self, &args[1], &base.at(key));
-            }
-            ("delete", _) => format!("invalid argument: {} is not a map", arg.operand(self)),
-            _ => unreachable!("statement builtin"),
-        };
-        Err((arg.x.pos(), error))
+        let mut map_key: Option<Ty<'_>> = None;
+        for base in arg.ty.underlying_types() {
+            let error = match (name, base.x) {
+                ("clear", Expr::MapType { .. } | Expr::ArrayType { len: None, .. }) => continue,
+                ("clear", _) => format!(
+                    "invalid argument: cannot clear {}: argument must be (or constrained by) map or slice",
+                    arg.operand(self)
+                ),
+                ("close", Expr::ChanType { dir, .. }) if *dir == crate::go::ast::RECV => format!(
+                    "invalid operation: cannot close receive-only channel {}",
+                    arg.operand(self)
+                ),
+                ("close", Expr::ChanType { .. }) => continue,
+                ("close", _) => format!(
+                    "invalid operation: cannot close non-channel {}",
+                    arg.operand(self)
+                ),
+                ("delete", Expr::MapType { key, .. }) => {
+                    let key = base.at(key);
+                    if map_key.as_ref().is_some_and(|k| k.key() != key.key()) {
+                        format!(
+                            "invalid argument: maps of {} must have identical key types",
+                            arg.operand(self)
+                        )
+                    } else {
+                        map_key = Some(key);
+                        continue;
+                    }
+                }
+                ("delete", _) => format!("invalid argument: {} is not a map", arg.operand(self)),
+                _ => unreachable!("statement builtin"),
+            };
+            return Err((arg.x.pos(), error));
+        }
+        if let Some(key) = map_key {
+            return assign::check(self, &args[1], &key);
+        }
+        Ok(errors)
     }
 
     fn has_length(&self, name: &str) -> bool {
-        let u = self.underlying();
-        match u.x {
+        self.underlying_types().all(|u| match u.x {
             Expr::ArrayType { .. } | Expr::ChanType { .. } => true,
             Expr::Star { x, .. } => {
                 matches!(u.at(x).underlying().x, Expr::ArrayType { len: Some(_), .. })
@@ -251,7 +263,7 @@ impl<'a> Ty<'a> {
             Expr::MapType { .. } => name == "len",
             Expr::Ident(n) => name == "len" && n.name == "string",
             _ => false,
-        }
+        })
     }
 
     fn slice_call(
@@ -262,12 +274,18 @@ impl<'a> Ty<'a> {
     ) -> Result<Vec<Diagnostic>, Diagnostic> {
         let dst = &args[0];
         let elem = dst.slice_element(self, name)?;
+        // Go checks the byte/string form on the expanded tuple before
+        // it applies ordinary variadic argument rules.
+        if (name == "copy" || spread)
+            && args.len() == 2
+            && elem.key() == "uint8"
+            && args[1].byte_source(spread)
+        {
+            return Ok(Vec::new());
+        }
         if name == "copy" {
             let src = &args[1];
             let other = if src.is_string() {
-                if elem.key() == "uint8" {
-                    return Ok(Vec::new());
-                }
                 "byte".to_owned()
             } else {
                 let other = src.slice_element(self, name)?;
@@ -290,9 +308,6 @@ impl<'a> Ty<'a> {
             if let Err(e) = arity::check(self, &[dst.ty.clone(), elem.clone().variadic()], args) {
                 return Ok(vec![e]);
             }
-            if elem.key() == "uint8" && args[1].is_string() {
-                return Ok(Vec::new());
-            }
             return Ok(assign::check(self, &args[1], &elem.slice()).unwrap_or_else(|e| vec![e]));
         }
         Ok(args[1..]
@@ -304,23 +319,50 @@ impl<'a> Ty<'a> {
 
 impl<'a> Actual<'a> {
     fn is_string(&self) -> bool {
-        matches!(self.ty.underlying().x, Expr::Ident(n) if n.name == "string")
+        self.ty
+            .underlying_types()
+            .all(|u| matches!(u.x, Expr::Ident(n) if n.name == "string"))
+    }
+
+    fn byte_source(&self, spread: bool) -> bool {
+        let mut has_string = false;
+        for u in self.ty.underlying_types() {
+            match u.x {
+                Expr::Ident(n) if n.name == "string" => has_string = true,
+                Expr::ArrayType { len: None, elt, .. } if u.at(elt).key() == "uint8" => {}
+                _ => return false,
+            }
+        }
+        !spread || has_string
     }
 
     fn slice_element(&self, site: &Ty<'_>, name: &str) -> Result<Ty<'a>, Diagnostic> {
-        let u = self.ty.underlying();
-        if let Expr::ArrayType { len: None, elt, .. } = u.x {
-            return Ok(u.at(elt));
+        let mut element: Option<Ty<'a>> = None;
+        let error = |msg: String| (self.x.pos(), format!("invalid {name}: {msg}"));
+        for u in self.ty.underlying_types() {
+            let Expr::ArrayType { len: None, elt, .. } = u.x else {
+                let have = if self.untyped == Some("nil") {
+                    "untyped nil".into()
+                } else {
+                    self.operand(site)
+                };
+                return Err(error(format!("argument must be a slice; have {have}")));
+            };
+            let next = u.at(elt);
+            if let Some(first) = &element {
+                if first.key() != next.key() {
+                    return Err(error(format!(
+                        "mismatched slice element types {} and {} in {}",
+                        first.text(),
+                        next.text(),
+                        self.operand(site)
+                    )));
+                }
+            } else {
+                element = Some(next);
+            }
         }
-        let have = if self.untyped == Some("nil") {
-            "untyped nil".into()
-        } else {
-            self.operand(site)
-        };
-        Err((
-            self.x.pos(),
-            format!("invalid {name}: argument must be a slice; have {have}"),
-        ))
+        Ok(element.expect("underlying types always includes at least one type"))
     }
 
     pub(super) fn operand(&self, site: &Ty<'_>) -> String {

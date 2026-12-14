@@ -1,4 +1,11 @@
 &[
+    ("func f[S ~[]E,E any](s S) E{return s[0]};var V *func([]int)int=new(f[[]int])", true),
+    ("import \"unsafe\";var p *[5]int;const V=unsafe.Sizeof(*new(*p))", true),
+    ("import \"unsafe\";const V=unsafe.Sizeof(*new([]int32{}[0]))", true),
+    ("import \"unsafe\";const V=unsafe.Sizeof(*new([]byte{}))", true),
+    ("import \"unsafe\";const V=unsafe.Sizeof(*new(&[5]int{}))", true),
+    ("import \"unsafe\";const V=unsafe.Sizeof(*new(int))", true),
+    ("import \"unsafe\";const V=unsafe.Sizeof(*new(*int))", true),
     ("var V=new(1)", true),
     ("var V=new(nil)", false),
     ("var V=new(\"a\")", true),
