@@ -176,6 +176,9 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 - [x] Check `Value.Subsume` results for 96 operand pairs under all eight
       combinations of Raw, Schema and Final. Include the OpenLists experiment.
       Check five recursive lists with and without default selection.
+- [x] Add `Context::build_instance` for loaded, standalone and builtin
+      package roots. Keep imported snapshots across reloads. A child field
+      has no instance. Use the root from `reference_path` for its import.
 - [x] Add `Context::fields_with` for Go's ordered field options. Preserve
       default and alias paths. Return missing required fields with their
       own errors and continue iteration after a child error.

@@ -79,6 +79,15 @@ fn imported_references_keep_the_original_package_instance() -> Result<(), Error>
         refs.push((ctx.reference_path(x).expect("library root"), n));
     }
     for ((root, path), n) in refs {
+        let inst = ctx.build_instance(root).expect("imported package");
+        assert_eq!(inst.package, "lib");
+        assert_eq!(
+            inst.files[0].src,
+            format!(
+                r#"package lib
+#D: [{{"a.b": {n}}}]"#
+            )
+        );
         assert_eq!(
             path.selectors(),
             [
@@ -161,6 +170,8 @@ import "example.com/lib"
     let inner = ctx.lookup(leaf, "#MyLeaf.Inner").expect("embedded field");
     let (library, path) = ctx.reference_path(inner).expect("reference to #Inner");
     assert_ne!(library, leaf);
+    assert_eq!(ctx.build_instance(library).expect("library").package, "lib");
+    assert!(ctx.build_instance(inner).is_none());
     assert_eq!(path.selectors(), [Selector::Definition("#Inner")]);
     let target = ctx
         .lookup_path(library, &path.selectors())

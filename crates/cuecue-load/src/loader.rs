@@ -665,8 +665,6 @@ impl<'a> Loader<'a> {
                 None => dir.to_owned(),
             },
             files: b.files.iter().map(|f| (**f).clone()).collect(),
-            invalid_files: Vec::new(),
-            incomplete: false,
             other_files: b.other_files,
             ignored_files: b
                 .ignored
@@ -683,12 +681,7 @@ impl<'a> Loader<'a> {
                 .collect(),
             module: loc.module.clone(),
             language_version: loc.version.clone(),
-            imports: Vec::new(),
-            import_error: None,
-            embeds: Vec::new(),
-            data: Vec::new(),
-            id: String::new(),
-            fingerprint: 0,
+            ..Instance::empty()
         }
     }
 

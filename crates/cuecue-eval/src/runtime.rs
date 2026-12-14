@@ -286,16 +286,7 @@ impl Runtime {
     /// Looks up a field path below `v` (`a.b.#c`, `_h` hidden fields of `v`'s package),
     /// evaluating only what is needed.
     pub fn lookup_path(&mut self, v: VertexId, path: &[&str]) -> Option<VertexId> {
-        let mut root = v;
-        while let Some(p) = self.eng.store.v(root).parent {
-            root = p;
-        }
-        let scope = self
-            .eng
-            .pkgs
-            .iter()
-            .find(|p| p.root == Some(root))
-            .map_or_else(String::new, |p| p.scope.clone());
+        let scope = self.package_scope(self.root_of(v));
         let mut cur = v;
         for name in path {
             let l = Label::ident(&mut self.eng.int, name, &scope);
@@ -805,6 +796,17 @@ impl Runtime {
     /// A label as written in CUE source (`a`, `"a-b"`, `#A`, `_h`, `3`).
     pub fn label_selector(&self, l: Label) -> String {
         l.selector(&self.eng.int)
+    }
+
+    /// The package registered for this exact root and, for builtins, its import path.
+    /// Do not create roots for imports that have not yet been evaluated.
+    pub fn root_package(&self, v: VertexId) -> Option<(PkgId, Option<&str>)> {
+        let i = self.eng.pkgs.iter().position(|p| p.root == Some(v))?;
+        let p = &self.eng.pkgs[i];
+        Some((
+            PkgId(u32::try_from(i).ok()?),
+            p.builtin.map(|_| p.path.as_str()),
+        ))
     }
 
     /// The scope of hidden labels in the package whose root is `v` (`""` if `v` is not a

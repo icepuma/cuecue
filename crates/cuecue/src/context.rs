@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
+use std::sync::Arc;
 
 use cuecue_eval::builtin::Registry;
 use cuecue_eval::{
@@ -131,6 +132,7 @@ pub struct Context {
     parents: Vec<Value>,
     parent_ids: HashMap<Value, std::num::NonZeroUsize>,
     pkgs: HashMap<ImportKey, PkgId>,
+    instances: HashMap<PkgId, Arc<Instance>>,
     /// The import path each imported package was first written as, by package key.
     import_paths: HashMap<String, String>,
     anon: u32,
@@ -257,6 +259,18 @@ impl Context {
         Value::new(self.rt.root_of(v.0))
     }
 
+    /// Go's `Value.BuildInstance`. Only a package root has a build instance.
+    /// For an imported reference, use the root from [`Context::reference_path`].
+    pub fn build_instance(&mut self, v: Value) -> Option<&Instance> {
+        let (id, builtin) = self.rt.root_package(v.0)?;
+        if let Some(path) = builtin {
+            self.instances
+                .entry(id)
+                .or_insert_with(|| Arc::new(Instance::builtin(path)));
+        }
+        self.instances.get(&id).map(Arc::as_ref)
+    }
+
     /// A context with the given builtin packages (stdlib, host packages).
     pub fn with_registry(registry: Registry) -> Context {
         // Go's runtime reads `CUE_DEBUG` when it is made (`cuedebug.Init` in `runtime.New`).
@@ -268,6 +282,7 @@ impl Context {
             parents: Vec::new(),
             parent_ids: HashMap::new(),
             pkgs: HashMap::new(),
+            instances: HashMap::new(),
             import_paths: HashMap::new(),
             anon: 0,
             dir: String::new(),
@@ -346,7 +361,7 @@ impl Context {
 
     /// Like [`Context::build`], placing data documents as `opts` says.
     pub fn build_with(&mut self, inst: &Instance, opts: &DataOptions) -> Result<Value, Error> {
-        let id = self.compile_instance(inst, None, None)?;
+        let id = self.compile_instance(Arc::new(inst.clone()), None, None)?;
         let root = Value::new(self.rt.root(id));
         if inst.data.is_empty() {
             return Ok(root);
@@ -908,13 +923,28 @@ impl Context {
         self.anon += 1;
         let key = format!("data:{}", self.anon);
         let id = self.rt.declare_package(&key);
+        let mut instance = None;
+        let (ast, scope) = match mode {
+            SourceMode::Data(scope) => (&parsed.ast, scope.unwrap_or(&key)),
+            SourceMode::Cue(opts) => {
+                let scopes = self.scope_chain(opts.scope);
+                self.rt
+                    .set_package_context(id, &scopes, opts.infer_builtins);
+                let inst = instance.insert(Instance::from_parsed(
+                    self.files[fi].key.clone(),
+                    text.to_owned(),
+                    parsed,
+                    opts.import_path,
+                ));
+                (&inst.files[0].parsed.ast, inst.id.as_str())
+            }
+        };
         let srcs = [SourceFile {
             file,
-            ast: &parsed.ast,
+            ast,
             src: text,
         }];
         // Standard library imports (generated files import e.g. `strings`).
-        let ast = &parsed.ast;
         let mut map: HashMap<String, PkgId> = HashMap::new();
         for spec in &ast[ast.file.imports] {
             if let Some(path) = cuecue_syntax::scope::go_unquote(spec.path.text(text))
@@ -923,24 +953,6 @@ impl Context {
                 map.insert(path, p);
             }
         }
-        let package;
-        let scope = match mode {
-            SourceMode::Data(scope) => scope.unwrap_or(&key),
-            SourceMode::Cue(opts) => {
-                let scopes = self.scope_chain(opts.scope);
-                self.rt
-                    .set_package_context(id, &scopes, opts.infer_builtins);
-                if opts.import_path.is_empty() {
-                    package = match ast.file.package.map(|p| ast.name(p.name)) {
-                        None | Some("_") => "_".to_owned(),
-                        Some(name) => format!(":{name}"),
-                    };
-                    &package
-                } else {
-                    opts.import_path
-                }
-            }
-        };
         // Standalone files use the current language version, independently
         // of any module loaded earlier in this context.
         self.rt.set_data_mode(true);
@@ -950,6 +962,9 @@ impl Context {
         self.rt.set_data_mode(false);
         if !errs.is_empty() {
             return Err(self.compile_errors(&errs));
+        }
+        if let Some(inst) = instance {
+            self.instances.insert(id, Arc::new(inst));
         }
         Ok(Value::new(self.rt.root(id)))
     }
@@ -1123,7 +1138,8 @@ impl Context {
         Value::new(self.rt.new_list(values.iter().map(|v| v.0)))
     }
 
-    /// Compiles a single file without imports of non-builtin packages.
+    /// Loads a single file from memory. Diagnostics use loader-relative paths.
+    /// Use [`Context::compile_str_with`] to preserve the filename verbatim.
     pub fn compile_str(&mut self, name: &str, src: &str) -> Result<Value, Error> {
         let fs: cuecue_load::MemFs = [(name.to_owned(), src.to_owned())].into_iter().collect();
         let v = self.load(&fs, "", &[name.to_owned()])?;
@@ -1421,7 +1437,7 @@ impl Context {
     /// files do not declare may refer to the fields of `scope`. Data files of `inst` are
     /// not used.
     pub fn build_in(&mut self, inst: &Instance, scope: Value) -> Result<Value, Error> {
-        let id = self.compile_instance(inst, None, Some(scope))?;
+        let id = self.compile_instance(Arc::new(inst.clone()), None, Some(scope))?;
         Ok(Value::new(self.rt.root(id)))
     }
 
@@ -1432,7 +1448,7 @@ impl Context {
         Value::new(self.rt.merge(&ids))
     }
 
-    fn compile_import(&mut self, dep: &Instance, path: &str) -> Result<PkgId, Error> {
+    fn compile_import(&mut self, dep: &Arc<Instance>, path: &str) -> Result<PkgId, Error> {
         let key = ImportKey {
             package: dep.key(),
             module: dep
@@ -1447,7 +1463,7 @@ impl Context {
         }
         // The loader rejects cycles. Only publish an import after all its files
         // and dependencies have compiled successfully.
-        let id = self.compile_instance(dep, Some(&key.package), None)?;
+        let id = self.compile_instance(Arc::clone(dep), Some(&key.package), None)?;
         self.import_paths
             .entry(key.package.clone())
             .or_insert_with(|| path.to_owned());
@@ -1457,7 +1473,7 @@ impl Context {
 
     fn compile_instance(
         &mut self,
-        inst: &Instance,
+        inst: Arc<Instance>,
         key: Option<&str>,
         outer: Option<Value>,
     ) -> Result<PkgId, Error> {
@@ -1531,7 +1547,7 @@ impl Context {
                 src: &f.src,
             })
             .collect();
-        let parsed = self.parse_injections(inst, base)?;
+        let parsed = self.parse_injections(&inst, base)?;
         let injections = injections(&parsed);
         // Go qualifies hidden fields with build.Instance.ID(). The cache key is
         // private to this context and can contain a filesystem path.
@@ -1552,6 +1568,7 @@ impl Context {
         if !errs.is_empty() {
             return Err(self.compile_errors(&errs));
         }
+        self.instances.insert(id, inst);
         Ok(id)
     }
 

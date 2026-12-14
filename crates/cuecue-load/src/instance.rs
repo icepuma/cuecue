@@ -54,6 +54,15 @@ impl File {
             opts = opts.with_version(v.clone());
         }
         let parsed = parse_file_with(&src, FileId(0), &opts);
+        Self::from_parsed(path, src, language_version, parsed)
+    }
+
+    fn from_parsed(
+        path: String,
+        src: String,
+        language_version: Option<String>,
+        parsed: ParseResult,
+    ) -> Self {
         let ast = &parsed.ast;
         let package = ast.file.package.map(|id| ast.name(id.name).to_owned());
         let imports = ast[ast.file.imports]
@@ -382,6 +391,66 @@ pub struct Dependencies {
 }
 
 impl Instance {
+    pub(crate) fn empty() -> Self {
+        Self {
+            import_path: String::new(),
+            display_path: String::new(),
+            package: String::new(),
+            dir: String::new(),
+            files: Vec::new(),
+            ignored_files: Vec::new(),
+            invalid_files: Vec::new(),
+            incomplete: false,
+            import_error: None,
+            other_files: Vec::new(),
+            module: None,
+            language_version: None,
+            imports: Vec::new(),
+            embeds: Vec::new(),
+            data: Vec::new(),
+            id: String::new(),
+            fingerprint: 0,
+        }
+    }
+
+    /// A builtin package supplied by the runtime, without source files.
+    pub fn builtin(path: &str) -> Self {
+        let mut inst = Self {
+            import_path: path.into(),
+            package: path.rsplit('/').next().unwrap_or(path).into(),
+            id: path.into(),
+            ..Self::empty()
+        };
+        inst.compute_fingerprint();
+        inst
+    }
+
+    /// The standalone instance for a parsed file compiled with an optional import path.
+    pub fn from_parsed(path: String, src: String, parsed: ParseResult, import_path: &str) -> Self {
+        let file = File::from_parsed(path.clone(), src, None, parsed);
+        let mut inst = Self {
+            import_path: import_path.into(),
+            dir: path,
+            id: import_path.into(),
+            ..Self::empty()
+        };
+        inst.package = if import_path.is_empty() {
+            file.package.clone().unwrap_or_else(|| "_".into())
+        } else {
+            cuecue_syntax::scope::import_qualifier(import_path)
+        };
+        if import_path.is_empty() {
+            inst.id = if inst.package == "_" {
+                "_".into()
+            } else {
+                format!(":{}", inst.package)
+            };
+        }
+        inst.files.push(file);
+        inst.compute_fingerprint();
+        inst
+    }
+
     /// A hash of everything the instance's value depends on: file paths and contents, the
     /// language version, injected tags, embedded and data files, and the fingerprints of its
     /// imports. Two loads with the same fingerprint evaluate the same (incremental evaluation
