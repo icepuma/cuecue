@@ -716,7 +716,11 @@ impl Engine {
         let Value::Vertex(w) = value else {
             return false;
         };
-        let v = self.store.v(self.store.deref(*w));
+        self.closed_vertex(self.store.deref(*w))
+    }
+
+    pub(crate) fn closed_vertex(&self, w: VertexId) -> bool {
+        let v = self.store.v(w);
         let closed = v.closed_recursive
             || v.allowed()
                 .iter()

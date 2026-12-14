@@ -49,7 +49,7 @@ pub use cuecue_eval::builtin;
 pub use cuecue_eval::builtin::Registry;
 pub use cuecue_eval::{
     Attr, Clause, Conjunct, Constraint, Decl, Elem, Exported, Expr, Hoisted, Int, Kind, Limits,
-    Literal, Num, NumKind, Op, Reference, Selector, SrcKind, Stats,
+    Literal, Num, NumKind, Op, Reference, Selector, SrcKind, Stats, SubsumeOptions,
 };
 pub use cuecue_load::{
     Dependencies, EmbedDecoder, FileSystem, Instance, Interpretation, LoadConfig, LoadError,

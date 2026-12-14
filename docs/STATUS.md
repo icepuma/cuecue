@@ -163,6 +163,9 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 - [x] Provide `Context::encode` and `Context::decode` with the default
       `serde` feature. Check 13 cases for bytes, numeric limits, signed zero,
       enums, maps, schema constraints, defaults and nesting depth.
+- [x] Check `Value.Subsume` results for 96 operand pairs under all eight
+      combinations of Raw, Schema and Final. Include the OpenLists experiment.
+      Check five recursive lists with and without default selection.
 - [x] Support `Value.Null` with `Context::value_null`. Compare its diagnostics
       and `is_null` with Go for 12 inputs, including defaults and conflicts.
 - [x] Support `Value.Len` on lists, strings and bytes. Open lists return

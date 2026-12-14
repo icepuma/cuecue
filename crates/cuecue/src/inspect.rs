@@ -391,6 +391,11 @@ impl Context {
         self.rt.subsumes(a.0, b.0)
     }
 
+    /// Compare values with Go CUE's raw, schema and final options.
+    pub fn subsumes_with(&mut self, a: Value, b: Value, options: crate::SubsumeOptions) -> bool {
+        self.rt.subsumes_with(a.0, b.0, options)
+    }
+
     /// [`Context::subsumes`] in schema mode (Go's `a.Subsume(b, cue.Schema())`): closedness
     /// is ignored, so `{}` subsumes `{x: string}` even in a definition.
     pub fn subsumes_schema(&mut self, a: Value, b: Value) -> bool {

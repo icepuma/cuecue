@@ -8,29 +8,30 @@ use crate::kind::Kind;
 use crate::runtime::Runtime;
 use crate::store::VertexId;
 
-/// The state of one subsumption check (Go's `subsumer`).
-struct Sub {
-    /// Closedness is ignored (Go's `IgnoreClosedness`, `cue.Schema()`).
-    schema: bool,
-    /// The result may be a false negative (Go's `inexact`): pattern constraints could not
-    /// be compared.
-    inexact: bool,
-    /// The pairs of (resolved) vertices being compared. Recursive values (`#T: {a?: #T}`)
-    /// lead back to a pair in progress, which then holds (Go's `active` pairs).
-    active: HashSet<(VertexId, VertexId)>,
-    /// Both sides take their defaults (Go's `Defaults` and `LeftDefault`, set by trim).
-    defaults: bool,
+/// Options for Go CUE's `Value.Subsume`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SubsumeOptions {
+    /// Compare all alternatives of the right operand, including non-default ones.
+    pub raw: bool,
+    /// Ignore struct closedness. List lengths still apply.
+    pub schema: bool,
+    /// Interpret the right operand as final data. This also takes its defaults.
+    pub final_data: bool,
 }
 
-impl Sub {
-    fn new(schema: bool) -> Self {
-        Sub {
-            schema,
-            inexact: false,
-            active: HashSet::new(),
-            defaults: false,
-        }
+impl SubsumeOptions {
+    fn defaults(self) -> bool {
+        !self.raw || self.final_data
     }
+}
+
+#[derive(Default)]
+struct Sub {
+    options: SubsumeOptions,
+    // Simplification and trimming can also select defaults on the left.
+    left_default: bool,
+    inexact: bool,
+    active: HashSet<(VertexId, VertexId)>,
 }
 
 fn same(a: &Literal, b: &Literal) -> bool {
@@ -59,67 +60,78 @@ fn implies(b: &Constraint, a: &Constraint) -> bool {
     if ao == bo && same(av, bv) {
         return true;
     }
-    let (Literal::Num(x), Literal::Num(y)) = (av, bv) else {
-        return false;
+    let c = match (av, bv) {
+        (Literal::Num(x), Literal::Num(y)) => y.compare(x),
+        (Literal::String(x), Literal::String(y)) => y.cmp(x),
+        (Literal::Bytes(x), Literal::Bytes(y)) => y.cmp(x),
+        _ => return false,
     };
-    let c = y.compare(x);
     match (*ao, *bo) {
-        (">=", ">=" | ">") | (">", ">") => c != Ordering::Less,
-        (">", ">=") => c == Ordering::Greater,
-        ("<=", "<=" | "<") | ("<", "<") => c != Ordering::Greater,
-        ("<", "<=") => c == Ordering::Less,
+        (">=", ">=" | ">") | (">" | "!=", ">") => c != Ordering::Less,
+        (">" | "!=", ">=") => c == Ordering::Greater,
+        ("<=", "<=" | "<") | ("<" | "!=", "<") => c != Ordering::Greater,
+        ("<" | "!=", "<=") => c == Ordering::Less,
         _ => false,
     }
 }
 
 impl Runtime {
-    /// Whether every instance of `b` is an instance of `a` (Go's `a.Subsume(b)`), defaults
-    /// ignored. Structs compare field by field, a closed `a` rejects fields it does not
-    /// declare; bounds compare numerically (`>=0` subsumes `>1`).
+    /// Whether `a` subsumes `b`, applying defaults to `b`.
     pub fn subsumes(&mut self, a: VertexId, b: VertexId) -> bool {
-        self.subsumes_at(a, b, &mut Sub::new(false))
+        self.subsumes_with(a, b, SubsumeOptions::default())
     }
 
-    /// [`Runtime::subsumes`] in schema mode (Go's `a.Subsume(b, cue.Schema())`): closedness
-    /// is ignored, so `{}` subsumes `{x: string}` even in a definition.
+    /// Check subsumption with the specified Go CUE options.
+    pub fn subsumes_with(&mut self, a: VertexId, b: VertexId, options: SubsumeOptions) -> bool {
+        self.subsumes_at(
+            a,
+            b,
+            &mut Sub {
+                options,
+                ..Sub::default()
+            },
+        )
+    }
+
+    /// Ignore struct closedness as in Go's `cue.Schema()`.
     pub fn subsumes_schema(&mut self, a: VertexId, b: VertexId) -> bool {
-        self.subsumes_at(a, b, &mut Sub::new(true))
+        self.subsumes_with(
+            a,
+            b,
+            SubsumeOptions {
+                schema: true,
+                ..SubsumeOptions::default()
+            },
+        )
     }
 
-    /// [`Runtime::subsumes_schema`], also true when the check failed inexactly: pattern
-    /// constraints could not be compared, so `a` may subsume `b` after all (Go's error
-    /// wrapping `subsume.ErrInexact`, which Go's openapi encoder counts as subsumed).
+    /// Go's `OpenAPI` encoder treats an inexact pattern comparison as success.
     pub fn subsumes_schema_inexact(&mut self, a: VertexId, b: VertexId) -> bool {
-        let mut s = Sub::new(true);
+        let mut s = Sub::default();
+        s.options.schema = true;
         self.subsumes_at(a, b, &mut s) || s.inexact
     }
 
-    /// [`Runtime::subsumes`] with defaults taken on both sides (Go's
-    /// `subsume.Profile{Defaults: true, LeftDefault: true}`, as `cue trim` uses): `*1 | 2`
-    /// subsumes `1`, and `1` subsumes `*1 | 2`.
+    /// Go's trim profile selects defaults on both sides.
     pub(crate) fn subsumes_defaults(&mut self, a: VertexId, b: VertexId) -> bool {
-        let mut s = Sub::new(false);
-        s.defaults = true;
-        self.subsumes_at(a, b, &mut s)
+        self.subsumes_at(
+            a,
+            b,
+            &mut Sub {
+                left_default: true,
+                ..Sub::default()
+            },
+        )
     }
 
-    /// The defaults of a disjunction `v` (Go's `Disjunction.Default`), if it has any.
-    fn default_disjuncts(&mut self, v: VertexId) -> Option<Vec<VertexId>> {
-        let w = self.resolved(v);
-        let x = self.eng.store.v(w);
-        if !x.is_disjunction {
-            return None;
-        }
-        let ds: Vec<_> = x
-            .disjuncts()
-            .iter()
-            .filter(|d| d.mode == crate::kind::DefaultMode::Is)
-            .map(|d| d.value.clone())
-            .collect();
-        if ds.is_empty() {
-            return None;
-        }
-        Some(ds.into_iter().map(|d| self.eng.value_vertex(d)).collect())
+    /// Go's Simplify profile selects defaults only on the left.
+    pub(super) fn simplifies(&mut self, a: VertexId, b: VertexId) -> bool {
+        let mut s = Sub {
+            left_default: true,
+            ..Sub::default()
+        };
+        s.options.raw = true;
+        self.subsumes_at(a, b, &mut s)
     }
 
     fn subsumes_at(&mut self, a: VertexId, b: VertexId, s: &mut Sub) -> bool {
@@ -133,22 +145,27 @@ impl Runtime {
     }
 
     fn subsumes_pair(&mut self, a: VertexId, b: VertexId, s: &mut Sub) -> bool {
-        // The evaluated disjunctions, not the written ones: a disjunct of `a | *b` still
-        // carries that expression, but its value is one alternative.
-        if s.defaults {
-            // Go: `b` takes its default, `a` its default (a disjunction of several).
-            if let Some(d) = self.default_disjuncts(b) {
-                return d.into_iter().all(|x| self.subsumes_at(a, x, s));
+        let left = self.disjuncts(a, s.left_default);
+        let right = self.disjuncts(b, s.options.defaults());
+        if let Some(ys) = right {
+            if let Some(xs) = left {
+                // In raw mode each default on the right must match a default
+                // on the left. Selecting the defaults removes their marks.
+                return ys.iter().all(|&(y, yd)| {
+                    xs.iter()
+                        .any(|&(x, xd)| (!yd || xd) && self.subsumes_at(x, y, s))
+                });
             }
-            if let Some(d) = self.default_disjuncts(a) {
-                return d.into_iter().any(|x| self.subsumes_at(x, b, s));
+            // Go checks struct and list markers before comparing scalar unions.
+            let wa = self.resolved(a);
+            let x = self.eng.store.v(wa);
+            if ys.len() > 1 && (x.is_struct || x.is_list) {
+                return false;
             }
+            return ys.into_iter().all(|(y, _)| self.subsumes_at(a, y, s));
         }
-        if let Some(d) = self.disjuncts(b) {
-            return d.into_iter().all(|x| self.subsumes_at(a, x, s));
-        }
-        if let Some(d) = self.disjuncts(a) {
-            return d.into_iter().any(|x| self.subsumes_at(x, b, s));
+        if let Some(xs) = left {
+            return xs.into_iter().any(|(x, _)| self.subsumes_at(x, b, s));
         }
         // Go: an error is subsumed, unless it is incomplete (the value is not final).
         let wb = self.resolved(b);
@@ -182,39 +199,76 @@ impl Runtime {
             return self.struct_subsumes(a, b, s);
         }
         if ka == Kind::LIST && kb == Kind::LIST {
-            let (ea, eb) = (self.fields(a), self.fields(b));
-            let (oa, ob) = (self.list_info(a), self.list_info(b));
-            if !s.schema && oa == Some(false) && (ob != Some(false) || ea.len() != eb.len()) {
-                return false;
-            }
-            if ea.len() > eb.len() {
-                return false;
-            }
-            return ea
-                .iter()
-                .zip(&eb)
-                .all(|(x, y)| self.subsumes_at(x.value, y.value, s));
+            return self.list_subsumes(a, b, s);
         }
         true
     }
 
-    /// The alternatives of `v` if it evaluated to an unresolved disjunction.
-    fn disjuncts(&mut self, v: VertexId) -> Option<Vec<VertexId>> {
+    fn disjuncts(&mut self, v: VertexId, defaults: bool) -> Option<Vec<(VertexId, bool)>> {
         let w = self.resolved(v);
         let x = self.eng.store.v(w);
         if !x.is_disjunction {
             return None;
         }
-        let ds: Vec<_> = x.disjuncts().iter().map(|d| d.value.clone()).collect();
-        Some(ds.into_iter().map(|d| self.eng.value_vertex(d)).collect())
+        let ds = x.disjunction_values();
+        let selected = defaults && ds.iter().any(|d| d.mode == crate::DefaultMode::Is);
+        Some(
+            ds.into_iter()
+                .filter_map(|d| {
+                    let marked = d.mode == crate::DefaultMode::Is;
+                    (!selected || marked)
+                        .then(|| (self.eng.value_vertex(d.value), marked && !selected))
+                })
+                .collect(),
+        )
+    }
+
+    // Under OpenLists, a list without an ellipsis can still grow.
+    // ConcreteDefault closes only lists with an explicit ellipsis.
+    fn list_closed(&mut self, v: VertexId, defaults: bool) -> bool {
+        let w = self.resolved(v);
+        self.eng.closed_vertex(w) || (defaults && self.eng.store.v(w).list_open)
+    }
+
+    // Like Go's ListTail, keep the constraint environment but omit the
+    // parent so recursive references can share the original list.
+    fn list_tail(&mut self, v: VertexId) -> VertexId {
+        let w = self.resolved(v);
+        self.list_constraint(w, super::Label::ANY_INDEX, None)
+    }
+
+    // Go's listVertices compares the common prefix, the extra elements,
+    // and finally the constraints on both open tails.
+    fn list_subsumes(&mut self, a: VertexId, b: VertexId, s: &mut Sub) -> bool {
+        let (_, xs) = self.walk_members(a);
+        let (_, ys) = self.walk_members(b);
+        if xs.len() > ys.len() || !xs.iter().zip(&ys).all(|(&x, &y)| self.subsumes_at(x, y, s)) {
+            return false;
+        }
+        let extra = &ys[xs.len()..];
+        let closed = s.options.final_data || self.list_closed(b, s.options.defaults());
+        if closed && extra.is_empty() {
+            return true;
+        }
+        if self.list_closed(a, s.left_default) {
+            return false;
+        }
+        let tail = self.list_tail(a);
+        if !extra.iter().all(|&y| self.subsumes_at(tail, y, s)) {
+            return false;
+        }
+        closed || {
+            let other = self.list_tail(b);
+            self.subsumes_at(tail, other, s)
+        }
     }
 
     /// Go's `subsumer.vertices` for two structs `x` and `y`.
     fn struct_subsumes(&mut self, x: VertexId, y: VertexId, s: &mut Sub) -> bool {
-        // Go: `y` counts as closed with defaults taken (`Defaults`, set for
-        // `Value.Subsume`), so only a closed `x` against open `y` in `final` mode would
-        // fail here, which these checks do not use.
-        let x_closed = !s.schema && self.is_closed(x);
+        let x_closed = !s.options.schema && self.closed_struct(x);
+        if x_closed && !s.options.defaults() && !self.closed_struct(y) {
+            return false;
+        }
         let (fx, fy) = (self.fields(x), self.fields(y));
         let rank = |f: &crate::inspect::FieldInfo| match (f.required, f.optional) {
             (_, true) => 2,
@@ -222,6 +276,9 @@ impl Runtime {
             _ => 0,
         };
         for a in &fx {
+            if s.options.final_data && !a.label.is_regular() {
+                continue;
+            }
             let constraint = a.optional || a.required;
             if constraint && self.incomplete_kind(a.value) == Kind::TOP {
                 continue;
@@ -238,6 +295,9 @@ impl Runtime {
                         // A regular field of `x` that `y` does not have.
                         return false;
                     }
+                    if s.options.final_data {
+                        continue;
+                    }
                     // Go: a field `y` does not accept is bottom there, so subsumed
                     // (`Vertex.Accept`: a closed struct accepts only what its patterns
                     // match, an open one anything).
@@ -245,7 +305,7 @@ impl Runtime {
                     let wy = self.resolved(y);
                     match self.constraint_field(wy, a.label) {
                         Some(b) => b,
-                        None if closed => continue,
+                        None if closed && a.label.is_regular() => continue,
                         // No value: `y` allows any, which `x`'s field does not.
                         None => return false,
                     }
@@ -256,12 +316,15 @@ impl Runtime {
             }
         }
         for b in &fy {
+            if s.options.final_data && (!b.label.is_regular() || b.optional || b.required) {
+                continue;
+            }
             if fx.iter().any(|a| a.label == b.label) {
                 continue;
             }
             let wx = self.resolved(x);
-            if !self.eng.allows(wx, b.label) {
-                if s.schema {
+            if b.label.is_regular() && !self.eng.allows(wx, b.label) {
+                if s.options.schema {
                     continue;
                 }
                 return false;
@@ -280,7 +343,7 @@ impl Runtime {
         let (px, py) = (self.patterns(x), self.patterns(y));
         if py.is_empty() {
             // Any field `x`'s patterns allow is bottom in a closed `y`.
-            return px.is_empty() || self.is_closed(y);
+            return px.is_empty() || s.options.final_data || self.closed_struct(y);
         }
         if px.len() > py.len() || (px.len() < py.len() && x_closed) {
             s.inexact = true;

@@ -174,7 +174,7 @@ impl Runtime {
                 if d.mode == DefaultMode::Is
                     && (0..ds.len())
                         .filter(|&j| ds[j].mode != DefaultMode::Is)
-                        .any(|j| self.subsumes(values[j], values[i]))
+                        .any(|j| self.simplifies(values[j], values[i]))
                 {
                     continue;
                 }
@@ -455,7 +455,7 @@ impl Runtime {
         'outer: for (i, &(x, def)) in elems.iter().enumerate() {
             if def {
                 for (j, &(_, d2)) in elems.iter().enumerate() {
-                    if j != i && !d2 && self.subsumes(vs[j], vs[i]) {
+                    if j != i && !d2 && self.simplifies(vs[j], vs[i]) {
                         continue 'outer;
                     }
                 }

@@ -12,6 +12,7 @@ pub(crate) mod trim;
 
 pub use dep::{Dependency, DependencyVisitor};
 pub use expr::Op;
+pub use subsume::SubsumeOptions;
 pub use syntax::{Clause, Decl, Elem, Expr, Hoisted, LinkTarget, PivotSession};
 
 use crate::export::ExportError;
@@ -585,7 +586,7 @@ impl Runtime {
         if include_ellipsis && conj.is_empty() && self.is_explicitly_open(w) {
             conj.push(self.ellipsis_top(w));
         }
-        self.child_of(w, conj, label)
+        (!conj.is_empty()).then(|| self.constraint_vertex(Some(w), conj, label))
     }
 
     /// The constraint for elements past the fixed ones of list `v` (`[...T]`, Go
@@ -601,11 +602,15 @@ impl Runtime {
         if !x.is_list || crate::Engine::fixed_length_list(x) {
             return None;
         }
+        Some(self.list_constraint(w, label, Some(w)))
+    }
+
+    fn list_constraint(&mut self, w: VertexId, label: Label, parent: Option<VertexId>) -> VertexId {
         let mut conj = self.eng.matching_constraints(w, label);
         if conj.is_empty() {
             conj.push(self.ellipsis_top(w));
         }
-        self.child_of(w, conj, label)
+        self.constraint_vertex(parent, conj, label)
     }
 
     fn ellipsis_top(&mut self, parent: VertexId) -> Conjunct {
@@ -616,20 +621,17 @@ impl Runtime {
         }
     }
 
-    fn child_of(
+    fn constraint_vertex(
         &mut self,
-        parent: VertexId,
+        parent: Option<VertexId>,
         conj: Vec<Conjunct>,
         label: Label,
-    ) -> Option<VertexId> {
-        if conj.is_empty() {
-            return None;
-        }
-        let c = self.eng.store.new_vertex(label, Some(parent));
+    ) -> VertexId {
+        let c = self.eng.store.new_vertex(label, parent);
         let x = self.eng.store.vm(c);
         x.arc_type = ArcType::Member;
         x.conjuncts = conj;
-        Some(c)
+        c
     }
 
     /// Whether `v` is a list, and whether it is open (`[...]`).
