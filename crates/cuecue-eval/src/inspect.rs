@@ -379,6 +379,9 @@ impl Runtime {
 
     /// The kinds `v` can still take (Go `IncompleteKind`).
     pub fn incomplete_kind(&mut self, v: VertexId) -> Kind {
+        if self.eng.finalized_fault(v).is_some() {
+            return Kind::BOTTOM;
+        }
         // A disjunction is of the kinds of its terms (Go's `Disjunction.Kind`), unevaluated
         // as `disjunction` splits them; a disjunct (such as the vertex `default` returns, Go's
         // `ConcreteDefault`) is of its own value.

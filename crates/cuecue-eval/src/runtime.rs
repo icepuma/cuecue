@@ -730,14 +730,10 @@ impl Runtime {
             })
     }
 
-    /// Whether a child error reached this value through a failed guard.
+    /// A failed guard or a finalized child can leave other fields available for export.
     pub fn propagated_child_error(&self, v: VertexId) -> bool {
-        self.eng
-            .store
-            .v(self.eng.store.deref(v))
-            .err
-            .as_ref()
-            .is_some_and(|b| b.child_error)
+        let x = self.eng.store.v(self.eng.store.deref(v));
+        x.err.as_ref().is_some_and(|b| b.child_error) || self.eng.finalized_fault(v).is_some()
     }
 
     /// The error `v` itself evaluated to, if any: its message and whether it is incomplete.

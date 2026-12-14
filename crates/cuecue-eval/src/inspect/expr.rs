@@ -183,6 +183,9 @@ impl Runtime {
 
     fn evaluated_operands(&mut self, v: VertexId, w: VertexId) -> (Op, Vec<VertexId>) {
         let x = self.eng.store.v(w);
+        if x.err.is_some() || x.scalar.as_ref().is_some_and(Value::is_concrete_scalar) {
+            return (Op::None, vec![v]);
+        }
         if x.is_disjunction {
             let ds = x.disjunction_values();
             let values: Vec<VertexId> = ds
@@ -234,6 +237,12 @@ impl Runtime {
             }
         });
         let mut a = cs;
+        // Go stores the lower and upper bounds separately from the other checks.
+        a.sort_by_key(|c| match c {
+            Value::Bound(BoundOp::Gt | BoundOp::Ge, ..) => 0,
+            Value::Bound(BoundOp::Lt | BoundOp::Le, ..) => 1,
+            _ => 2,
+        });
         if !kind.leq(nk) {
             a.push(Value::Basic(nk));
         }
@@ -317,7 +326,20 @@ impl Runtime {
         let (env, close) = (c.env, c.close);
         let re = |rt: &mut Runtime, x: ExprId| rt.remake(x, env, close);
         match self.eng.prog.ir(e).clone() {
-            Ir::Unify(x, y) => (Op::And, vec![re(self, x), re(self, y)]),
+            Ir::Unify(x, y) => {
+                // Predeclared ranges are one conjunction in Go's ADT.
+                if self.eng.prog.ranges.contains_key(&e)
+                    && let Ir::Unify(k, lo) = *self.eng.prog.ir(x)
+                {
+                    let mut args = Vec::new();
+                    if matches!(self.eng.prog.ir(k), Ir::Basic(Kind::INT)) {
+                        args.push(re(self, k));
+                    }
+                    args.extend([re(self, lo), re(self, y)]);
+                    return (Op::And, args);
+                }
+                (Op::And, vec![re(self, x), re(self, y)])
+            }
             Ir::Binary { op, x, y } => (bin_op(op), vec![re(self, x), re(self, y)]),
             Ir::Unary { op, x } => {
                 let op = match op {
@@ -352,8 +374,14 @@ impl Runtime {
                 let scope = self.eng.store.env(scope).vertex;
                 // Go remakes a NodeLink here. The operand takes the referring
                 // field's path but still points to the original lexical frame.
-                let link = self.eng.prog.add(Ir::Vertex(scope), Pos::NONE);
-                let scope = self.remake(link, env, CloseCtx::default());
+                self.eng.finalize(scope);
+                let scope = if self.eng.fault(scope).is_some() {
+                    // A NodeLink cannot import the fields of a failed frame.
+                    self.remake_value(Value::Top)
+                } else {
+                    let link = self.eng.prog.add(Ir::Vertex(scope), Pos::NONE);
+                    self.remake(link, env, CloseCtx::default())
+                };
                 let s = label.selector(&self.eng.int);
                 (
                     Op::Selector,
@@ -413,7 +441,7 @@ impl Runtime {
     /// Empty and non-list arguments yield a single identity or error operand.
     fn list_operands(&mut self, list: VertexId, op: Op, pos: Pos) -> (Op, Vec<VertexId>) {
         let list = self.concrete_default(list).unwrap_or(list);
-        if self.list_info(list).is_some() {
+        if self.kind(list) == Kind::LIST {
             let (_, elements) = self.walk_members(list);
             if !elements.is_empty() {
                 return (op, elements);
@@ -440,8 +468,7 @@ impl Runtime {
         // As in Go, an embedded value (`int`, `1`, `_`: an `adt.Value`) is a declaration
         // like the fields; only embedded expressions split the literal. The kind added to
         // the fields below is such a value, so the remade literal does not split again.
-        let embedding =
-            |rt: &Self, d: &Decl| matches!(d, Decl::Embed(x) if !is_value(rt.eng.prog.ir(*x)));
+        let embedding = |rt: &Self, d: &Decl| matches!(d, Decl::Embed(x) if !is_value(rt.eng.prog.ir(*x)) && !rt.eng.prog.ranges.contains_key(x));
         let embeds: Vec<ExprId> = lit
             .decls
             .iter()

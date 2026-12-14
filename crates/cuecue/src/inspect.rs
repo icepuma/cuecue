@@ -517,7 +517,7 @@ impl Context {
     /// [`Context::expr`] of `v`'s evaluated value (Go's `v.Eval().Expr()`): an unresolved
     /// disjunction is `Or` of its alternatives (also when it came from embedded
     /// disjunctions), bounds come simplified (`int32 & >10 & <1000` is
-    /// `(And, [int, >10, <1000])`, a lone `>0` is `(Greater, [0])`); others `(None, [v])`.
+    /// `(And, [>10, <1000, int])`, a lone `>0` is `(Greater, [0])`); others `(None, [v])`.
     pub fn eval_expr(&mut self, v: Value) -> (Op, Vec<Value>) {
         let (op, a) = self.rt.eval_expr(v.vertex(self.id));
         self.expression_values(v, op, a)

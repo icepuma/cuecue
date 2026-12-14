@@ -93,3 +93,13 @@ fn import_path_sets_hidden_field_identity() -> Result<(), Error> {
     }
     Ok(())
 }
+
+#[test]
+fn byte_is_not_a_predeclared_range() {
+    let mut ctx = Context::new();
+    let err = ctx
+        .compile_str("in.cue", "out: byte")
+        .expect_err("undefined identifier");
+    assert_eq!(err.diagnostics[0].msg, r#"reference "byte" not found"#);
+    assert_eq!(err.diagnostics[0].path, "out");
+}

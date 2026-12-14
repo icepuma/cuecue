@@ -850,8 +850,12 @@ impl Engine {
                     .filter(|v| self.store.v(*v).arc_type != ArcType::NotPresent);
                 if let Some(other) = other {
                     if lhs == x {
-                        self.expand(field);
-                        self.expand(other);
+                        // Compare finalized alternatives as they stand. Validator arguments
+                        // can still contain unevaluated fields (Go's equalVertex).
+                        if !cmp.disjunction {
+                            self.expand(field);
+                            self.expand(other);
+                        }
                         if !self.equal_structural(&Value::Vertex(field), &Value::Vertex(other), cmp)
                         {
                             return false;
