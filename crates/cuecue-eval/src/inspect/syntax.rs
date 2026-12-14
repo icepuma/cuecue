@@ -2152,6 +2152,12 @@ impl Syn<'_> {
         }
         let k = rt.incomplete_kind(v);
         let cs = rt.constraints(v);
+        // A bare unary builtin can also be stored as a validator without arguments.
+        if (k == Kind::FUNC || matches!(cs.as_slice(), [Constraint::Validator { .. }]))
+            && let Some(name) = rt.func_name(v)
+        {
+            return Expr::Builtin(name);
+        }
         if cs.is_empty() {
             return if k == Kind::BOTTOM {
                 Expr::Bottom

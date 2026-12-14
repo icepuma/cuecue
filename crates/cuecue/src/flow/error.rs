@@ -435,11 +435,6 @@ impl Context {
             .collect()
     }
 
-    /// `v` as CUE prints it in messages (Go's `fmt.Sprint(v)` of a value).
-    pub fn format(&mut self, v: Value) -> String {
-        self.rt.format(v.0)
-    }
-
     /// Go's `Value.Path().String()` of `v` (`a.b[0]`).
     pub fn path_string(&self, v: Value) -> String {
         self.rt.format_path(&self.path_labels(v))

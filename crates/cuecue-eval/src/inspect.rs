@@ -386,6 +386,20 @@ impl Runtime {
         Some(self.disjunction_terms(ds))
     }
 
+    /// Number of leading defaults in [`Self::evaluated_disjunction`] (Go's
+    /// `Disjunction.NumDefaults`). Unlike [`Self::default`], this includes ties.
+    pub fn disjunction_default_count(&mut self, v: VertexId) -> usize {
+        let w = self.resolved(v);
+        let x = self.eng.store.v(w);
+        if !x.is_disjunction {
+            return 0;
+        }
+        x.disjuncts()
+            .iter()
+            .filter(|d| d.mode == DefaultMode::Is)
+            .count()
+    }
+
     fn disjunction_terms(&mut self, ds: Vec<crate::store::Disjunct>) -> Disjunction {
         let mut marked = (0..ds.len()).filter(|&i| ds[i].mode == DefaultMode::Is);
         let default = marked.next().filter(|_| marked.next().is_none());

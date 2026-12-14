@@ -4,9 +4,10 @@ use super::{Decimal, Form};
 use std::fmt::{self, Write};
 
 impl Decimal {
+    /// Write the exact decimal in apd's e, E, f, g, or G notation.
     /// General notation uses fixed point for nonpositive exponents with an adjusted
     /// exponent of at least -6, and scientific notation otherwise.
-    pub(crate) fn write_format(&self, out: &mut impl Write, format: u8) -> fmt::Result {
+    pub fn write_format(&self, out: &mut impl Write, format: u8) -> fmt::Result {
         if self.negative {
             out.write_char('-')?;
         }

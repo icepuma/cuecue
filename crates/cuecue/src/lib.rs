@@ -42,6 +42,8 @@ mod path;
 mod print;
 mod source;
 mod textproto;
+mod value_format;
+pub use value_format::ValueFormat;
 
 pub use args::{ArgOptions, Built, Selected};
 pub use context::{CompileOptions, Context, DataOptions, Value, registry, total_stats};

@@ -79,6 +79,9 @@ impl Default for PrintOptions {
 }
 
 struct Printer<'a> {
+    preserve_defaults: bool,
+    // Standalone formatting must disambiguate builtins without an external linker.
+    scope: Option<Vec<String>>,
     ctx: &'a mut Context,
     opts: &'a PrintOptions,
     /// In `cue eval` of a value that is not a package root, the pivot its incomplete values
@@ -217,6 +220,46 @@ fn compact(mut tree: Tree<'static>, root: NodeId) -> String {
 }
 
 impl Context {
+    pub(crate) fn format_cue(&mut self, v: Value, fmt: crate::ValueFormat) -> String {
+        let opts = PrintOptions {
+            indent: fmt.precision.map_or_else(|| "\t".into(), |n| " ".repeat(n)),
+            schema: fmt.alternate,
+            definitions: fmt.alternate,
+            optional: fmt.alternate,
+            hidden: fmt.alternate || fmt.verb == 'a',
+            docs: matches!(fmt.verb, 'a' | 'c'),
+            attributes: fmt.verb == 'a',
+            errors: true,
+            ..PrintOptions::default()
+        };
+        let mut p = Printer::new(self, v, &opts);
+        p.scope = Some(Vec::new());
+        let (mut tree, root) = if fmt.alternate {
+            let out = p.linked(v);
+            (out.tree, out.root)
+        } else {
+            p.preserve_defaults = !fmt.plus;
+            let root = if let Some((x, b)) = p.ctx.rt.child_error(v.0)
+                && !b.is_incomplete()
+                && let Some(e) = p.error(Value::new(x))
+            {
+                p.bottom(Some(&e))
+            } else {
+                p.value(v, 0)
+            };
+            (p.t, root)
+        };
+        let layout = cuecue_format::FormatOptions {
+            indent: opts.indent,
+            indent_width: fmt.precision.unwrap_or(4),
+            simplify: fmt.left,
+            ..cuecue_format::FormatOptions::default()
+        };
+        cuecue_format::print_with_prefix(&mut tree, root, &layout, fmt.width.unwrap_or(0))
+            .trim_matches(['\r', '\n'])
+            .to_owned()
+    }
+
     /// Prints `v` as CUE: the fields of a struct as a file body, any other value as an
     /// expression. Defaults are applied and closed lists print without `...`, as `cue eval`
     /// does.
@@ -237,58 +280,52 @@ impl Context {
         } else {
             opts
         };
-        let postfix = postfix_aliases(self, v, opts);
-        let mut p = Printer {
-            ctx: self,
-            opts,
-            pivot: None,
-            postfix,
-            t: Tree::new(""),
-            imports: Vec::new(),
-            links: Vec::new(),
-            linking: false,
-            fields: HashMap::new(),
-            refs: Vec::new(),
-        };
+        Printer::new(self, v, opts).linked(v)
+    }
+}
+
+impl Printer<'_> {
+    fn linked(mut self, v: Value) -> DefOutput {
+        let opts = self.opts;
         let mut decls = if opts.schema {
-            p.file(v)
+            self.file(v)
         } else {
-            let v = p.resolve(v);
-            if let Some(m) = p.missing(v) {
-                let b = p.bottom(Some(&m));
-                vec![p.embed(b)]
-            } else if p.shows_error_fields(v) {
-                p.data(v)
-            } else if p.ctx.is_incomplete(v) {
-                p.file(v)
-            } else if p.ctx.list_info(v).is_none()
-                && p.ctx.literal(v).is_none()
-                && !p.is_struct(v)
-                && matches!(p.ctx.incomplete_kind(v), Kind::BOTTOM | Kind::TOP)
+            let v = self.resolve(v);
+            if let Some(m) = self.missing(v) {
+                let b = self.bottom(Some(&m));
+                vec![self.embed(b)]
+            } else if self.shows_error_fields(v) {
+                self.data(v)
+            } else if self.ctx.is_incomplete(v) {
+                self.file(v)
+            } else if self.ctx.list_info(v).is_none()
+                && self.ctx.literal(v).is_none()
+                && !self.is_struct(v)
+                && matches!(self.ctx.incomplete_kind(v), Kind::BOTTOM | Kind::TOP)
             {
                 // An incomplete value prints as written, like Go's fallback to expressions.
-                p.file(v)
+                self.file(v)
             } else {
-                let postfix = p.postfix;
-                p.pivot = p.ctx.rt.eval_pivot(v.0, opts.inline_imports, postfix);
-                let mut decls = p.data(v);
-                if let Some(mut s) = p.pivot.take() {
-                    let lets = p.ctx.rt.pivot_lets(&mut s);
-                    p.lets(lets, &mut decls);
+                let postfix = self.postfix;
+                self.pivot = self.ctx.rt.eval_pivot(v.0, opts.inline_imports, postfix);
+                let mut decls = self.data(v);
+                if let Some(mut s) = self.pivot.take() {
+                    let lets = self.ctx.rt.pivot_lets(&mut s);
+                    self.lets(lets, &mut decls);
                 }
                 decls
             }
         };
-        if !p.imports.is_empty() {
-            let specs = std::mem::take(&mut p.imports)
+        if !self.imports.is_empty() {
+            let specs = std::mem::take(&mut self.imports)
                 .into_iter()
                 .map(|(path, name)| {
-                    let name = name.map(|n| p.ident(&n));
-                    let path = p.lit(T::String, &format!("{path:?}"));
-                    p.t.push(Node::ImportSpec { name, path })
+                    let name = name.map(|n| self.ident(&n));
+                    let path = self.lit(T::String, &format!("{path:?}"));
+                    self.t.push(Node::ImportSpec { name, path })
                 })
                 .collect();
-            let d = p.t.push(Node::ImportDecl {
+            let d = self.t.push(Node::ImportDecl {
                 import: Pos::NONE,
                 lparen: Pos::NONE,
                 specs,
@@ -296,9 +333,10 @@ impl Context {
             });
             decls.insert(0, d);
         }
-        let root = p.t.push(Node::File { decls });
-        let target: HashMap<u32, LinkTarget> = std::mem::take(&mut p.links).into_iter().collect();
-        let links = (p.refs.iter())
+        let root = self.t.push(Node::File { decls });
+        let target: HashMap<u32, LinkTarget> =
+            std::mem::take(&mut self.links).into_iter().collect();
+        let links = (self.refs.iter())
             .filter_map(|&(ident, r)| {
                 let Some(r) = r else {
                     return Some((ident, DefOutput::PREDECLARED));
@@ -308,12 +346,12 @@ impl Context {
                     LinkTarget::Field(f) => (f, false),
                     _ => return None,
                 };
-                let &(field, v) = p.fields.get(&f)?;
+                let &(field, v) = self.fields.get(&f)?;
                 Some((ident, if value { v } else { field }))
             })
             .collect();
         DefOutput {
-            tree: p.t,
+            tree: self.t,
             root,
             links,
             placed: None,
@@ -321,7 +359,25 @@ impl Context {
     }
 }
 
-impl Printer<'_> {
+impl<'a> Printer<'a> {
+    fn new(ctx: &'a mut Context, v: Value, opts: &'a PrintOptions) -> Self {
+        let postfix = postfix_aliases(ctx, v, opts);
+        Self {
+            ctx,
+            preserve_defaults: false,
+            scope: None,
+            opts,
+            pivot: None,
+            postfix,
+            t: Tree::new(""),
+            imports: Vec::new(),
+            links: Vec::new(),
+            linking: false,
+            fields: HashMap::new(),
+            refs: Vec::new(),
+        }
+    }
+
     fn ident(&mut self, name: &str) -> NodeId {
         let name = self.t.intern(name);
         self.t.push(Node::Ident {
@@ -628,7 +684,7 @@ impl Printer<'_> {
     /// The default of a disjunction, else `v`: that of the evaluated value (Go's
     /// `Vertex.Default`), so a default nested in a term counts, as in `(string | *"x") | int`.
     fn resolve(&mut self, v: Value) -> Value {
-        if self.opts.schema {
+        if self.opts.schema || self.preserve_defaults {
             return v;
         }
         // A single surviving arm needs no default. Print its value without
@@ -645,7 +701,7 @@ impl Printer<'_> {
         if self.opts.schema {
             self.ctx.disjunction(v)
         } else {
-            self.ctx.evaluated_disjunction(v, true)
+            self.ctx.evaluated_disjunction(v, !self.preserve_defaults)
         }
     }
 
@@ -708,13 +764,23 @@ impl Printer<'_> {
             .filter(|f| {
                 (o.hidden || !f.is_hidden())
                     && (o.optional || !f.optional)
-                    && (o.definitions || !f.is_definition())
+                    && (o.definitions
+                        || !f.is_definition()
+                        || (self.scope.is_some() && f.is_hidden()))
             })
             .collect()
     }
 
     fn field_list(&mut self, fs: &[crate::Field], depth: usize) -> Vec<NodeId> {
-        cuecue_eval::grow_stack(|| self.field_list_inner(fs, depth))
+        let start = self.scope.as_ref().map_or(0, Vec::len);
+        if let Some(names) = &mut self.scope {
+            names.extend(fs.iter().map(|f| f.selector.clone()));
+        }
+        let result = cuecue_eval::grow_stack(|| self.field_list_inner(fs, depth));
+        if let Some(names) = &mut self.scope {
+            names.truncate(start);
+        }
+        result
     }
 
     fn field_list_inner(&mut self, fs: &[crate::Field], depth: usize) -> Vec<NodeId> {
@@ -770,6 +836,11 @@ impl Printer<'_> {
             return x;
         }
         if let Some(d) = self.alternatives(v) {
+            let defaults = if self.preserve_defaults {
+                self.ctx.rt.disjunction_default_count(v.0)
+            } else {
+                0
+            };
             let mut out: Option<NodeId> = None;
             for (i, x) in d.values.into_iter().enumerate() {
                 // A scalar arm with definitions beside it (`#D: int, #D | string`) is
@@ -787,7 +858,7 @@ impl Printer<'_> {
                     elts.extend(self.field_list(&fs, depth + 1));
                     self.strukt(elts)
                 };
-                if d.default == Some(i) && self.opts.schema {
+                if (d.default == Some(i) && self.opts.schema) || i < defaults {
                     arm = self.unary(T::Mul, arm);
                 }
                 out = Some(match out {
@@ -799,7 +870,7 @@ impl Printer<'_> {
         }
         if let Some(open) = self.ctx.list_info(v) {
             let elems = self.ctx.fields(v);
-            let rest = if open && self.opts.schema {
+            let rest = if open && (self.opts.schema || self.preserve_defaults) {
                 let t = self.ctx.any_element(v).map(|t| self.value(t, depth));
                 Some(t.filter(|&t| !self.is_top(t)))
             } else {
@@ -809,7 +880,15 @@ impl Printer<'_> {
         }
         if self.is_struct(v) {
             let fs = self.shown(v);
-            let elts = self.field_list(&fs, depth + 1);
+            let mut elts = Vec::new();
+            if self.scope.is_some() && self.opts.attributes {
+                for (a, _) in self.ctx.rt.decl_attributes(v.0) {
+                    let attr = self.attr(&a.name, &a.body);
+                    self.t.set_rel(attr, RelPos::NoSpace);
+                    elts.push(attr);
+                }
+            }
+            elts.extend(self.field_list(&fs, depth + 1));
             return self.strukt(elts);
         }
         if let Some(l) = self.ctx.literal(v) {
@@ -941,8 +1020,19 @@ impl Printer<'_> {
     /// Struct declarations (`cue def`).
     fn decls(&mut self, ds: &[Decl], depth: usize) -> Vec<NodeId> {
         let mut out = Vec::new();
+        let start = self.scope.as_ref().map_or(0, Vec::len);
+        if let Some(names) = &mut self.scope {
+            for d in ds {
+                if let Decl::Field { label, .. } = d {
+                    names.push(label.clone());
+                }
+            }
+        }
         let mut blank = false;
         for d in ds {
+            if self.scope.is_some() && !self.opts.attributes && matches!(d, Decl::Attr { .. }) {
+                continue;
+            }
             if matches!(d, Decl::Blank) {
                 blank = true;
                 continue;
@@ -955,6 +1045,9 @@ impl Printer<'_> {
             };
             blank = false;
             out.push(self.decl(d, depth, rel));
+        }
+        if let Some(names) = &mut self.scope {
+            names.truncate(start);
         }
         out
     }
@@ -1371,6 +1464,13 @@ impl Printer<'_> {
                     let sel = self.ident(f);
                     self.t.push(Node::Selector { x, sel })
                 } else {
+                    if self
+                        .scope
+                        .as_ref()
+                        .is_some_and(|names| names.contains(name))
+                    {
+                        return self.ident(&format!("__{name}"));
+                    }
                     let i = self.ident(name);
                     self.link(i, None);
                     i

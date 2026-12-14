@@ -170,6 +170,16 @@ pub fn format_expr(ast: &Ast, src: &str, id: cuecue_syntax::ExprId) -> String {
 /// expression) as CUE. Nodes without positions get the default layout; set [`RelPos`]
 /// hints (e.g. [`RelPos::Newline`] on a field) to force breaks.
 pub fn print(tree: &mut Tree<'_>, root: NodeId, opts: &FormatOptions) -> String {
+    print_with_prefix(tree, root, opts, 0)
+}
+
+/// Print with a fixed number of indentation levels on each line.
+pub fn print_with_prefix(
+    tree: &mut Tree<'_>,
+    root: NodeId,
+    opts: &FormatOptions,
+    levels: usize,
+) -> String {
     if opts.compact {
         // Go's `ClearPositions` and `ClearComments`.
         unposition(tree);
@@ -211,7 +221,7 @@ pub fn print(tree: &mut Tree<'_>, root: NodeId, opts: &FormatOptions) -> String 
         } else {
             opts.line_width
         },
-        prefix: "",
+        prefix: &opts.indent.repeat(levels),
     };
     render_tree(tree, root, &cfg)
 }

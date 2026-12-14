@@ -176,6 +176,9 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 - [x] Check `Value.Subsume` results for 96 operand pairs under all eight
       combinations of Raw, Schema and Final. Include the OpenLists experiment.
       Check five recursive lists with and without default selection.
+- [x] Add `Context::format_with` for Go CUE value formatting. Compare
+      113 expression layouts with Go. Test numeric flags, raw bytes, docs,
+      hidden fields, default selection and shadowed builtins.
 - [x] Expose `Context::subsume` and `subsume_with` with diagnostics and the
       inexact marker. Check summaries and sorted details for 50 pairs in
       all eight profiles. A child conflict makes its containing value bottom.
