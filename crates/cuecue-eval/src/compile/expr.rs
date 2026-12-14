@@ -322,7 +322,11 @@ impl Compiler<'_> {
     /// Go's `compiler.assertConcreteIsPossible`: an operand of an arithmetic or comparison
     /// operator that is a non-concrete value (`int`, `<=2`, `_`) can never be concrete.
     fn assert_concrete_is_possible(&mut self, src: AstExpr, e: ExprId, op: BinOp) {
-        if !matches!(self.prog.ir(e), Ir::Basic(_) | Ir::Bound { .. } | Ir::Top) {
+        // A predeclared numeric range is a constraint value in Go. Only
+        // those synthesized unifications are known to be non-concrete.
+        if !matches!(self.prog.ir(e), Ir::Basic(_) | Ir::Bound { .. } | Ir::Top)
+            && !self.prog.ranges.contains_key(&e)
+        {
             return;
         }
         let text = cuecue_format::debug_expr(self.ast, self.src, src);

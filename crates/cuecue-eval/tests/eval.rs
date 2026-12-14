@@ -1119,6 +1119,24 @@ fn infer_builtins_only_for_unresolved_identifiers() {
 }
 
 #[test]
+fn numeric_ranges_are_not_concrete_operands() {
+    for (src, operand, op) in [
+        ("x: int8+1", "int8", "+"),
+        ("x: 1==(float32)", "(float32)", "=="),
+        (r#"x: error("\(__uint64*2)")"#, "__uint64", "*"),
+        ("x: rune+1", "rune", "+"),
+        ("x: 1 == uint128", "uint128", "=="),
+    ] {
+        assert_eq!(
+            compile(src).unwrap_err(),
+            format!("x: invalid operand {operand} ('{op}' requires concrete value)")
+        );
+    }
+    ok("int8: 3\nx: int8 + 1", r#"{"int8":3,"x":4}"#);
+    ok("x: (int8 & 3) + 1", r#"{"x":4}"#);
+}
+
+#[test]
 fn diagnostic_source_expressions() {
     fails(
         "x: [for v in int8 {v}]",

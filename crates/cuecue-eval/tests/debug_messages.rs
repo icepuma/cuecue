@@ -168,3 +168,49 @@ fn inline_selections_keep_the_selected_values_position() {
         message(&format!(r#"a: error("\({expr})")"#), value, Some(value));
     }
 }
+
+#[test]
+fn error_keeps_and_or_terms_without_forcing_list_elements() {
+    for (arg, want) in [
+        ("and([])", "_"),
+        ("and([int,>1])", "int & >1"),
+        ("and([<=10,>1])", "<=10 & >1"),
+        ("and([int8])", "int8"),
+        ("and([int8|false,uint])", "(int8|false) & uint"),
+        ("and([1/0])", "(1 / 0)"),
+        ("and([for i in [1,2] {i+1}])", "{(i + 1)} & {(i + 1)}"),
+        ("or([for i in [1,2] {i+1}])", "{(i + 1)} | {(i + 1)}"),
+        ("and([int,int])", "int & int"),
+        ("and([int,string])", "int & string"),
+        ("and([1+2,1&1])", "(1 + 2) & (1 & 1)"),
+        ("and([{a:1},{b:2}])", "{a:1} & {b:2}"),
+        ("and([1|2,2|3])", "(1|2) & (2|3)"),
+        ("or([1|2,2|3])", "(1|2) | (2|3)"),
+        ("or([1+2,3*4])", "(1 + 2) | (3 * 4)"),
+        ("or([int])", ""),
+    ] {
+        message(&format!(r#"a: error("\({arg})")"#), want, None);
+    }
+    message(
+        r#"a: error("%[1]T %[1]q \(or([1]))")"#,
+        r#"string "" %!v(MISSING)"#,
+        None,
+    );
+    message(
+        r#"a: error("%[1]T %[1]q \(and([1]))")"#,
+        r#"adt.Formatter "1" %!v(MISSING)"#,
+        None,
+    );
+}
+
+#[test]
+fn error_prints_live_terms_and_resolves_builtin_aliases() {
+    for src in [
+        "l:[1+2,3*4]\na:error(\"\\(and(l))\")",
+        "a:error(\"\\(and(l))\")\nl:[1+2,3*4]",
+    ] {
+        message(src, "3 & 12", None);
+    }
+    message("_f: and\na:error(\"\\(_f([1,2]))\")", "1 & 2", None);
+    message("_f: or\na:error(\"\\(_f([1]))\")", "", None);
+}

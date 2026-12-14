@@ -3,6 +3,7 @@
 use std::borrow::Cow;
 use std::sync::Arc;
 
+use crate::builtin::FuncId;
 use crate::engine::Engine;
 use crate::error::{Bottom, Message, MessageArg};
 use crate::ir::{ArcType, ExprId, Ir, UnOp};
@@ -63,6 +64,18 @@ impl Engine {
     }
 
     pub(super) fn eval_expr_inner(&mut self, e: ExprId, env: EnvId, mode: ReadMode) -> Value {
+        self.eval_with_callee(e, env, mode, &mut None)
+    }
+
+    // A diagnostic needs to know which builtin produced the value, including
+    // calls through aliases. Resolving the callee twice can run user code twice.
+    fn eval_with_callee(
+        &mut self,
+        e: ExprId,
+        env: EnvId,
+        mode: ReadMode,
+        callee: &mut Option<FuncId>,
+    ) -> Value {
         if let Err(b) = self.step() {
             return Value::Bottom(b);
         }
@@ -234,7 +247,7 @@ impl Engine {
             }
             Ir::Call { func, args, .. } => {
                 let (func, args) = (*func, args.clone());
-                self.call(e, func, &args, env, pos)
+                self.call(e, func, &args, env, pos, callee)
             }
             Ir::Func(_) => self.func_value(e, env),
             Ir::Slice { x, lo, hi } => {
@@ -1519,7 +1532,34 @@ impl Engine {
         env: EnvId,
         v: Value,
         inputs: &mut Vec<crate::ir::Pos>,
+        callee: Option<FuncId>,
     ) -> MessageArg {
+        // EvaluateKeepState returns and/or as an unevaluated conjunction
+        // or disjunction. Expanding it here would simplify or reject terms
+        // and give the result the source positions of its elements.
+        if let Some(f) = callee {
+            if self.registry.lookup("", "and") == Some(f) {
+                match &v {
+                    Value::Top => return MessageArg::Node("_".into()),
+                    Value::Vertex(w) if self.store.v(*w).status == Status::Unprocessed => {
+                        return MessageArg::Terms(*w);
+                    }
+                    _ => {}
+                }
+            } else if self.registry.lookup("", "or") == Some(f)
+                && let Value::Vertex(w) = &v
+            {
+                let node = self.store.v(*w);
+                if node.is_disjunction && node.parent.is_none() {
+                    return MessageArg::Terms(*w);
+                }
+                // A singleton or returns its element directly. Before its
+                // base value exists Go converts that element to empty text.
+                if node.status == Status::Unprocessed {
+                    return MessageArg::Scalar(Vec::new());
+                }
+            }
+        }
         let (c, origin) = if let Value::Vertex(w) = v {
             self.expand(w);
             let w = self.store.deref(w);
@@ -1602,6 +1642,7 @@ impl Engine {
             let Some(&x) = exprs.get(i) else { break };
             // An inline unification is kept as its vertex, whose value is reported where it
             // is written (Go's `Pos(v)` of the `BasicType` its `kindExpr` gave).
+            let mut callee = None;
             let (v, inline) = match self.prog.ir(x) {
                 Ir::Unify(..) | Ir::Disjunction { .. } | Ir::Open(_) => {
                     match self.temp_inline(x, env, self.prog.pos(x)) {
@@ -1611,7 +1652,7 @@ impl Engine {
                 }
                 _ if error_site.is_some() => (
                     crate::engine::grow_stack(|| {
-                        self.eval_expr_inner(x, env, ReadMode::ErrorArgument)
+                        self.eval_with_callee(x, env, ReadMode::ErrorArgument, &mut callee)
                     }),
                     None,
                 ),
@@ -1621,7 +1662,7 @@ impl Engine {
                 // errorBuiltin uses EvaluateKeepState, not the default that
                 // ordinary string interpolation selects from a disjunction.
                 out.extend_from_slice(b"%v");
-                args.push(self.error_argument(x, env, v, &mut inputs));
+                args.push(self.error_argument(x, env, v, &mut inputs, callee));
                 continue;
             }
             let c = self.concrete(&v);
@@ -1697,7 +1738,11 @@ impl Engine {
                 .at(pos)
                 .primary_if_placed()
                 .at_all(&inputs);
-            if msg.args.iter().any(|a| matches!(a, MessageArg::Vertex(_))) {
+            if msg
+                .args
+                .iter()
+                .any(|a| matches!(a, MessageArg::Vertex(_) | MessageArg::Terms(_)))
+            {
                 b.deferred().message = Some(msg);
             }
             return Value::bottom(b);

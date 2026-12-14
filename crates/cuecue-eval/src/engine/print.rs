@@ -212,12 +212,43 @@ impl Engine {
         }
     }
 
+    // Go's compactNode reads the element vertices when the diagnostic is
+    // printed. A pending element prints its original conjuncts.
+    fn fmt_terms(&mut self, w: VertexId) -> String {
+        let node = self.store.v(w);
+        let disjunction = node.is_disjunction;
+        let len = if disjunction {
+            node.disjuncts().len()
+        } else {
+            node.conjuncts.len()
+        };
+        let mut s = String::new();
+        for i in 0..len {
+            if i != 0 {
+                s.push_str(if disjunction { " | " } else { " & " });
+            }
+            let node = self.store.v(w);
+            let term = if disjunction {
+                ConjExpr::value(node.disjuncts()[i].value.clone())
+            } else {
+                node.conjuncts[i].expr.clone()
+            };
+            match term {
+                ConjExpr::Value(Value::Vertex(a), _) => self.write_arc(&mut s, a, 1, false),
+                ConjExpr::Value(v, _) => self.write_value(&mut s, &v, 1),
+                ConjExpr::Expr(e) => self.write_expr(&mut s, e, 1),
+            }
+        }
+        s
+    }
+
     pub(super) fn format_message(&mut self, msg: &Message) -> String {
         use cuecue_stdlib::template::sprintf_strings;
         use std::borrow::Cow;
         let args = msg.args.iter().map(|arg| match arg {
             MessageArg::Scalar(s) => ("string", Cow::Borrowed(s.as_slice())),
             MessageArg::Node(s) => ("adt.Formatter", Cow::Borrowed(s.as_bytes())),
+            MessageArg::Terms(w) => ("adt.Formatter", Cow::Owned(self.fmt_terms(*w).into_bytes())),
             MessageArg::Vertex(w) => (
                 "adt.Formatter",
                 Cow::Owned(self.fmt_value(&Value::Vertex(*w)).into_bytes()),
@@ -247,7 +278,7 @@ impl Engine {
             .iter()
             .filter_map(|d| d.message.as_ref())
             .flat_map(|m| &m.args)
-            .any(|arg| matches!(arg, MessageArg::Vertex(w) if self.printing.contains(&self.store.deref(*w))))
+            .any(|arg| matches!(arg, MessageArg::Vertex(w) | MessageArg::Terms(w) if self.printing.contains(&self.store.deref(*w))))
         {
             s.push_str("_|_");
             return;
@@ -554,6 +585,10 @@ impl Engine {
     }
 
     fn write_expr(&mut self, s: &mut String, e: ExprId, depth: u32) {
+        if let Some(name) = self.prog.ranges.get(&e) {
+            s.push_str(name);
+            return;
+        }
         let d = depth + 1;
         match &self.prog.ir(e).clone() {
             Ir::Top => s.push('_'),

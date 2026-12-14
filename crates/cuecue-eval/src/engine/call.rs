@@ -22,6 +22,7 @@ impl Engine {
         args: &[ExprId],
         env: EnvId,
         src: Pos,
+        called: &mut Option<FuncId>,
     ) -> Value {
         let fv = self.eval_expr(func, env);
         let (partial, labels) = match self.prog.ir(call) {
@@ -125,6 +126,7 @@ impl Engine {
             }
         };
         let (f, types) = f;
+        *called = Some(f);
         let bound;
         let args = if labeled {
             let Some(fx) = self.registry.func(f).cloned() else {

@@ -102,7 +102,7 @@ impl Transfer<'_> {
             }
             if let Some(msg) = &mut d.message {
                 for arg in &mut msg.args {
-                    if let MessageArg::Vertex(v) = arg {
+                    if let MessageArg::Vertex(v) | MessageArg::Terms(v) = arg {
                         *v = self.vertex(*v);
                     }
                 }
