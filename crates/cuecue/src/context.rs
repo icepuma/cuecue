@@ -1496,6 +1496,11 @@ impl Context {
             &roots,
             self.file_count().try_into().expect("too many files"),
         );
+        // A stopped batch has no parent links. Rebuilding them would make
+        // the error its own parent at each selector through an alias.
+        if let Some(error) = imported.error {
+            return vec![self.id.value(error); values.len()];
+        }
         for (old, new) in imported.packages {
             if let Some(instance) = source.sources().instances.get(&old) {
                 self.sources_mut().instances.insert(new, instance.clone());
@@ -1507,11 +1512,6 @@ impl Context {
                 .into_iter()
                 .map(|file| source.sources().files[file as usize].clone()),
         );
-        // A stopped batch has no parent links. Rebuilding them would make
-        // the error its own parent at each selector through an alias.
-        if let Some(error) = imported.error {
-            return vec![self.id.value(error); values.len()];
-        }
         let mut start = 0;
         ends.into_iter()
             .map(|end| {

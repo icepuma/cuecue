@@ -440,9 +440,9 @@ impl Engine {
         v
     }
 
-    pub(crate) fn check_host_limits(&self) -> Result<(), Arc<Bottom>> {
+    pub(crate) fn check_host_limits(&mut self) -> Result<(), Arc<Bottom>> {
         if let Some(reason) = self.stop_reason() {
-            return Err(Bottom::eval(reason).arc());
+            return Err(self.stop(reason));
         }
         Ok(())
     }

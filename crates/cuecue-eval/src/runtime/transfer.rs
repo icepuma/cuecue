@@ -108,12 +108,18 @@ impl Runtime {
             for (_, id) in t.packages.drain() {
                 t.dst.pkgs[id.0 as usize].root = None;
             }
-        } else {
-            t.group_indexes();
+            // The common error has no source positions. Do not retain source
+            // files for the discarded roots, including any successful prefix.
+            return Imported {
+                roots,
+                error: Some(error),
+                ..Imported::default()
+            };
         }
+        t.group_indexes();
         Imported {
             roots,
-            error: t.dst.stop_error,
+            error: None,
             files: t.files,
             packages: t.packages,
         }

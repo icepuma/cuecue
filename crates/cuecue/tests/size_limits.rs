@@ -140,6 +140,8 @@ fn nested_import_failure_rejects_the_batch_and_preserves_old_handles() -> Result
     let large = source.compile_str("large.cue", &format!("list: [{}]", "1,".repeat(128)))?;
     source.export_json(small)?;
     source.export_json(large)?;
+    let instance = source.build_instance(small).expect("first package");
+    let parsed = std::sync::Arc::downgrade(&instance.files[0].parsed);
 
     let mut worker = Context::new();
     let old = worker.compile_str("old.cue", "old: 42")?;
@@ -161,6 +163,10 @@ fn nested_import_failure_rejects_the_batch_and_preserves_old_handles() -> Result
         assert_eq!(worker.kind(value), cuecue::Kind::BOTTOM);
     }
     assert_eq!(worker.arena_bytes(), bytes);
+    drop(source);
+    // Even the first root is discarded when a later root exceeds the budget.
+    assert!(parsed.upgrade().is_none());
+    assert_eq!(worker.kind(old), cuecue::Kind::STRUCT);
     Ok(())
 }
 
@@ -526,5 +532,27 @@ fn validator_arguments_stop_at_the_vertex_limit() -> Result<(), Error> {
         ctx.stop_reason(),
         Some("evaluation vertex budget exhausted")
     );
+    Ok(())
+}
+
+#[test]
+fn cached_length_keeps_the_first_vertex_failure_after_limits_change() -> Result<(), Error> {
+    let mut ctx = Context::new();
+    let v = ctx.compile_str("in.cue", "[1,2]")?;
+    ctx.export_json(v)?;
+    ctx.set_limits(cuecue::Limits {
+        max_vertices: 1,
+        ..Default::default()
+    });
+    let failure = ctx.len(v);
+    ctx.set_limits(cuecue::Limits::default());
+    assert_eq!(
+        ctx.stop_reason(),
+        Some("evaluation vertex budget exhausted")
+    );
+    assert_eq!(ctx.len(v), failure);
+    let mut src = ctx.fresh();
+    let other = src.compile_str("other.cue", "x: 2")?;
+    assert_eq!(ctx.import_value(&src, other), failure);
     Ok(())
 }
