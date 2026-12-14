@@ -80,7 +80,7 @@ impl Context<'_> {
                 return false;
             }
         };
-        if arg.ty.invalid_type() {
+        if arg.ty.invalid_underlying() || arg.ty.invalid_type() {
             return false;
         }
         let site = self.ty(expr);

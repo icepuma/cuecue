@@ -490,9 +490,18 @@ impl<'a> Measure<'_, 'a> {
                     return self.named(o, pkg, name);
                 }
                 match o.expr {
-                    Expr::Selector { x, sel } => match self.select(&o.at(x), &sel.name, false)? {
-                        Selection::Method(method) => Kind::Function(method),
-                        Selection::Field(_, member) => return self.shape(&member),
+                    Expr::Selector { x, sel } => match self.select(&o.at(x), &sel.name, false) {
+                        Some(Selection::Method(method)) => Kind::Function(method),
+                        Some(Selection::Field(_, member)) => return self.shape(&member),
+                        None => {
+                            // Interface layout erases the method set. Recover the
+                            // selected signature and its type arguments from the checker.
+                            let ty = self.writer.checked_type(s, o.expr).layout_element()?;
+                            Kind::Function(Function {
+                                typ: ty.signature?,
+                                decl: Operand::inferred(&ty, &Rc::new(self.seen.clone())),
+                            })
+                        }
                     },
                     Expr::Ident(n) if n.name == "iota" => return self.untyped(Token::Int),
                     Expr::Ident(n) if matches!(n.name.as_str(), "true" | "false") => {
@@ -527,6 +536,11 @@ impl<'a> Measure<'_, 'a> {
         }
         let left = self.shape(&o.at(x))?;
         if matches!(op, Token::Shl | Token::Shr) {
+            // Go converts an integral untyped float or complex constant
+            // to an untyped int before shifting. A rune stays a rune.
+            if matches!(left.kind, Kind::Untyped(Token::Float | Token::Imag)) {
+                return self.untyped(Token::Int);
+            }
             return Some(left);
         }
         let right = self.shape(&o.at(y))?;

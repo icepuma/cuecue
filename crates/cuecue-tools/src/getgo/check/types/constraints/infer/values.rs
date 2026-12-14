@@ -99,6 +99,15 @@ impl<'a> Ty<'a> {
         self.wrap(&VARIADIC)
     }
 
+    pub(super) fn empty_interface(&self) -> Self {
+        static EMPTY: LazyLock<Expr> = LazyLock::new(|| Expr::InterfaceType {
+            interface: token::NO_POS,
+            methods: super::FieldList::default(),
+            incomplete: false,
+        });
+        self.at(&EMPTY)
+    }
+
     pub(super) fn pointer(self) -> Self {
         static POINTER: LazyLock<Expr> = LazyLock::new(|| Expr::Star {
             star: token::NO_POS,
@@ -472,14 +481,7 @@ impl<'a> Ty<'a> {
                             result
                         }
                     }
-                    Some("recover") => {
-                        static EMPTY: LazyLock<Expr> = LazyLock::new(|| Expr::InterfaceType {
-                            interface: token::NO_POS,
-                            methods: super::FieldList::default(),
-                            incomplete: false,
-                        });
-                        typed(self.at(&EMPTY))
-                    }
+                    Some("recover") => typed(self.empty_interface()),
                     Some("make") => typed(self.at(args.first()?)),
                     Some("append") => {
                         typed(self.at(args.first()?).values(seen)?.into_iter().next()?.ty)

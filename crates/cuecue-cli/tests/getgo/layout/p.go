@@ -112,3 +112,23 @@ const (
 	ComplexLength = len([...]float64{real(1i), imag(complex(1, 2))})
 	NestedLength  = len([...]int{len([...]int{len(rows)})})
 )
+
+type reader interface{ Read() uint16 }
+type stream[T any] interface {
+	reader
+	Value() T
+}
+
+var input stream[float32]
+var failure error
+
+const (
+	MethodValue    = mem.Sizeof(input.Read)
+	EmbeddedResult = mem.Sizeof(input.Read())
+	GenericResult  = mem.Alignof(input.Value())
+	MethodExpr     = mem.Alignof(reader.Read(input))
+	ErrorText      = mem.Sizeof(failure.Error())
+	ShiftedFloat   = mem.Sizeof(1.0<<1 + 'a')
+	ShiftedComplex = mem.Sizeof(0i >> 0)
+	ShiftedRune    = mem.Alignof('a' << 1)
+)

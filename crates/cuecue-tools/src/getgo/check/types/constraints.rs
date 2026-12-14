@@ -44,7 +44,7 @@ pub(in crate::getgo) struct Ty<'a> {
     pub(in crate::getgo) iota: usize,
     origin: &'a Package,
     scope: Option<usize>,
-    signature: Option<&'a crate::go::ast::FuncType>,
+    pub(in crate::getgo) signature: Option<&'a crate::go::ast::FuncType>,
     // go/types creates a distinct result parameter for each generic
     // complex, real or imag call. Its constraint has no source AST.
     derived: Option<Rc<Derived<'a>>>,
@@ -666,6 +666,7 @@ impl<'a> Ty<'a> {
                     | Expr::Selector { .. }
                     | Expr::Index { .. }
                     | Expr::IndexList { .. }
+                    | Expr::Star { .. }
             ) && self
                 .invalid
                 .is_some_and(|set| set.contains(&std::ptr::from_ref(x))))
@@ -689,6 +690,11 @@ impl<'a> Ty<'a> {
                     Expr::ArrayType { .. }
                         | Expr::MapType { .. }
                         | Expr::ChanType { .. }
+                        | Expr::Star { .. }
+                        | Expr::StructType { .. }
+                        | Expr::FuncType(_)
+                        | Expr::InterfaceType { .. }
+                        | Expr::Ellipsis { .. }
                         | Expr::Paren { .. }
                 )
         });
@@ -720,16 +726,22 @@ impl<'a> Ty<'a> {
             spec
         };
         let Spec::Type {
-            type_params, typ, ..
+            type_params,
+            typ,
+            assign,
+            ..
         } = spec
         else {
             return false;
         };
+        // A defined type retains its identity when its underlying type
+        // is invalid. An alias instead denotes the invalid type itself.
         (underlying || args.is_empty())
             && type_params.as_ref().map_or(0, FieldList::num_fields) != args.len()
-            || self
-                .invalid
-                .is_some_and(|invalid| invalid.contains(&std::ptr::from_ref(typ)))
+            || (underlying || *assign != token::NO_POS)
+                && self
+                    .invalid
+                    .is_some_and(|invalid| invalid.contains(&std::ptr::from_ref(typ)))
     }
 
     fn imported_constraint(&self) -> bool {
@@ -743,6 +755,27 @@ impl<'a> Ty<'a> {
             return set.terms.is_some() || set.comparable;
         }
         false
+    }
+
+    // go/types uses the underlying pointer for the check but names
+    // the declared type in assignment, method and selector errors.
+    fn interface_pointer_error(&self) -> Option<String> {
+        let base = self.underlying();
+        let Expr::Star { x, .. } = base.x else {
+            return None;
+        };
+        let element = base.at(x).underlying();
+        let kind = if element.bound().is_some() {
+            "type parameter"
+        } else if element.interface() {
+            "interface"
+        } else {
+            return None;
+        };
+        Some(format!(
+            "type {} is pointer to {kind}, not {kind}",
+            self.text()
+        ))
     }
 
     fn interface(&self) -> bool {

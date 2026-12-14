@@ -21,10 +21,22 @@ pub(super) fn nilable(ty: &Ty<'_>) -> bool {
 pub(super) fn failure(actual: &Ty<'_>, want: &Ty<'_>) -> Option<String> {
     // go/types checks interface implementation after resolving aliases.
     // The enclosing assignment diagnostic still names the declared types.
-    let a = actual.expand(true);
+    let mut a = actual.expand(true);
+    if matches!(a.x, Expr::Ident(n) if n.name == "any") && a.interface() && a.local_type().is_none()
+    {
+        a = a.empty_interface();
+    }
     let b = want.expand(true);
     if b.underlying().interface() {
         return a.mismatch(&b, "implement").map(|msg| format!(": {msg}"));
+    }
+    // An identical underlying pointer can be assigned if at least
+    // one type is unnamed. Only a mismatch needs the interface hint.
+    if a.bound().is_none()
+        && let Some(detail) = b.interface_pointer_error()
+    {
+        return (!assignable(&a, &b))
+            .then(|| format!(": {} does not implement {} ({detail})", a.text(), b.text()));
     }
     if a.underlying().interface() && a.bound().is_none() && b.mismatch(&a, "implement").is_none() {
         return Some(": need type assertion".into());
@@ -111,6 +123,7 @@ pub(super) fn check_value(
 ) -> Result<Vec<Diagnostic>, Diagnostic> {
     let actual = &arg.ty;
     if actual.invalid_underlying()
+        || actual.invalid_type()
         || want.invalid_type()
         || arg.untyped.is_none() && actual.key() == want.key()
     {
@@ -227,7 +240,9 @@ pub(super) fn check_value(
     } else {
         format!("{s} ({})", arg.description())
     };
-    Err(error(desc, want, &cause))
+    // Untyped operands that cannot convert to the target fail before
+    // go/types checks interface implementation.
+    Err(error(desc, want, if kind.is_some() { "" } else { &cause }))
 }
 
 impl Actual<'_> {

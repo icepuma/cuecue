@@ -640,9 +640,21 @@ impl<'a> Checker<'a, '_> {
             }
             Expr::Paren { x, .. } => self.typ(x),
             Expr::Binary { .. } | Expr::Unary { .. } => self.union(t),
-            Expr::Star { x, .. }
-            | Expr::Ellipsis { elt: Some(x), .. }
-            | Expr::ChanType { value: x, .. } => self.var_type(x),
+            // A pointer to an invalid type is itself invalid (go/types.typexpr).
+            // Collection types retain their shape when an element is invalid.
+            Expr::Star { x, .. } => {
+                self.var_type(x);
+                if self
+                    .checks
+                    .invalid
+                    .contains(&std::ptr::from_ref(x.unparen()))
+                {
+                    self.checks.invalid.insert(std::ptr::from_ref(t));
+                }
+            }
+            Expr::Ellipsis { elt: Some(x), .. } | Expr::ChanType { value: x, .. } => {
+                self.var_type(x);
+            }
             Expr::ArrayType { elt, len, .. } => {
                 if let Some(len) = len {
                     let before = self.errors.len();

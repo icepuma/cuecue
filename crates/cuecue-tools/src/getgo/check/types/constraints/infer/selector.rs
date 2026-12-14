@@ -49,11 +49,8 @@ impl<'a> Actual<'a> {
         let typ = self
             .untyped
             .map_or_else(|| self.ty.text(), |k| format!("untyped {k}"));
-        let base = self.ty.expand(true);
-        if let Expr::Star { x, .. } = base.x
-            && base.at(x).underlying().interface()
-        {
-            return format!("type {typ} is pointer to interface, not interface");
+        if let Some(detail) = self.ty.interface_pointer_error() {
+            return detail;
         }
         lookup_error(
             &self.ty,

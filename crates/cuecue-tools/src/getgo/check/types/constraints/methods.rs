@@ -447,14 +447,8 @@ pub(super) fn missing<'a>(actual: &Ty<'a>, required: &Methods<'a>) -> Option<Str
     required.iter().find_map(|(&id, field)| {
         let name = id.name();
         let want = Method::from_field(name, field)?;
-        let resolved = actual.expand(true);
-        if let Expr::Star { x, .. } = resolved.x
-            && resolved.at(x).underlying().interface()
-        {
-            return Some(format!(
-                "(type {} is pointer to interface, not interface)",
-                actual.text()
-            ));
+        if let Some(detail) = actual.interface_pointer_error() {
+            return Some(format!("({detail})"));
         }
         match lookup(actual, &want, false) {
             Some(Selection::Field(..)) => Some(format!(
