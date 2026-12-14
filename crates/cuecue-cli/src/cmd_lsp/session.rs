@@ -462,7 +462,7 @@ impl Session {
                     inputs.add_package(&p);
                 }
                 return vec![
-                    json!({"severity":1,"source":"cue","message":err.message(),"range":range(src,0,0)}),
+                    json!({"severity":1,"source":"cue","message":err.message_with_context(),"range":range(src,0,0)}),
                 ];
             }
         };

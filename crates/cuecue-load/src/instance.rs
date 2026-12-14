@@ -582,7 +582,11 @@ impl Instance {
             e.attr.hash(&mut h);
             e.target.hash(&mut h);
             e.value.as_ref().ok().hash(&mut h);
-            e.value.as_ref().err().map(|e| &e.0).hash(&mut h);
+            e.value
+                .as_ref()
+                .err()
+                .map(LoadError::message_with_context)
+                .hash(&mut h);
         }
         self.data.hash(&mut h);
         for (p, i) in &self.imports {

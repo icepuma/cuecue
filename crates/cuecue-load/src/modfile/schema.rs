@@ -71,7 +71,7 @@ fn diagnostics(
         .into_iter()
         .filter_map(|Pos { file, offset }| files.get(file as usize).map(|src| src.pos(offset)))
         .collect();
-    out.push(LoadError(msg, positions, ErrorKind::Other));
+    out.push(LoadError::with_positions(msg, positions, ErrorKind::Other));
     for child in &b.children {
         let name = child.path.as_deref().map(|p| rt.path_string(p));
         diagnostics(

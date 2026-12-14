@@ -684,7 +684,7 @@ fn instance(origin: Origin<'_>, cache: &mut Cache, references: &References) -> D
             } else {
                 "*load.PackageError"
             },
-            Some(e.message()),
+            Some(&e.message_with_context()),
         ),
     };
     let (import_paths, mut import_pos) = import_data(complete.map(|_| files.imports));

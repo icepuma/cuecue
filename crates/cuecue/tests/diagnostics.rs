@@ -123,3 +123,32 @@ language: version: "v0.18.0""#,
     assert_eq!(diagnostic.msg, original.message());
     assert_eq!(diagnostic.primary_position(), Some("./root.cue:3:8"));
 }
+
+#[test]
+fn module_errors_keep_each_primary_position() {
+    let mut fs = cuecue::MemFs::new();
+    fs.insert("root.cue", "package root\nx: 1");
+    fs.insert(
+        "cue.mod/module.cue",
+        "language: version: \"v0.18.0\"\nmodule: string\nfoo: X + 1",
+    );
+    let err = Context::new()
+        .load(&fs, "", &[".".into()])
+        .expect_err("invalid module");
+    let prefix = "invalid module file syntax";
+    let first = format!("{prefix}: references not allowed in data mode");
+    let second = format!("{prefix}: expressions not allowed in data mode");
+    assert_eq!(
+        err.to_string(),
+        format!("{first}:\n    ./cue.mod/module.cue:2:9\n{second}:\n    ./cue.mod/module.cue:3:6")
+    );
+    assert_eq!(err.diagnostics.len(), 2);
+    for (d, (msg, pos)) in err.diagnostics.iter().zip([
+        (first, "./cue.mod/module.cue:2:9"),
+        (second, "./cue.mod/module.cue:3:6"),
+    ]) {
+        assert_eq!(d.msg, msg);
+        assert_eq!(d.primary_position(), Some(pos));
+        assert_eq!(d.positions.len(), 1);
+    }
+}

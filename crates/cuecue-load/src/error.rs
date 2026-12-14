@@ -1,5 +1,6 @@
 //! Loading errors with `cue`'s message text and positions.
 
+use std::borrow::Cow;
 use std::fmt;
 
 /// A source position as `cue` prints it: the path relative to the loader's working directory
@@ -17,15 +18,17 @@ impl fmt::Display for ErrorPos {
     }
 }
 
-/// A loading failure. `.0` is the message as `cue` prints it (without positions) and `.1` the
-/// positions it lists below the message. [`Display`](fmt::Display) renders both like `cue`:
+/// A loading failure. The first three fields are the first diagnostic's message,
+/// positions and kind. Use [`LoadError::with_positions`] in place of the old tuple
+/// constructor. A private list retains subsequent diagnostics in display order.
+/// [`Display`](fmt::Display) renders all of them like `cue`:
 ///
 /// ```text
 /// import failed: cannot find package "mod.com/x": no files in package directory with package name "x":
 ///     ./root.cue:3:8
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct LoadError(pub String, pub Vec<ErrorPos>, pub ErrorKind);
+pub struct LoadError(pub String, pub Vec<ErrorPos>, pub ErrorKind, Vec<Self>);
 
 /// What kind of failure a [`LoadError`] is, where callers tell them apart as Go does with
 /// `errors.As`.
@@ -40,54 +43,95 @@ pub enum ErrorKind {
 
 impl LoadError {
     pub fn new(msg: impl Into<String>) -> LoadError {
-        LoadError(msg.into(), Vec::new(), ErrorKind::Other)
+        Self::with_positions(msg.into(), Vec::new(), ErrorKind::Other)
+    }
+
+    /// Construct a single diagnostic with its positions and error kind.
+    pub fn with_positions(msg: String, positions: Vec<ErrorPos>, kind: ErrorKind) -> Self {
+        Self(msg, positions, kind, Vec::new())
     }
 
     pub(crate) fn at(msg: impl Into<String>, pos: Option<ErrorPos>) -> LoadError {
-        LoadError(msg.into(), pos.into_iter().collect(), ErrorKind::Other)
+        Self::with_positions(msg.into(), pos.into_iter().collect(), ErrorKind::Other)
     }
 
-    /// Several errors as one, rendered one after another like `cue` prints a list. `None`
-    /// for none.
+    /// Keep a flat list, even when individual files have several diagnostics.
     pub(crate) fn join(errs: Vec<LoadError>) -> Option<LoadError> {
         let mut it = errs.into_iter();
         let mut out = it.next()?;
-        for e in it {
-            // Go's `errors.As` finds a kind in any error of the list.
-            let kind = if out.2 == ErrorKind::Other {
-                e.2
-            } else {
-                out.2
-            };
-            out = LoadError(format!("{out}\n{}", e.0), e.1, kind);
-        }
+        out.3.extend(it.flat_map(Self::into_diagnostics));
         Some(out)
     }
 
-    /// The message without positions.
+    /// Split a load failure into individual diagnostics in display order.
+    pub fn into_diagnostics(mut self) -> impl Iterator<Item = Self> {
+        let rest = std::mem::take(&mut self.3);
+        std::iter::once(self).chain(rest)
+    }
+
+    /// The first diagnostic's message without positions.
     pub fn message(&self) -> &str {
         &self.0
     }
 
+    /// The CLI message with earlier locations included, before the final
+    /// position list. Use [`Self::into_diagnostics`] for structured errors.
+    pub fn message_with_context(&self) -> Cow<'_, str> {
+        if self.3.is_empty() {
+            return Cow::Borrowed(self.message());
+        }
+        let mut text = String::new();
+        // Writing to a String is infallible.
+        let _ = self.write_to(&mut text, false);
+        Cow::Owned(text)
+    }
+
+    /// The positions of the first diagnostic.
     pub fn positions(&self) -> &[ErrorPos] {
         &self.1
     }
 
+    /// As in Go's `errors.As`, find the first specific kind in the list.
     pub fn kind(&self) -> ErrorKind {
-        self.2
+        self.entries()
+            .map(|e| e.2)
+            .find(|&k| k != ErrorKind::Other)
+            .unwrap_or_default()
+    }
+
+    fn entries(&self) -> impl Iterator<Item = &Self> {
+        std::iter::once(self).chain(&self.3)
+    }
+
+    pub(crate) fn messages_mut(&mut self) -> impl Iterator<Item = &mut String> {
+        std::iter::once(&mut self.0).chain(self.3.iter_mut().map(|e| &mut e.0))
+    }
+
+    // Go places additional context positions after the entire error list.
+    pub(crate) fn last_positions_mut(&mut self) -> &mut Vec<ErrorPos> {
+        self.3.last_mut().map_or(&mut self.1, |e| &mut e.1)
+    }
+
+    fn write_to(&self, f: &mut impl fmt::Write, include_last_positions: bool) -> fmt::Result {
+        for (i, e) in self.entries().enumerate() {
+            if i != 0 {
+                writeln!(f)?;
+            }
+            f.write_str(&e.0)?;
+            if !e.1.is_empty() && (include_last_positions || i < self.3.len()) {
+                f.write_str(":")?;
+                for p in &e.1 {
+                    write!(f, "\n    {p}")?;
+                }
+            }
+        }
+        Ok(())
     }
 }
 
 impl fmt::Display for LoadError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)?;
-        if !self.1.is_empty() {
-            f.write_str(":")?;
-            for p in &self.1 {
-                write!(f, "\n    {p}")?;
-            }
-        }
-        Ok(())
+        self.write_to(f, true)
     }
 }
 
@@ -114,4 +158,44 @@ pub fn os_err(e: &std::io::Error) -> String {
     let mut cs = s.chars();
     cs.next()
         .map_or_else(String::new, |c| c.to_lowercase().chain(cs).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ErrorKind, ErrorPos, LoadError};
+
+    #[test]
+    fn joins_keep_individual_kinds_and_positions() {
+        let first = LoadError::new("first");
+        let positions = |path: &str| ErrorPos {
+            path: path.into(),
+            line: 2,
+            col: 3,
+        };
+        let second = LoadError::with_positions(
+            "version".into(),
+            vec![positions("v.cue")],
+            ErrorKind::LanguageVersion,
+        );
+        let third = LoadError::with_positions(
+            "conflict".into(),
+            vec![positions("x.cue"), positions("y.cue")],
+            ErrorKind::Other,
+        );
+        let nested = LoadError::join(vec![second.clone(), third.clone()]).unwrap();
+        let all = LoadError::join(vec![first.clone(), nested]).unwrap();
+        assert_eq!(all.kind(), ErrorKind::LanguageVersion);
+        assert_eq!(
+            all.message_with_context(),
+            "first\nversion:\n    v.cue:2:3\nconflict"
+        );
+        assert_eq!(
+            all.to_string(),
+            "first\nversion:\n    v.cue:2:3\nconflict:\n    x.cue:2:3\n    y.cue:2:3"
+        );
+        assert_eq!(
+            all.into_diagnostics().collect::<Vec<_>>(),
+            [first, second, third]
+        );
+    }
 }

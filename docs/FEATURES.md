@@ -40,6 +40,18 @@ the host settings and starts a new cancellation token. To keep a value,
 call `ctx.freeze(value)` first. Each worker can read the shared snapshot or
 call `frozen.thaw(&mut worker)` to apply its own constraints.
 
+## Loader diagnostics
+
+`Context::load` keeps each message and its source positions in a separate
+entry in `Error::diagnostics`. To inspect errors from the loader directly,
+iterate over `LoadError::into_diagnostics()` in display order.
+
+The three-field tuple constructor and tuple patterns no longer compile.
+Use `LoadError::with_positions(message, positions, kind)` to construct an
+error. Use `message()` and `positions()` for the first diagnostic. The
+`kind()` method returns the first specific error kind in the group.
+Use `to_string()` to print the complete group with source positions.
+
 ## Export from a Rust host
 
 Use `Context::export_with_options` with `ExportOptions::default()` for strict

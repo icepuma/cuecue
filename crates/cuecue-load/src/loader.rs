@@ -62,7 +62,7 @@ struct FailedImport {
 impl From<LoadError> for FailedImport {
     fn from(diagnostic: LoadError) -> Self {
         Self {
-            cause: ImportCause::Package(vec![diagnostic.0.clone()]),
+            cause: ImportCause::Package(vec![diagnostic.message_with_context().into_owned()]),
             diagnostic,
         }
     }
@@ -927,7 +927,7 @@ impl<'a> Loader<'a> {
             };
             // The build instance keeps both errors in discovery order. The CLI
             // prints errors at the same position in message order.
-            let messages = vec![err.0, msg];
+            let messages = vec![err.message_with_context().into_owned(), msg];
             return Err(FailedImport {
                 diagnostic: package_errors(&messages, "", None),
                 cause: ImportCause::Package(messages),
@@ -1053,9 +1053,16 @@ impl<'a> Loader<'a> {
             {
                 let path = edge.package_stack(&root);
                 if !path.is_empty() {
-                    let prefix = path.join(".");
-                    e.0 = format!("{prefix}: {}", e.0)
-                        .replace("\nimport failed", &format!("\n{prefix}: import failed"));
+                    let prefix = format!("{}: ", path.join("."));
+                    for (i, msg) in e.messages_mut().enumerate() {
+                        if i == 0 || msg.starts_with("import failed") {
+                            msg.insert_str(0, &prefix);
+                        }
+                        if msg.contains("\nimport failed") {
+                            *msg =
+                                msg.replace("\nimport failed", &format!("\n{prefix}import failed"));
+                        }
+                    }
                 }
             }
             e
@@ -1157,10 +1164,11 @@ impl<'a> Loader<'a> {
                     }
                 });
                 // The attribute's position, then those of the error (a decoder's).
-                let value = value.map_err(|e| {
-                    let mut ps: Vec<ErrorPos> = self.pos(loc, f, attr.start).into_iter().collect();
-                    ps.extend(e.1);
-                    LoadError(e.0, ps, e.2)
+                let value = value.map_err(|mut e| {
+                    if let Some(pos) = self.pos(loc, f, attr.start) {
+                        e.last_positions_mut().insert(0, pos);
+                    }
+                    e
                 });
                 embeds.push(Embed {
                     file: i,
@@ -1237,7 +1245,7 @@ impl<'a> Loader<'a> {
             };
             let pos = self.pos(loc, f, offset);
             let FailedImport {
-                diagnostic: e,
+                diagnostic: mut e,
                 cause,
             } = failed;
             let diagnostic = if let ImportCause::Package(messages) = &cause
@@ -1246,12 +1254,15 @@ impl<'a> Loader<'a> {
                 package_errors(messages, "import failed: ", pos.as_ref())
             } else {
                 let mut at: Vec<ErrorPos> = pos.into_iter().collect();
-                for point in e.1 {
+                e.0.insert_str(0, "import failed: ");
+                let positions = e.last_positions_mut();
+                for point in positions.drain(..) {
                     if !at.contains(&point) {
                         at.push(point);
                     }
                 }
-                LoadError(format!("import failed: {}", e.0), at, e.2)
+                *positions = at;
+                e
             };
             inst.import_error = Some(Arc::new(ImportFailure {
                 file: f.clone(),
@@ -1275,11 +1286,9 @@ impl Loader<'_> {
             let (at, decl) = e.target.map_or((e.attr.start, true), |t| (t.start, false));
             let files: Vec<(Vec<String>, DataFile)> = match &e.value {
                 Err(err) => {
-                    errs.push(LoadError(
-                        format!("@embed: {}", err.0),
-                        err.1.clone(),
-                        err.2,
-                    ));
+                    let mut err = err.clone();
+                    err.0.insert_str(0, "@embed: ");
+                    errs.push(err);
                     continue;
                 }
                 Ok(EmbedValue::File(d)) => vec![(Vec::new(), d.clone())],

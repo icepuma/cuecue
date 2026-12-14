@@ -104,7 +104,7 @@ fn embed_schema(
                 col,
             })
         });
-        LoadError(
+        LoadError::with_positions(
             d.map_or_else(|| e.to_string(), |d| d.message.clone()),
             pos.into_iter().collect(),
             cuecue_load::ErrorKind::Other,

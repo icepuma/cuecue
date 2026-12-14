@@ -145,14 +145,17 @@ impl Error {
 impl From<cuecue_load::LoadError> for Error {
     fn from(err: cuecue_load::LoadError) -> Self {
         Self {
-            diagnostics: vec![Diagnostic {
-                path: String::new(),
-                msg: err.0,
-                primary: !err.1.is_empty(),
-                positions: err.1.iter().map(ToString::to_string).collect(),
-                incomplete: false,
-                help: None,
-            }],
+            diagnostics: err
+                .into_diagnostics()
+                .map(|d| Diagnostic {
+                    path: String::new(),
+                    msg: d.0,
+                    primary: !d.1.is_empty(),
+                    positions: d.1.iter().map(ToString::to_string).collect(),
+                    incomplete: false,
+                    help: None,
+                })
+                .collect(),
         }
     }
 }
