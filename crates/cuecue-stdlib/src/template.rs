@@ -50,17 +50,41 @@ pub struct StringArg<'a> {
 /// Like [`sprintf_strings`], but also accept a Stringer's underlying fields
 /// for directives such as `%#v` that bypass its String method.
 pub fn sprintf_args(format: &[u8], args: &[StringArg<'_>]) -> Vec<u8> {
+    sprintf_args_with_fields(format, args, &|_, _| None)
+}
+
+/// A field of a struct reached through a pointer during invalid verb reporting.
+/// Pointers borrow the actual target until the end of the format operation.
+#[derive(Debug)]
+pub enum ReferenceField<'a> {
+    Nil,
+    Pointer(&'a (dyn std::fmt::Debug + Sync)),
+    Int(i64),
+    Bool(bool),
+    List(Vec<ReferenceField<'a>>),
+}
+
+/// As [`sprintf_args`], but resolve the pointed-to struct when Go's
+/// `fmt.badVerb` restarts reflection at depth zero. The callback receives
+/// the argument and field indices, both zero-based. Return `None` if the
+/// target has no available structural representation.
+pub fn sprintf_args_with_fields<'a>(
+    format: &[u8],
+    args: &[StringArg<'_>],
+    fields: &'a dyn Fn(usize, usize) -> Option<Vec<ReferenceField<'a>>>,
+) -> Vec<u8> {
     let args: Vec<_> = args
         .iter()
-        .map(|arg| {
+        .enumerate()
+        .map(|(index, arg)| {
             Some(if arg.fields.is_empty() {
                 value::Go::Str(arg.text.into(), arg.name)
             } else {
-                value::Go::Stringer(arg)
+                value::Go::Stringer(index, arg)
             })
         })
         .collect();
-    fmt::sprintf(format, &args)
+    fmt::sprintf_with_fields(format, &args, fields)
 }
 
 /// A parsed template: its source and every tree it defines.

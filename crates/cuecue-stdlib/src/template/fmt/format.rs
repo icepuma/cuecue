@@ -2,7 +2,7 @@
 
 use super::{Flags, Printer, UDIGITS, decode_rune, is_print, push_rune, rune_count, strconv};
 
-impl Printer {
+impl Printer<'_> {
     // ---- fmt.fmt ----
 
     pub(super) fn clearflags(&mut self) {

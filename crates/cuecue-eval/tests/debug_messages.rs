@@ -815,3 +815,71 @@ fn incomplete_inline_values_keep_their_evaluated_errors() {
     }
     message(r#"a:error("\({a:1}.b)")"#, "{a:1}.b", Some("{a:1}.b"));
 }
+
+#[test]
+fn invalid_pointer_verbs_expand_available_fields_at_depth_zero() {
+    for (arg, kind, expected) in [
+        ("int", "BasicType", "@ 4"),
+        ("number", "BasicType", "@ 12"),
+        ("string", "BasicType", "@ 16"),
+        ("null", "Null", "@"),
+        ("_", "Top", "@"),
+        ("and([])", "Top", "<nil>"),
+        (">=2", "BoundValue", "@ 15 @"),
+        ("1/0", "BinaryExpr", "@ 21 @ @"),
+        ("-true", "UnaryExpr", "@ 19 @"),
+        ("close(1/0)", "CallExpr", "@ @ [@] [] false"),
+        ("[1][2]", "IndexExpr", "@ @ @ false"),
+        ("[1][2:]", "SliceExpr", "@ @ @ <nil> <nil>"),
+        ("int8", "Conjunction", "@ [@ @ @]"),
+        ("uint", "Conjunction", "@ [@ @]"),
+        ("float32", "Conjunction", "@ [@ @]"),
+        ("close(_a)", "Conjunction", "<nil> [@ @ @]"),
+        ("close(int & >0)", "Conjunction", "<nil> [@ @]"),
+        ("and([1,2])", "Conjunction", "<nil> [@ @]"),
+        (
+            "or([1,2])",
+            "Disjunction",
+            "<nil> [@ @] <nil> 0 false <nil>",
+        ),
+    ] {
+        let src = format!(
+            r#"_a: int8
+a: error("%[1]f|%[1]t|%#[1]v|\({arg})")"#
+        );
+        let (mut rt, root) = compile(&src);
+        let runtime = std::ptr::from_ref(rt.engine()).addr();
+        let errors = rt.export_json(root).unwrap_err();
+        let msg = &errors[0].err.msg;
+        let parts: Vec<_> = msg.split('|').collect();
+        assert_ne!(formatter_node(parts[2], kind, runtime), 0);
+        let mut fields = parts[0]
+            .strip_prefix(&format!("{{%!f(*adt.{kind}=&{{"))
+            .and_then(|s| s.strip_suffix(&format!("}}) %!f(*runtime.Runtime={runtime:#x})}}")))
+            .expect("invalid verb must expand the node fields");
+        let mut chunks = expected.split('@');
+        fields = fields.strip_prefix(chunks.next().unwrap()).unwrap();
+        for chunk in chunks {
+            let digits = fields.strip_prefix("0x").unwrap();
+            let end = digits
+                .find(|c: char| !c.is_ascii_hexdigit())
+                .unwrap_or(digits.len());
+            assert_ne!(usize::from_str_radix(&digits[..end], 16).unwrap(), 0);
+            fields = digits[end..].strip_prefix(chunk).unwrap();
+        }
+        assert_eq!(fields, "", "{src}: {msg}");
+        assert_eq!(parts[1], parts[0].replace("%!f(", "%!t("));
+        assert_eq!(parts[3], "%!v(MISSING)");
+    }
+}
+
+#[test]
+fn invalid_pointer_verbs_apply_sign_flags_to_nested_values() {
+    let (mut rt, root) = compile(r#"a: error("%+[1]f|%[1]f|\(int)")"#);
+    let errors = rt.export_json(root).unwrap_err();
+    let msg = &errors[0].err.msg;
+    let parts: Vec<_> = msg.split('|').collect();
+    assert!(parts[0].contains("*adt.BasicType=&{+0x"), "{msg}");
+    assert!(parts[0].contains(" +4}"), "{msg}");
+    assert_eq!(parts[0].replace('+', ""), parts[1]);
+}

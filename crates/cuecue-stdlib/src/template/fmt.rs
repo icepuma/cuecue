@@ -4,6 +4,7 @@
 
 use dashu_int::IBig;
 
+use super::ReferenceField;
 use super::strconv;
 use super::unicode::decode_rune;
 use super::unicode::is_print;
@@ -30,8 +31,11 @@ struct Flags {
     sharp_v: bool,
 }
 
-#[derive(Debug, Default)]
-struct Printer {
+type Fields<'a> = dyn Fn(usize, usize) -> Option<Vec<ReferenceField<'a>>> + 'a;
+
+#[derive(Default)]
+struct Printer<'a> {
+    fields: Option<&'a Fields<'a>>,
     buf: Vec<u8>,
     f: Flags,
     wid: i64,
@@ -71,7 +75,18 @@ pub(crate) fn sprintln(args: &[Arg<'_>]) -> Vec<u8> {
 
 /// `fmt.Sprintf`.
 pub(crate) fn sprintf(format: &[u8], args: &[Arg<'_>]) -> Vec<u8> {
-    let mut p = Printer::default();
+    sprintf_with_fields(format, args, &|_, _| None)
+}
+
+pub(super) fn sprintf_with_fields<'a>(
+    format: &[u8],
+    args: &[Arg<'_>],
+    fields: &'a Fields<'a>,
+) -> Vec<u8> {
+    let mut p = Printer {
+        fields: Some(fields),
+        ..Printer::default()
+    };
     p.do_printf(format, args);
     p.buf
 }
@@ -121,7 +136,28 @@ fn parsenum(s: &[u8], start: usize, end: usize) -> (i64, bool, usize) {
     (num, isnum, i)
 }
 
-impl Printer {
+impl Printer<'_> {
+    fn reference_fields(&mut self, fields: &[ReferenceField<'_>]) {
+        for (i, field) in fields.iter().enumerate() {
+            if i != 0 {
+                self.buf.push(b' ');
+            }
+            match field {
+                ReferenceField::Nil => self.pad(b"<nil>"),
+                ReferenceField::Pointer(v) => {
+                    self.fmt0x64(std::ptr::from_ref(*v).addr() as u64, !self.f.sharp);
+                }
+                ReferenceField::Int(i) => self.print_value(&Go::Int(*i), 'v', 1),
+                ReferenceField::Bool(b) => self.print_value(&Go::Bool(*b), 'v', 1),
+                ReferenceField::List(items) => {
+                    self.buf.push(b'[');
+                    self.reference_fields(items);
+                    self.buf.push(b']');
+                }
+            }
+        }
+    }
+
     fn bad_verb(&mut self, arg: Option<&Go<'_>>, verb: char) {
         self.erroring = true;
         self.buf.extend_from_slice(b"%!");
@@ -271,7 +307,7 @@ impl Printer {
             Go::Map(v, ..) => std::ptr::from_ref(*v).addr(),
             Go::Object(v) if v.integer.is_none() => std::sync::Arc::as_ptr(v).addr(),
             Go::Big(v) => std::ptr::from_ref(*v).addr(),
-            Go::Reference(_, value) => std::ptr::from_ref(*value).addr(),
+            Go::Reference(_, value, ..) => std::ptr::from_ref(*value).addr(),
             _ => {
                 self.bad_verb(Some(g), verb);
                 return;
@@ -315,7 +351,7 @@ impl Printer {
         }
         match g {
             // `%w` is only valid in `Errorf`; `handleMethods` rejects it for composite values.
-            Go::List(_) | Go::Map(..) | Go::Big(_) | Go::Stringer(_)
+            Go::List(_) | Go::Map(..) | Go::Big(_) | Go::Stringer(..)
                 if verb == 'w' && !self.erroring =>
             {
                 self.bad_verb(Some(g), verb);
@@ -388,7 +424,16 @@ impl Printer {
                 self.buf.push(if self.f.sharp_v { b'}' } else { b']' });
             }
             Go::Object(o) => self.fmt_object(o, verb, depth),
-            Go::Stringer(s) => self.fmt_stringer(g, s, verb),
+            Go::Stringer(index, s) => self.fmt_stringer(g, *index, s, verb),
+            Go::Reference(_, _, arg, field) if depth == 0 && self.erroring => {
+                if let Some(fields) = self.fields.and_then(|get| get(*arg, *field)) {
+                    self.buf.extend_from_slice(b"&{");
+                    self.reference_fields(&fields);
+                    self.buf.push(b'}');
+                } else {
+                    self.fmt_pointer(g, verb);
+                }
+            }
             Go::Big(b) if depth == 0 => {
                 self.buf.push(b'&');
                 self.buf.extend_from_slice(big_struct(b).as_bytes());
@@ -398,7 +443,7 @@ impl Printer {
         }
     }
 
-    fn fmt_stringer(&mut self, g: &Go<'_>, s: &super::StringArg<'_>, verb: char) {
+    fn fmt_stringer(&mut self, g: &Go<'_>, index: usize, s: &super::StringArg<'_>, verb: char) {
         if !self.erroring && !self.f.sharp_v && matches!(verb, 'v' | 's' | 'x' | 'X' | 'q') {
             self.fmt_string(g, s.text, verb);
             return;
@@ -416,7 +461,7 @@ impl Printer {
                 self.buf.extend_from_slice(field.as_bytes());
                 self.buf.push(b':');
             }
-            self.fmt_pointer(&Go::Reference(name, target), verb);
+            self.fmt_pointer(&Go::Reference(name, target, index, i), verb);
         }
         self.buf.push(b'}');
     }

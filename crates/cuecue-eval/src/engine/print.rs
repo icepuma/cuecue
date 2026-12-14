@@ -10,6 +10,7 @@ use crate::kind::{DefaultMode, Kind};
 use crate::label::quote;
 use crate::store::{ConjExpr, Status, VertexId};
 use crate::value::Value;
+use cuecue_stdlib::template::ReferenceField;
 use cuecue_syntax::literal::quote_bytes;
 
 fn write_import(s: &mut String, path: &str) {
@@ -18,6 +19,33 @@ fn write_import(s: &mut String, path: &str) {
     } else {
         s.push_str(&quote(path));
     }
+}
+
+fn source_field(pos: &crate::ir::Pos) -> ReferenceField<'_> {
+    use ReferenceField::{Nil, Pointer};
+    if pos.is_none() { Nil } else { Pointer(pos) }
+}
+// adt.Op numbers from internal/core/adt/op.go.
+fn operator_field(token: &str) -> Option<ReferenceField<'static>> {
+    let code = match token {
+        "&&" => 7,
+        "||" => 8,
+        "==" => 9,
+        "!" => 10,
+        "!=" => 11,
+        "<" => 12,
+        "<=" => 13,
+        ">" => 14,
+        ">=" => 15,
+        "=~" => 16,
+        "!~" => 17,
+        "+" => 18,
+        "-" => 19,
+        "*" => 20,
+        "/" => 21,
+        _ => return None,
+    };
+    Some(ReferenceField::Int(code))
 }
 
 impl Engine {
@@ -340,8 +368,164 @@ impl Engine {
         s
     }
 
+    // Go's getValidators: the lower bound, upper bound and other checks,
+    // followed by a basic type only if the checks do not imply it.
+    fn ordered_validators<'a>(&self, x: &'a crate::store::Vertex) -> (Vec<&'a Value>, bool) {
+        use crate::ir::BoundOp;
+        let mut cs: Vec<_> = x.constraints().iter().map(|(c, _)| c).collect();
+        cs.sort_by_key(|c| match c {
+            Value::Bound(BoundOp::Gt | BoundOp::Ge, ..) => 0,
+            Value::Bound(BoundOp::Lt | BoundOp::Le, ..) => 1,
+            _ => 2,
+        });
+        let implied = cs
+            .iter()
+            .fold(Kind::TOP, |k, c| k & self.constraint_kind(c));
+        let extra = cs.is_empty() || x.kind != implied;
+        (cs, extra)
+    }
+
+    fn scalar_fields(&self, w: VertexId) -> Option<Vec<ReferenceField<'_>>> {
+        use ReferenceField::{Int, List, Nil, Pointer};
+        let v = self.store.v(w);
+        if let Some(check) = self.sole_check(w) {
+            let Value::Bound(op, x, _) = check else {
+                return None;
+            };
+            let (_, pos) = v.constraints().first()?;
+            return Some(vec![
+                source_field(pos),
+                operator_field(op.token())?,
+                Pointer(x.as_ref()),
+            ]);
+        }
+        if !v.constraints().is_empty() {
+            let (checks, extra) = self.ordered_validators(v);
+            let mut fields: Vec<_> = checks.into_iter().map(|c| Pointer(c)).collect();
+            if extra {
+                fields.push(Pointer(&v.kind));
+            }
+            return Some(vec![Nil, List(fields)]);
+        }
+        if matches!(v.scalar, Some(Value::Null)) {
+            return Some(vec![source_field(&v.scalar_pos)]);
+        }
+        Some(vec![
+            source_field(&v.kind_pos),
+            Int(i64::from(v.kind.bits())),
+        ])
+    }
+
+    fn expression_fields(&self, mut id: ExprId, name: &str) -> Option<Vec<ReferenceField<'_>>> {
+        use ReferenceField::{Bool, Int, List, Nil, Pointer};
+        while name != "*adt.CallExpr"
+            && let Ir::Call { func, args, .. } = self.prog.ir(id)
+            && let [inner] = args.as_slice()
+            && let Ir::Builtin(f) = self.prog.ir(*func)
+            && Some(*f) == self.registry.lookup("", "close")
+        {
+            id = *inner;
+        }
+        let node = &self.prog.exprs[id.0 as usize];
+        if let Some(range) = self.prog.ranges.get(&id) {
+            let (name, lo, hi, integer) = crate::compile::builtin_range_decl(range)?;
+            let mut bounds = Vec::new();
+            if *integer {
+                bounds.push(Pointer(integer));
+            }
+            bounds.push(Pointer(lo));
+            if let Some(upper) = hi {
+                bounds.push(Pointer(upper));
+            }
+            return Some(vec![Pointer(name), List(bounds)]);
+        }
+        let src = source_field(&node.pos);
+        let operand = |x: &ExprId| Pointer(self.prog.ir(*x));
+        Some(match &node.ir {
+            Ir::Basic(k) => vec![src, Int(i64::from(k.bits()))],
+            Ir::Null | Ir::Top => vec![src],
+            Ir::Call { .. } if name == "*adt.Top" => vec![Nil],
+            Ir::Call {
+                func,
+                args,
+                labels,
+                partial,
+            } if name == "*adt.CallExpr" && labels.iter().all(Option::is_none) => {
+                vec![
+                    src,
+                    operand(func),
+                    List(args.iter().map(operand).collect()),
+                    List(Vec::new()),
+                    Bool(*partial),
+                ]
+            }
+            Ir::Index { x, index } => vec![
+                src,
+                operand(x),
+                operand(index),
+                Bool(self.prog.optional_refs.contains_key(&id)),
+            ],
+            Ir::Slice { x, lo, hi } => vec![
+                src,
+                operand(x),
+                lo.as_ref().map_or(Nil, operand),
+                hi.as_ref().map_or(Nil, operand),
+                Nil,
+            ],
+            Ir::Bound { op, x } => vec![src, operator_field(op.token())?, operand(x)],
+            Ir::Unary { op, x } => {
+                let token = match op {
+                    UnOp::Neg => "-",
+                    UnOp::Pos => "+",
+                    UnOp::Not => "!",
+                };
+                vec![src, operator_field(token)?, operand(x)]
+            }
+            Ir::Binary { op, x, y } => {
+                vec![src, operator_field(op.token())?, operand(x), operand(y)]
+            }
+            Ir::Unify(x, y) if name == "*adt.BinaryExpr" => {
+                vec![src, Int(1), operand(x), operand(y)]
+            }
+            _ => return None,
+        })
+    }
+
+    // Only invalid pointer verbs ask for these fields. Keep source identities
+    // in the current arena, even when a diagnostic has crossed runtimes.
+    fn message_node_fields(&self, arg: &MessageArg) -> Option<Vec<ReferenceField<'_>>> {
+        use ReferenceField::{Bool, Int, List, Nil, Pointer};
+        Some(match arg {
+            MessageArg::Node(_, MessageNode::Expression(expr, name)) => {
+                return self.expression_fields(*expr, name);
+            }
+            MessageArg::BaseValue { source: w, .. } => return self.scalar_fields(*w),
+            MessageArg::Terms(w) => {
+                let v = self.store.v(self.wrapped_disjunction(*w).unwrap_or(*w));
+                if v.is_disjunction {
+                    let ds = v.disjuncts();
+                    let defaults = ds.iter().filter(|d| d.mode == DefaultMode::Is).count();
+                    let marked = ds.iter().any(|d| d.mode != DefaultMode::Maybe);
+                    let values = ds.iter().map(|d| Pointer(&d.value)).collect();
+                    vec![
+                        Nil,
+                        List(values),
+                        Nil,
+                        Int(defaults.try_into().ok()?),
+                        Bool(marked),
+                        Nil,
+                    ]
+                } else {
+                    let values = v.conjuncts.iter().map(|c| Pointer(&c.expr)).collect();
+                    vec![Nil, List(values)]
+                }
+            }
+            _ => return None,
+        })
+    }
+
     pub(super) fn format_message(&mut self, msg: &Message) -> String {
-        use cuecue_stdlib::template::{StringArg, sprintf_args};
+        use cuecue_stdlib::template::{StringArg, sprintf_args_with_fields};
         use std::borrow::Cow;
 
         // Formatting a live term can grow the arena. Only borrow the node
@@ -424,7 +608,15 @@ impl Engine {
                 }
             })
             .collect();
-        String::from_utf8_lossy(&sprintf_args(&msg.format, &args)).into_owned()
+        let output = sprintf_args_with_fields(&msg.format, &args, &|index, field| {
+            if field == 0 {
+                engine.message_node_fields(&msg.args[index])
+            } else {
+                // Engine does not retain Go's runtime configuration or injection map.
+                None
+            }
+        });
+        String::from_utf8_lossy(&output).into_owned()
     }
 
     pub(crate) fn render_error(&mut self, err: &mut std::sync::Arc<Bottom>) {
@@ -727,28 +919,15 @@ impl Engine {
             self.write_value(s, sc, depth);
             return;
         }
-        let mut cs = x.constraints().to_vec();
-        // Go's getValidators: the lower bound, the upper bound, then the other checks.
-        cs.sort_by_key(|(c, _)| match c {
-            Value::Bound(crate::ir::BoundOp::Gt | crate::ir::BoundOp::Ge, ..) => 0,
-            Value::Bound(crate::ir::BoundOp::Lt | crate::ir::BoundOp::Le, ..) => 1,
-            _ => 2,
-        });
-        let mut implied = Kind::TOP;
-        for (c, _) in &cs {
-            // A validator restricts the kind to that of its first parameter.
-            implied = implied & self.constraint_kind(c);
-        }
+        let (cs, extra) = self.ordered_validators(&x);
         // Go's compact printer names a conjunction that is a predeclared range (`int8`).
-        let extra = cs.is_empty() || x.kind != implied;
-        if !extra || x.kind == Kind::INT {
-            let vals: Vec<&Value> = cs.iter().map(|(c, _)| c).collect();
-            if let Some(name) = crate::compile::builtin_range_name(&vals, extra) {
-                s.push_str(name);
-                return;
-            }
+        if (!extra || x.kind == Kind::INT)
+            && let Some(name) = crate::compile::builtin_range_name(&cs, extra)
+        {
+            s.push_str(name);
+            return;
         }
-        for (i, (c, _)) in cs.iter().enumerate() {
+        for (i, c) in cs.iter().enumerate() {
             if i > 0 {
                 s.push_str(" & ");
             }
