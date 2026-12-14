@@ -1,46 +1,14 @@
 //! Type identity and representability checks shared by Go constant operations.
-use super::super::{Extractor, numeric};
-use super::{
-    BTreeSet, Constant, ConstantType, Expr, IBig, Scope, Writer, basic, constant_description,
-};
-
-#[derive(PartialEq)]
-pub(super) enum Identity<'a> {
-    Named(&'a str, &'a str),
-    Local(*const super::Spec),
-}
+use super::super::numeric;
+use super::{Constant, ConstantType, Expr, IBig, Scope, Writer, constant_description};
 
 impl<'a> ConstantType<'a> {
-    // Follow aliases but stop at a defined type. Two packages can declare
-    // different types with the same spelling and underlying representation.
-    pub(super) fn identity(self, e: &'a Extractor<'_>) -> Identity<'a> {
-        let name = match self {
-            Self::Builtin(name) => name,
-            Self::Local(_, _, id) => return Identity::Local(id),
-            Self::Declared(mut s, mut x) => {
-                let mut seen = BTreeSet::new();
-                while let Some((pkg, name)) = s.named(e, x) {
-                    let key = (pkg.import_path.as_str(), name);
-                    let Some((file, typ, true)) = pkg.decl(name) else {
-                        return Identity::Named(key.0, key.1);
-                    };
-                    if !seen.insert(key) {
-                        return Identity::Named(key.0, key.1);
-                    }
-                    s = Scope { pkg, file };
-                    x = typ;
-                }
-                basic(x.unparen()).unwrap_or_else(|| s.file.text(x))
-            }
-        };
-        Identity::Named(
-            "",
-            match name {
-                "byte" => "uint8",
-                "rune" => "int32",
-                _ => name,
-            },
-        )
+    // Use the checker's identity for aliases, scoped declarations and type arguments.
+    pub(super) fn identity(self, writer: &Writer<'a>) -> String {
+        match self {
+            Self::Builtin(name) => name.to_owned(),
+            Self::Declared(s, x) | Self::Local(s, x, _) => writer.checked_type(s, x).key(),
+        }
     }
 }
 

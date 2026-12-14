@@ -29,11 +29,12 @@ impl<'a> Body<'a> {
                     if !self.operand(c, t, "type") {
                         continue;
                     }
-                    if !constant_type(&c.ty(t)) {
-                        c.error(
-                            t.pos(),
-                            format!("invalid constant type {}", c.file.type_expression(t)),
-                        );
+                    let ty = c.ty(t);
+                    if ty.invalid_underlying() {
+                        continue;
+                    }
+                    if !constant_type(&ty) {
+                        c.error(t.pos(), format!("invalid constant type {}", ty.text()));
                         continue;
                     }
                 }

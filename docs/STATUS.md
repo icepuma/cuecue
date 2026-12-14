@@ -487,6 +487,9 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 - [x] Compare 254 cases for generic types, type arguments, recursive
       declarations and conversions. Preserve the scope of captured variables
       when checking function literals inside composite values.
+- [x] Compare 168 cases for generic constants, array lengths, invalid
+      declarations and arguments to `new`. Check array lengths before
+      storage cycles. Test three Go crashes separately (see SHORTCUTS.md).
 - [x] Compare 81 struct literals and 42 Go 1.27 cases with Go CUE.
       Check field order, access, duplicate keys, promoted fields and conflicts
       with enclosing fields. Use Go simple Unicode folding for suggestions.

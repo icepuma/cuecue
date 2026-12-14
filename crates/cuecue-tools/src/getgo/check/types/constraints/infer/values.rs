@@ -276,8 +276,7 @@ impl<'a> Ty<'a> {
                 if let Expr::ArrayType { len: Some(n), .. } = ty.x
                     && matches!(n.as_ref(), Expr::Ellipsis { .. })
                 {
-                    ty.inferred_length =
-                        self.e.literal_length(self.pkg, self.iota, self.file, elts);
+                    ty.inferred_length = self.e.literal_length(self, elts);
                 }
                 typed(ty)
             }

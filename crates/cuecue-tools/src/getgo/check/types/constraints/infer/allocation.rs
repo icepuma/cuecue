@@ -1,12 +1,16 @@
 //! Go 1.26 permits new(expr). An untyped argument must first fit its default type.
-use super::{BTreeSet, Context, Expr, assign};
+use super::{Context, Expr, assign};
 
 impl Context<'_> {
     pub(super) fn new_value(&mut self, call: &Expr, arg: &Expr) -> bool {
         let ty = self.ty(call);
-        let Some(mut value) = ty.at(arg).single(&mut BTreeSet::new()) else {
-            self.file.assignment(self.e, self.pkg, arg, 1, self.errors);
-            return false;
+        let mut value = match self.single_operand(arg, "value or type") {
+            Ok(Some(value)) => value,
+            Ok(None) => return false,
+            Err(err) => {
+                self.errors.push(err);
+                return false;
+            }
         };
         if let Err((pos, msg)) = value.instantiate_without_target(self.file) {
             self.error(pos, msg);

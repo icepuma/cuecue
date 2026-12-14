@@ -135,6 +135,33 @@ impl<'a> Checker<'a, '_> {
     }
 
     pub(super) fn composite_literal(&mut self, root: &'a Expr, t: &'a Expr, elts: &'a [Expr]) {
+        if let Some(Spec::Type { name, typ, .. }) = self.defining
+            && let Expr::Ident(id) = application(t.unparen()).0.unparen()
+            && !self.bounds.contains_key(id.name.as_str())
+        {
+            // Local types cannot have forward references. Package types can
+            // also depend on a later declaration through a literal or alias.
+            if self.locals.is_empty() {
+                self.checks
+                    .literal_types
+                    .entry(std::ptr::from_ref(typ))
+                    .or_default()
+                    .push((std::ptr::from_ref(root), id.name.clone()));
+            } else if id.name == name.name
+                && super::Local::lookup(self.locals, application(t.unparen()).0)
+                    .is_some_and(|local| std::ptr::eq(local.id, name))
+            {
+                if self.checks.invalid.insert(std::ptr::from_ref(typ)) {
+                    self.error(
+                        name.pos(),
+                        format!("invalid recursive type: {} refers to itself", name.name),
+                    );
+                }
+                self.checks.invalid.insert(std::ptr::from_ref(root));
+                self.use_literal_values(root);
+                return;
+            }
+        }
         // Only the literal's outer array can infer its length from the elements.
         if let Expr::ArrayType {
             len: Some(len),
@@ -211,7 +238,11 @@ impl<'a> Checker<'a, '_> {
                 self.defer(Check::Value(arg));
             }
         } else {
-            self.initializer(arg);
+            if self.builtin_operand(arg) {
+                self.initializer(arg);
+            } else {
+                self.initializer_usage(arg, "value or type");
+            }
             if before == self.errors.len() {
                 self.defer(Check::Builtin(call, "value"));
             }

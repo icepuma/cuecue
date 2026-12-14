@@ -104,6 +104,10 @@ impl<'a> Measure<'_, 'a> {
     }
 
     pub(super) fn is_conversion(&self, o: &Operand<'a>, fun: &'a Expr) -> bool {
+        let base = crate::getgo::check::application(fun.unparen()).0.unparen();
+        if let Some(local) = self.writer.binding(base) {
+            return local.type_spec.is_some();
+        }
         matches!(fun.unparen(), Expr::FuncType(_))
             || o.scope
                 .named(self.writer.e, fun)

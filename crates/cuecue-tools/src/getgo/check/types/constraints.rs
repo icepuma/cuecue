@@ -646,7 +646,7 @@ impl<'a> Ty<'a> {
     pub(in crate::getgo) fn key(&self) -> String {
         self.format_type(TypeFormat::Identity, &[])
     }
-    fn text(&self) -> String {
+    pub(super) fn text(&self) -> String {
         self.format_type(TypeFormat::Text, &[])
     }
     // A named instance exists before Go checks its argument count. Its
@@ -1130,7 +1130,7 @@ impl<'a> Pending<'a> {
         match self.check {
             Check::ArrayLength(len) => {
                 c.array_length(len);
-                if errors.len() > before {
+                if c.errors.len() > before || c.has_invalid_operand(len) {
                     invalid.insert(std::ptr::from_ref(len));
                 }
             }
@@ -1175,13 +1175,10 @@ impl<'a> Pending<'a> {
                     return;
                 }
                 if let Check::Builtin(_, usage) = self.check {
-                    if c.builtin(t, usage) {
-                        return;
+                    if !c.builtin(t, usage) {
+                        invalid.insert(std::ptr::from_ref(t));
                     }
-                } else if c.conversion(t) {
-                    return;
-                }
-                if errors.len() > before {
+                } else if !c.conversion(t) && errors.len() > before {
                     invalid.insert(std::ptr::from_ref(t));
                 }
             }

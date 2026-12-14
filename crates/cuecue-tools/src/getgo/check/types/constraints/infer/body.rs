@@ -301,6 +301,7 @@ impl<'a> Body<'a> {
             dots: c.file.dot_imports(c.e),
             checks: &mut checks,
             names: &names,
+            defining: None,
             locals: &self.locals,
             bindings: c.bindings.clone(),
             bounds: c.bounds.clone(),
@@ -312,16 +313,6 @@ impl<'a> Body<'a> {
         };
         if let Some(spec) = decl {
             checker.spec(spec);
-            if crate::getgo::check::cycles::check_local(
-                c.pkg,
-                c.file,
-                &mut self.locals,
-                spec,
-                &checks.applications,
-                c.errors,
-            ) {
-                checks.invalid.insert(std::ptr::from_ref(x));
-            }
         } else if usage == "use" {
             if matches!(x.unparen(), Expr::Call { .. }) {
                 checker.initializer_usage(x, "statement");
@@ -345,6 +336,18 @@ impl<'a> Body<'a> {
                 c.errors,
                 Some(&mut self.delayed),
             );
+        }
+        if let Some(spec) = decl
+            && crate::getgo::check::cycles::check_local(
+                c.pkg,
+                c.file,
+                &mut self.locals,
+                spec,
+                &checks,
+                c.errors,
+            )
+        {
+            checks.invalid.insert(std::ptr::from_ref(x));
         }
         for input in inputs() {
             Self::walk_operand(input, &mut |e| {

@@ -138,7 +138,7 @@ impl Context<'_> {
             return self.new_value(call, &args[0]);
         }
         if name == "recover" {
-            return false;
+            return true;
         }
         if matches!(
             name,
@@ -165,14 +165,18 @@ impl Context<'_> {
         }
         let dst = &actual[0];
         if matches!(name, "len" | "cap") {
-            if !dst.ty.invalid_underlying() && !dst.ty.has_length(name) {
+            if dst.ty.invalid_underlying() {
+                return false;
+            }
+            if !dst.ty.has_length(name) {
                 let operand = dst.operand(&site);
                 self.error(
                     dst.x.pos(),
                     format!("invalid argument: {operand} for built-in {name}"),
                 );
+                return false;
             }
-            return false;
+            return true;
         }
         match site.slice_call(name, &actual, spread) {
             Ok(diagnostics) => {

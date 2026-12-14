@@ -34,6 +34,13 @@ Go CUE v0.18.0 panics when it converts a complex constant directly to
 CUE. Rust reports the source position and the value. CUE has no imaginary
 literal. The real and imaginary parts are valid outputs.
 
+Go CUE v0.18.0 with Go 1.27.4 panics on three array declarations
+inside a function literal. Rust reports a recursive type for
+`type A[T any] [len(A[T]{})]T` and an invalid length for
+`type A [len((*A)(nil))]int`. For `type A [len([1]A{{}})]int`, Rust
+uses the outer array length of one. The declaration test checks these
+results separately. Exact comparison requires a working Go reference.
+
 Go CUE v0.18.0 panics in `makeType2` when a type parameter expands
 to a channel during generation. Examples include `type A[T ~chan int] []T`
 and `type A[T ~chan int] struct{Val T}`. Rust returns a CLI error with

@@ -1416,6 +1416,45 @@ func G[X any](x X)X{return x};func F[A,B any](f func(A)B,g func(B)A,x A,y B)B{re
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(errors.iter().any(|e| e == &stderr), "{bin}: {stderr}");
     }
+    // Go 1.27.4 panics while computing these array lengths. Keep the
+    // reference failure visible and check Rust's result independently.
+    for (decl, diagnostic) in [
+        (
+            "type A[T any] [len(A[T]{})]T",
+            Some("28: invalid recursive type: A refers to itself"),
+        ),
+        (
+            "type A [len((*A)(nil))]int",
+            Some("31: invalid array length len((*A)(nil))"),
+        ),
+        ("type A [len([1]A{{}})]int", None),
+    ] {
+        fs::write(
+            &path,
+            format!("package p\nvar V=[...]any{{func(){{{decl}}}}}\n"),
+        )?;
+        let reference = run("cue")?;
+        assert!(
+            !reference.status.success() && reference.stderr.starts_with(b"panic:"),
+            "{decl}"
+        );
+        let result = run(env!("CARGO_BIN_EXE_cuecue"))?;
+        if let Some(message) = diagnostic {
+            assert_eq!(result.status.code(), Some(1), "{decl}");
+            assert_eq!(result.stdout, b"");
+            assert_eq!(
+                String::from_utf8_lossy(&result.stderr),
+                format!("{}:2:{message}\n", source.display())
+            );
+        } else {
+            // The outer array has one element regardless of the element size.
+            fs::write(&path, "package p\nvar V=[...]any{func(){type A [1]int}}\n")?;
+            let equivalent = run("cue")?;
+            assert!(equivalent.status.success() && result.status.success());
+            assert_eq!(result.stdout, equivalent.stdout);
+            assert_eq!(result.stderr, equivalent.stderr);
+        }
+    }
     check_go_versions(&dir, check)?;
     fs::remove_dir_all(dir)
 }

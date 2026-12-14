@@ -278,20 +278,20 @@ enum Constant {
 pub(super) enum ConstantType<'a> {
     Builtin(&'a str),
     Declared(Scope<'a>, &'a Expr),
-    Local(&'a str, &'a str, *const Spec),
+    Local(Scope<'a>, &'a Expr, &'a str),
 }
 
 impl<'a> ConstantType<'a> {
     fn name(self) -> &'a str {
         match self {
-            Self::Declared(scope, x) => scope.file.text(x),
-            Self::Local(name, ..) | Self::Builtin(name) => name,
+            Self::Declared(scope, x) | Self::Local(scope, x, _) => scope.file.text(x),
+            Self::Builtin(name) => name,
         }
     }
 
     fn basic(self, e: &'a super::Extractor<'_>) -> Option<&'a str> {
         match self {
-            Self::Builtin(name) | Self::Local(_, name, _) => Some(name),
+            Self::Builtin(name) | Self::Local(_, _, name) => Some(name),
             Self::Declared(scope, expr) => basic(scope.underlying(e, expr).1.unparen()),
         }
     }
@@ -299,7 +299,7 @@ impl<'a> ConstantType<'a> {
     pub(super) fn render(self, writer: &mut Writer<'a>) -> Option<String> {
         match self {
             Self::Builtin("uintptr") => Some("uint64".into()),
-            Self::Builtin(name) | Self::Local(name, ..) => Some(name.into()),
+            Self::Builtin(_) | Self::Local(..) => Some(self.name().into()),
             Self::Declared(scope, expr) => {
                 // get_go omits the type constraint for the predeclared byte type.
                 if basic(expr.unparen()) == Some("byte") && scope.pkg.decl("byte").is_none() {
@@ -744,32 +744,23 @@ impl<'a> Writer<'a> {
                 }
                 value
             }
-            Expr::Call { fun, .. }
-                if self
-                    .binding(fun.unparen())
-                    .is_some_and(|b| b.type_spec.is_none()) =>
-            {
-                None
-            }
-            Expr::Call { fun, .. }
-                if matches!(s.pkg.builtin(fun), Some("complex" | "real" | "imag")) =>
-            {
-                self.complex_call(s, x, i, seen)
-            }
-            Expr::Call { fun, .. } if matches!(s.pkg.builtin(fun), Some("min" | "max")) => {
-                self.extremum(s, x, i, seen)
-            }
-            Expr::Call { fun, args, .. } if args.len() == 1 => {
-                if matches!(s.pkg.builtin(fun), Some("len" | "cap")) {
-                    let n = self.measure(s, x, basic(fun.unparen())?, i, seen)?;
-                    return Some((Num(Number::int(n)), Some(ConstantType::Builtin("int"))));
-                }
-                if let Some(op) = layout::operation(s, fun) {
-                    let value = self.measure(s, &args[0], op, i, seen)?;
-                    return Some((
-                        Num(Number::int(value)),
-                        Some(ConstantType::Builtin("uintptr")),
-                    ));
+            Expr::Call { fun, args, .. } => {
+                match self.constant_builtin(s, fun) {
+                    Some("complex" | "real" | "imag") => return self.complex_call(s, x, i, seen),
+                    Some("min" | "max") => return self.extremum(s, x, i, seen),
+                    Some(op @ ("len" | "cap")) if args.len() == 1 => {
+                        let n = self.measure(s, x, op, i, seen)?;
+                        return Some((Num(Number::int(n)), Some(ConstantType::Builtin("int"))));
+                    }
+                    Some(op @ ("Sizeof" | "Alignof" | "Offsetof")) if args.len() == 1 => {
+                        let value = self.measure(s, &args[0], op, i, seen)?;
+                        return Some((
+                            Num(Number::int(value)),
+                            Some(ConstantType::Builtin("uintptr")),
+                        ));
+                    }
+                    None if args.len() == 1 => {}
+                    _ => return None,
                 }
                 let typ = self.conversion_type(s, fun.unparen())?;
                 let name = typ.basic(self.e)?;
@@ -897,7 +888,15 @@ impl<'a> Writer<'a> {
         seen: &mut BTreeSet<(&'a str, &'a str)>,
         keyed: bool,
     ) -> Option<u64> {
-        let Some((constant, typ)) = self.evaluate(s, x, i, seen) else {
+        // A length can be known even when its element layout depends on
+        // the array being measured, as in type A [len([1]A{})]int.
+        let key = std::ptr::from_ref(x);
+        if !self.active_bounds.insert(key) {
+            return None;
+        }
+        let value = self.evaluate(s, x, i, seen);
+        self.active_bounds.remove(&key);
+        let Some((constant, typ)) = value else {
             if self.render_error.is_none() {
                 self.render_error = Some(format!(
                     "{}: invalid array length {}",
@@ -1001,27 +1000,31 @@ pub(in crate::getgo) struct LocalConstant<'a> {
 }
 
 impl<'a> Writer<'a> {
-    fn conversion_type(&self, s: Scope<'a>, x: &'a Expr) -> Option<ConstantType<'a>> {
-        if self.binding(x.unparen()).is_none() {
-            return Some(ConstantType::Declared(s, x));
+    fn constant_builtin(&self, s: Scope<'_>, fun: &'a Expr) -> Option<&'a str> {
+        let base = match fun.unparen() {
+            Expr::Selector { x, .. } => x.unparen(),
+            x => x,
+        };
+        if self.binding(base).is_some() {
+            return None;
         }
-        let mut ty = crate::getgo::check::Ty::new(self.e, s.pkg, s.file, x, None);
+        s.pkg.builtin(fun).or_else(|| s.file.unsafe_builtin(fun))
+    }
+
+    fn checked_type(&self, s: Scope<'a>, x: &'a Expr) -> crate::getgo::check::Ty<'a> {
+        let mut ty = crate::getgo::check::Ty::for_render(self.e, s.pkg, s.file, x, &self.params);
         ty.bindings.clone_from(&self.bindings);
-        let target = ty.expand(true);
-        if let Some(spec) = target.local_type() {
-            return Some(ConstantType::Local(
-                s.file.text(x),
-                basic(target.underlying().x)?,
-                std::ptr::from_ref(spec),
-            ));
-        }
-        Some(ConstantType::Declared(
-            Scope {
-                pkg: target.pkg,
-                file: target.file,
-            },
-            target.x,
-        ))
+        ty
+    }
+
+    fn conversion_type(&self, s: Scope<'a>, x: &'a Expr) -> Option<ConstantType<'a>> {
+        let (base, _) = crate::getgo::check::application(x.unparen());
+        let Some(binding) = self.binding(base.unparen()) else {
+            return Some(ConstantType::Declared(s, x));
+        };
+        binding.type_spec?;
+        let target = self.checked_type(s, x);
+        Some(ConstantType::Local(s, x, basic(target.underlying().x)?))
     }
 
     fn binding(&self, x: &Expr) -> Option<&crate::getgo::check::Binding<'a>> {
@@ -1031,6 +1034,7 @@ impl<'a> Writer<'a> {
     fn for_site(e: &'a super::Extractor<'a>, site: &crate::getgo::check::Ty<'a>) -> Self {
         let mut writer = Self::empty_for(e, site.pkg);
         writer.params = site.parameters();
+        writer.invalid = site.invalid;
         writer.bindings.clone_from(&site.bindings);
         writer
     }
@@ -1203,15 +1207,16 @@ impl super::Extractor<'_> {
 
     pub(in crate::getgo) fn literal_length(
         &self,
-        pkg: &crate::getgo::Package,
-        iota: usize,
-        file: &crate::getgo::File,
+        site: &crate::getgo::check::Ty<'_>,
         elts: &[Expr],
     ) -> Option<u64> {
-        Writer::empty_for(self, pkg).inferred_length(
-            Scope { pkg, file },
+        Writer::for_site(self, site).inferred_length(
+            Scope {
+                pkg: site.pkg,
+                file: site.file,
+            },
             elts,
-            iota,
+            site.iota,
             &mut BTreeSet::new(),
         )
     }
@@ -1237,9 +1242,9 @@ impl super::Extractor<'_> {
             )
             .into());
         }
-        let mut writer = Writer::for_site(self, site);
-        writer.invalid = site.invalid;
-        let Some((v, typ)) = writer.check_constant(iota, inherited, file, x)? else {
+        let Some((v, typ)) =
+            Writer::for_site(self, site).check_constant(iota, inherited, file, x)?
+        else {
             return Ok(None);
         };
         self.checked_bound(file, x, &v, typ, bound, Some(site))
@@ -1548,7 +1553,7 @@ impl<'a> Writer<'a> {
                     right = self.shift_count(s, y, &right, u)?;
                 } else if let Some(target) = typ {
                     if let (Some(a), Some(b)) = (t, u)
-                        && a.identity(self.e) != b.identity(self.e)
+                        && a.identity(self) != b.identity(self)
                     {
                         self.render_error = Some(format!(
                             "{}: invalid operation: {} (mismatched types {} and {})",

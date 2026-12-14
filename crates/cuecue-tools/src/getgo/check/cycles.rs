@@ -1,7 +1,7 @@
 //! Type cycles, following go/types' directCycles, validCycle and validType.
 //! An alias must expand finitely even behind a pointer. A defined type only
 //! needs to have finite storage and a finite list of embedded interfaces.
-use super::types::{Applications, Local};
+use super::types::{Checks, Local};
 use crate::getgo::{Decl, Expr, FieldList, File, Package, Spec, ast::Ident, token};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -32,7 +32,7 @@ struct Frame<'a> {
 
 struct Checker<'a> {
     pkg: Option<&'a Package>,
-    applications: &'a Applications,
+    checks: &'a Checks,
     defs: Vec<Definition<'a>>,
     names: BTreeMap<&'a str, usize>,
     pass: Pass,
@@ -41,12 +41,8 @@ struct Checker<'a> {
     invalid: BTreeSet<usize>,
 }
 
-pub(super) fn check(
-    pkg: &Package,
-    applications: &Applications,
-    errors: &mut Vec<String>,
-) -> BTreeSet<*const Expr> {
-    let mut checker = Checker::new(None, applications);
+fn package<'a>(pkg: &'a Package, checks: &'a Checks) -> Checker<'a> {
+    let mut checker = Checker::new(None, checks);
     for file in &pkg.files {
         for decl in &file.ast.decls {
             if let Decl::Gen { specs, .. } = decl {
@@ -56,6 +52,33 @@ pub(super) fn check(
             }
         }
     }
+    checker
+}
+
+pub(super) fn check_bounds(pkg: &Package, checks: &mut Checks, errors: &mut Vec<String>) {
+    if checks.literal_types.is_empty() {
+        return;
+    }
+    let mut checker = package(pkg, checks);
+    let mut invalid = BTreeSet::new();
+    let mut resolved = vec![None; checker.defs.len()];
+    // Go resolves defined types first, followed by aliases.
+    for alias in [false, true] {
+        for id in 0..checker.defs.len() {
+            if checker.defs[id].alias == alias {
+                checker.bounds(id, &mut resolved, &mut invalid, errors);
+            }
+        }
+    }
+    checks.invalid.extend(invalid);
+}
+
+pub(super) fn check(
+    pkg: &Package,
+    checks: &Checks,
+    errors: &mut Vec<String>,
+) -> BTreeSet<*const Expr> {
+    let mut checker = package(pkg, checks);
     checker.run(errors);
     checker
         .invalid
@@ -69,7 +92,7 @@ pub(super) fn check_local(
     file: &File,
     locals: &mut [Local<'_>],
     spec: &Spec,
-    applications: &Applications,
+    checks: &Checks,
     errors: &mut Vec<String>,
 ) -> bool {
     // A blank or rejected declaration did not enter the scope. Its RHS
@@ -80,7 +103,7 @@ pub(super) fn check_local(
     if !current.type_spec.is_some_and(|s| std::ptr::eq(s, spec)) {
         return false;
     }
-    let mut checker = Checker::new(Some(pkg), applications);
+    let mut checker = Checker::new(Some(pkg), checks);
     let Some(root) = checker.add(file, spec, Some(earlier)) else {
         return false;
     };
@@ -93,10 +116,10 @@ pub(super) fn check_local(
 }
 
 impl<'a> Checker<'a> {
-    fn new(pkg: Option<&'a Package>, applications: &'a Applications) -> Self {
+    fn new(pkg: Option<&'a Package>, checks: &'a Checks) -> Self {
         Self {
             pkg,
-            applications,
+            checks,
             defs: Vec::new(),
             names: BTreeMap::new(),
             pass: Pass::Direct,
@@ -126,6 +149,12 @@ impl<'a> Checker<'a> {
             return None;
         }
         let id = self.defs.len();
+        if self.checks.invalid.contains(&std::ptr::from_ref(typ))
+            || matches!(typ.unparen(), Expr::ArrayType { len: Some(len), .. }
+                if self.checks.invalid.contains(&std::ptr::from_ref(len.as_ref())))
+        {
+            self.invalid.insert(id);
+        }
         if locals.is_none() {
             self.names.entry(name.name.as_str()).or_insert(id);
         }
@@ -168,6 +197,57 @@ impl<'a> Checker<'a> {
         }
         let (file, spec) = self.pkg?.type_spec(name)?;
         self.add(file, spec, None)
+    }
+
+    // Naming a type can leave its declaration pending. Constructing a
+    // literal requires the underlying type at that point in the path.
+    fn bounds(
+        &mut self,
+        id: usize,
+        resolved: &mut [Option<usize>],
+        invalid: &mut BTreeSet<*const Expr>,
+        errors: &mut Vec<String>,
+    ) -> usize {
+        if let Some(target) = resolved[id] {
+            return target;
+        }
+        stacker::maybe_grow(256 * 1024, 4 * 1024 * 1024, || {
+            // Expose the name before resolving its RHS. A forward reference
+            // through a chain of type declarations can point back to this name.
+            resolved[id] = Some(id);
+            self.path.push(Frame {
+                id,
+                parent: self.path.len().checked_sub(1),
+                site: None,
+            });
+            let rhs = self.defs[id].rhs;
+            let mut target = id;
+            if let Expr::Ident(n) = rhs.unparen()
+                && let Some(&next) = self.names.get(n.name.as_str())
+            {
+                target = self.bounds(next, resolved, invalid, errors);
+            }
+            if let Some(deps) = self.checks.literal_types.get(&std::ptr::from_ref(rhs)) {
+                for (literal, name) in deps {
+                    let Some(&next) = self.names.get(name.as_str()) else {
+                        continue;
+                    };
+                    let base = self.bounds(next, resolved, invalid, errors);
+                    if let Some(start) = self.path.iter().position(|f| f.id == base) {
+                        self.report(start, errors);
+                    } else if !invalid.contains(&std::ptr::from_ref(self.defs[base].rhs)) {
+                        continue;
+                    }
+                    invalid.insert(*literal);
+                    if matches!(rhs.unparen(), Expr::ArrayType { len: Some(_), .. }) {
+                        invalid.insert(std::ptr::from_ref(rhs));
+                    }
+                }
+            }
+            self.path.pop();
+            resolved[id] = Some(target);
+            target
+        })
     }
 
     fn run(&mut self, errors: &mut Vec<String>) {
@@ -254,7 +334,7 @@ impl<'a> Checker<'a> {
                 })
             }
             Expr::Index { x, .. } | Expr::IndexList { x, .. } => {
-                if self.applications.get(&std::ptr::from_ref(expr)) == Some(&false) {
+                if self.checks.applications.get(&std::ptr::from_ref(expr)) == Some(&false) {
                     return true;
                 }
                 if aliases {
@@ -272,6 +352,15 @@ impl<'a> Checker<'a> {
                 true
             }
             Expr::ArrayType { len, elt, .. } if len.is_some() || aliases => {
+                // An invalid length leaves an incomplete array. Its element
+                // cannot introduce a storage cycle.
+                if !aliases
+                    && len
+                        .as_deref()
+                        .is_some_and(|n| self.checks.invalid.contains(&std::ptr::from_ref(n)))
+                {
+                    return true;
+                }
                 self.walk(owner, elt, errors)
             }
             Expr::Paren { x, .. } | Expr::Unary { x, .. } => self.walk(owner, x, errors),

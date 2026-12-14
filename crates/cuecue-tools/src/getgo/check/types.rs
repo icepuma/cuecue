@@ -21,6 +21,8 @@ pub(super) struct Checks {
     pub(super) invalid_const: super::BTreeSet<*const Expr>,
     pub(super) invalid: super::BTreeSet<*const Expr>,
     pub(super) applications: Applications,
+    // A named composite literal requires the underlying type immediately.
+    pub(super) literal_types: super::BTreeMap<*const Expr, Vec<(*const Expr, String)>>,
     aliases: super::BTreeSet<*const Expr>,
     constants: super::BTreeSet<*const super::Ident>,
     // A reference may be evaluated again while resolving a cycle.
@@ -38,9 +40,11 @@ pub(super) fn check(
     let mut delayed = Vec::new();
     // go/types checks type declarations first. A bound can require a
     // package constant before its declaration is visited in source order.
+    let mut cycles = super::BTreeSet::new();
     for types in [true, false] {
         for file in &pkg.files {
             let mut c = Checker {
+                defining: None,
                 locals: &[],
                 bindings: None,
                 e,
@@ -113,34 +117,40 @@ pub(super) fn check(
                 }
             }
         }
-    }
-    // Keep go/types deferred checks in registration order after declarations.
-    delayed.sort_by_key(constraints::Pending::deferred);
-    // Resolve every type name before expanding aliases or type sets.
-    let cycles = super::cycles::check(pkg, &checks.applications, errors);
-    checks.invalid.extend(&cycles);
-    // Inherited constants reuse the same expression nodes. A failed
-    // conversion at one iota must not invalidate a later declaration.
-    let mut previous = None;
-    let mut inherited_invalid = super::BTreeSet::new();
-    for task in delayed {
-        let invalid = if task.inherited.is_some() {
-            if previous != task.inherited {
-                inherited_invalid.clone_from(&cycles);
-            }
-            &mut inherited_invalid
+        if types {
+            super::cycles::check_bounds(pkg, &mut checks, errors);
         } else {
-            &mut checks.invalid
-        };
-        previous = task.inherited;
-        let diagnostics = match task.argument {
-            Some(arg) => checks
-                .argument_errors
-                .entry((std::ptr::from_ref(arg), task.inherited))
-                .or_default(),
-            None => &mut *errors,
-        };
-        task.run(e, pkg, invalid, &mut checks.unused_args, diagnostics, None);
+            // Keep deferred checks in registration order after declarations.
+            delayed.sort_by_key(constraints::Pending::deferred);
+        }
+        // Inherited constants reuse the same expression nodes. A failed
+        // conversion at one iota must not invalidate a later declaration.
+        let mut previous = None;
+        let mut inherited_invalid = super::BTreeSet::new();
+        for task in delayed.extract_if(.., |t| !types || !t.deferred()) {
+            let invalid = if task.inherited.is_some() {
+                if previous != task.inherited {
+                    inherited_invalid.clone_from(&cycles);
+                }
+                &mut inherited_invalid
+            } else {
+                &mut checks.invalid
+            };
+            previous = task.inherited;
+            let diagnostics = match task.argument {
+                Some(arg) => checks
+                    .argument_errors
+                    .entry((std::ptr::from_ref(arg), task.inherited))
+                    .or_default(),
+                None => &mut *errors,
+            };
+            task.run(e, pkg, invalid, &mut checks.unused_args, diagnostics, None);
+        }
+        if types {
+            // Complete array lengths before testing whether storage is finite.
+            cycles = super::cycles::check(pkg, &checks, errors);
+            checks.invalid.extend(&cycles);
+        }
     }
     checks
 }
@@ -167,6 +177,7 @@ impl Local<'_> {
 }
 
 struct Checker<'a, 'b> {
+    defining: Option<&'a Spec>,
     locals: &'b [Local<'a>],
     bindings: Option<Bindings<'a>>,
     in_argument: bool,
@@ -312,7 +323,9 @@ impl<'a> Checker<'a, '_> {
             };
             self.error(typ.pos(), msg);
         } else {
+            self.defining = Some(spec);
             self.typ(typ);
+            self.defining = None;
         }
         // A composite still denotes a type if an element is invalid.
         // An unresolved name or instantiation invalidates the alias itself.
@@ -347,6 +360,7 @@ impl<'a> Checker<'a, '_> {
         let key = std::ptr::from_ref(typ);
         if !self.checks.aliases.contains(&key) {
             let mut checker = Checker {
+                defining: None,
                 locals: &[],
                 bindings: None,
                 file,
@@ -385,6 +399,7 @@ impl<'a> Checker<'a, '_> {
         };
         let mut errors = Vec::new();
         let mut checker = Checker {
+            defining: None,
             locals: &[],
             bindings: None,
             file: binding.file,
@@ -436,13 +451,13 @@ impl<'a> Checker<'a, '_> {
         if let Some(t) = typ {
             if tok == Token::Const {
                 self.typ(t);
+                let mut ty = self.ty(t);
+                ty.invalid = Some(&self.checks.invalid);
                 if self.errors.len() == before_type
-                    && !constraints::constant_type(&Ty::new(self.e, self.pkg, self.file, t, None))
+                    && !ty.invalid_underlying()
+                    && !constraints::constant_type(&ty)
                 {
-                    self.error(
-                        t.pos(),
-                        format!("invalid constant type {}", self.file.type_expression(t)),
-                    );
+                    self.error(t.pos(), format!("invalid constant type {}", ty.text()));
                     self.checks
                         .invalid_const
                         .extend(values.iter().map(std::ptr::from_ref));
@@ -591,7 +606,11 @@ impl<'a> Checker<'a, '_> {
             | Expr::ChanType { value: x, .. } => self.var_type(x),
             Expr::ArrayType { elt, len, .. } => {
                 if let Some(len) = len {
+                    let before = self.errors.len();
                     self.array_length(len);
+                    if self.errors.len() != before {
+                        self.checks.invalid.insert(std::ptr::from_ref(len.as_ref()));
+                    }
                 }
                 self.var_type(elt);
             }

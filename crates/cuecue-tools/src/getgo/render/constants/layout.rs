@@ -6,12 +6,6 @@ use calls::{Function, Named};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-pub(super) fn operation<'a>(s: Scope<'_>, fun: &'a Expr) -> Option<&'a str> {
-    s.file
-        .unsafe_builtin(fun)
-        .filter(|op| matches!(*op, "Sizeof" | "Alignof" | "Offsetof"))
-}
-
 // Keep the declaration scope with each type argument. A pointer or slice
 // may refer to its enclosing type, so follow its element only on demand.
 type Names<'a> = BTreeSet<(&'a str, &'a str)>;
@@ -42,6 +36,20 @@ impl<'a> Operand<'a> {
             expr,
             ..self.clone()
         }
+    }
+
+    fn type_bindings(
+        &self,
+        params: Option<&'a FieldList>,
+        seen: &Names<'a>,
+    ) -> Option<BTreeMap<&'a str, Argument<'a>>> {
+        let args = calls::indices(self.expr);
+        if params.map_or(0, FieldList::num_fields) != args.len() {
+            return None;
+        }
+        Some(params.map_or_else(BTreeMap::new, |list| {
+            self.bindings(list, &Rc::new(seen.clone()))
+        }))
     }
 
     fn typ(&self, expr: &'a Expr) -> Self {
@@ -114,6 +122,7 @@ enum Selection<'a> {
 
 struct Measure<'w, 'a> {
     writer: &'w mut Writer<'a>,
+    need_layout: bool,
     iota: usize,
     seen: &'w mut Names<'a>,
     layouts: BTreeMap<(&'a str, &'a str), Shape<'a>>,
@@ -137,6 +146,7 @@ impl<'a> Writer<'a> {
         };
         let mut m = Measure {
             writer: self,
+            need_layout: !matches!(op, "len" | "cap"),
             iota,
             seen,
             layouts: BTreeMap::new(),
@@ -218,6 +228,19 @@ impl<'a> Measure<'_, 'a> {
 
     fn operand(&mut self, o: &Operand<'a>) -> Option<Shape<'a>> {
         let s = o.scope;
+        let base = crate::getgo::check::application(o.expr.unparen())
+            .0
+            .unparen();
+        if let Some(local) = self.writer.binding(base)
+            && let Some(Spec::Type { type_params, .. }) = local.type_spec
+        {
+            // Resolve arguments at the use site, then enter the declaration
+            // with only its own parameters, just as for package types.
+            return self.shape(&Operand {
+                params: Rc::new(o.type_bindings(type_params.as_ref(), self.seen)?),
+                ..o.typ(local.typ?)
+            });
+        }
         if let Some(local) = self.writer.binding(o.expr) {
             let input = if let Some(t) = local.typ {
                 o.typ(t)
@@ -227,7 +250,6 @@ impl<'a> Measure<'_, 'a> {
             return self.shape(&input);
         }
         let word = self.writer.e.target.word();
-        let builtin = |fun: &'a Expr| s.pkg.builtin(fun).or_else(|| s.file.unsafe_builtin(fun));
         let kind = match o.expr {
             Expr::CompositeLit { typ: Some(t), .. }
                 if !matches!(t.as_ref(), Expr::ArrayType { .. }) =>
@@ -299,7 +321,7 @@ impl<'a> Measure<'_, 'a> {
             }
             Expr::Paren { x, .. } | Expr::Unary { x, .. } => return self.shape(&o.at(x)),
             Expr::BasicLit(lit) => return self.untyped(lit.kind),
-            Expr::Call { fun, args, .. } => match builtin(fun) {
+            Expr::Call { fun, args, .. } => match self.writer.constant_builtin(s, fun) {
                 Some("Sizeof" | "Alignof" | "Offsetof") => return self.scalar("uintptr"),
                 Some("Add") => return self.scalar("unsafe.Pointer"),
                 Some("String") => return self.scalar("string"),
@@ -567,7 +589,8 @@ impl<'a> Measure<'_, 'a> {
                     .is_some_and(|set| set.contains(&std::ptr::from_ref(o.expr)));
                 // Go restores hasCallOrRecv after checking len and cap.
                 // Only a valid nonconstant result sets it in the caller.
-                if matches!(s.pkg.builtin(fun), Some("len" | "cap")) {
+                let builtin = self.writer.constant_builtin(s, fun);
+                if matches!(builtin, Some("len" | "cap")) {
                     return if invalid { Value } else { self.call_mode(o) };
                 }
                 let arg = args
@@ -581,25 +604,15 @@ impl<'a> Measure<'_, 'a> {
                 if invalid {
                     return Value;
                 }
-                if let Some(name) = s.file.unsafe_builtin(fun) {
-                    return match name {
-                        "Sizeof" | "Alignof" | "Offsetof" => self.call_mode(o),
-                        _ => CallOrReceive,
-                    };
+                match builtin {
+                    Some("Sizeof" | "Alignof" | "Offsetof") => return self.call_mode(o),
+                    Some("min" | "max" | "complex" | "real" | "imag") if arg == Constant => {
+                        return Constant;
+                    }
+                    Some(_) => return CallOrReceive,
+                    None => {}
                 }
-                if matches!(
-                    s.pkg.builtin(fun),
-                    Some("min" | "max" | "complex" | "real" | "imag")
-                ) {
-                    return if arg == Constant {
-                        Constant
-                    } else {
-                        CallOrReceive
-                    };
-                }
-                if let Some((pkg, name)) = s.named(self.writer.e, fun)
-                    && pkg.decl(name).is_some()
-                {
+                if self.is_conversion(o, fun) {
                     return arg;
                 }
                 if matches!(fun.unparen(), Expr::Ident(n) if o.bounds.contains_key(n.name.as_str()))
@@ -654,16 +667,21 @@ impl<'a> Measure<'_, 'a> {
         };
         Some(Shape {
             named: None,
-            layout: self
-                .shape(&elem)
-                .and_then(|s| s.layout)
-                .map(|l| l.array(count)),
+            // len and cap need the count even if the element type is
+            // still being defined. Only unsafe operations need its size.
+            layout: if self.need_layout {
+                self.shape(&elem)
+                    .and_then(|s| s.layout)
+                    .map(|l| l.array(count))
+            } else {
+                None
+            },
             kind: Kind::Array(elem, count),
         })
     }
 
     fn structure(&mut self, o: &Operand<'a>, fields: &'a FieldList) -> Option<Shape<'a>> {
-        let mut layout = Some(Layout::default());
+        let mut layout = self.need_layout.then(Layout::default);
         let mut members = Vec::new();
         let mut last_zero = false;
         for f in &fields.list {
@@ -671,7 +689,7 @@ impl<'a> Measure<'_, 'a> {
             let operand = o.typ(t);
             // Field types remain selectable even when a parameter makes
             // the enclosing struct's offsets and size nonconstant.
-            let field = self.shape(&operand).and_then(|s| s.layout);
+            let field = layout.and_then(|_| self.shape(&operand)?.layout);
             if field.is_none() {
                 layout = None;
             }
@@ -797,13 +815,7 @@ impl<'a> Measure<'_, 'a> {
             },
         )) = declaration
         {
-            if let Some(list) = type_params {
-                let args = calls::indices(o.expr);
-                if list.num_fields() != args.len() {
-                    return None;
-                }
-                params = o.bindings(list, &Rc::new(self.seen.clone()));
-            }
+            params = o.type_bindings(type_params.as_ref(), self.seen)?;
             (file, typ, true)
         } else if let Some(v) = pkg.value_decl(name) {
             result_index = v.result_index;
