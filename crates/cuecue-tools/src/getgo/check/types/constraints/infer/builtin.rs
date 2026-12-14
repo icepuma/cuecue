@@ -13,8 +13,8 @@ impl Context<'_> {
         }
     }
 
-    // An append with a valid slice still yields that slice type when
-    // the remaining arguments fail assignment or arity checks.
+    // True when the result type remains usable after diagnostics, as with
+    // invalid appended elements or a shift checked after numeric conversion.
     pub(in super::super) fn builtin(&mut self, call: &Expr, usage: &str) -> bool {
         let Expr::Call {
             fun,
@@ -118,7 +118,7 @@ impl Context<'_> {
             return name != "Sizeof" || self.check_layout(call);
         }
         if super::numeric_builtin(name) {
-            let errors = site.numeric_call(name, &actual);
+            let result = site.numeric_call(name, &actual);
             if matches!(name, "min" | "max") && self.file.go_minor(self.pkg).is_some_and(|v| v < 21)
             {
                 self.error(
@@ -126,10 +126,12 @@ impl Context<'_> {
                     format!("built-in {name} requires go1.21 or later"),
                 );
             }
+            let valid = result.is_ok();
+            let (Ok(errors) | Err(errors)) = result;
             for (pos, msg) in errors {
                 self.error(pos, msg);
             }
-            return false;
+            return valid;
         }
         if name == "new" {
             self.new_value(call);

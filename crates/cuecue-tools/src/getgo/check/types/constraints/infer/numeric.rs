@@ -3,6 +3,10 @@
 use super::{Actual, Diagnostic, Ty, assign, values};
 use crate::getgo::render::numeric;
 
+// Updates to an operand's final type can report errors while leaving the
+// builtin result usable. Only Err suppresses checks of the enclosing expression.
+type NumericResult = Result<Vec<Diagnostic>, Vec<Diagnostic>>;
+
 impl Actual<'_> {
     pub(super) fn type_name(&self) -> String {
         self.untyped
@@ -41,32 +45,34 @@ impl Actual<'_> {
 }
 
 impl Ty<'_> {
-    pub(super) fn numeric_call(&self, name: &str, args: &[Actual<'_>]) -> Vec<Diagnostic> {
+    pub(super) fn numeric_call(&self, name: &str, args: &[Actual<'_>]) -> NumericResult {
         let x = &args[0];
         match name {
             "min" | "max" => self.extrema(name, args),
             "complex" => self.complex(x, &args[1]),
-            _ if x.untyped == Some("nil") => {
-                vec![(x.x.pos(), "cannot convert nil to type complex128".into())]
-            }
+            _ if x.untyped == Some("nil") => Err(vec![(
+                x.x.pos(),
+                "cannot convert nil to type complex128".into(),
+            )]),
             _ if x.untyped.and_then(values::rank).is_some() => {
                 let target = self.at(values::basic("complex128").expect("predeclared complex128"));
-                self.shift_context(x.x, &target).into_iter().collect()
+                Ok(self.shift_context(x.x, &target).into_iter().collect())
             }
             _ if matches!(x.ty.underlying().key().as_str(), "complex64" | "complex128") => {
-                Vec::new()
+                Ok(Vec::new())
             }
-            _ => vec![(
+            _ => Err(vec![(
                 x.x.pos(),
                 format!(
                     "invalid argument: argument has type {}, expected complex type",
                     x.type_name()
                 ),
-            )],
+            )]),
         }
     }
 
-    fn complex(&self, x: &Actual<'_>, y: &Actual<'_>) -> Vec<Diagnostic> {
+    fn complex(&self, x: &Actual<'_>, y: &Actual<'_>) -> NumericResult {
+        let mut shift = None;
         let mut a = x.type_name();
         let mut b = y.type_name();
         let base = match (x.untyped, y.untyped) {
@@ -84,13 +90,17 @@ impl Ty<'_> {
                     })
                 {
                     let float = self.at(values::basic("float64").expect("predeclared float64"));
-                    return [x, y]
-                        .into_iter()
-                        .filter_map(|arg| {
-                            arg.implicit_error(self, "float64")
-                                .or_else(|| self.shift_context(arg.x, &float))
-                        })
-                        .collect();
+                    let mut errors = Vec::new();
+                    let mut valid = true;
+                    for arg in [x, y] {
+                        if let Some(err) = arg.implicit_error(self, "float64") {
+                            valid = false;
+                            errors.push(err);
+                        } else if let Some(err) = self.shift_context(arg.x, &float) {
+                            errors.push(err);
+                        }
+                    }
+                    return if valid { Ok(errors) } else { Err(errors) };
                 }
                 for (arg, t) in [(x, &mut a), (y, &mut b)] {
                     if arg.untyped.and_then(values::rank).is_some()
@@ -120,12 +130,10 @@ impl Ty<'_> {
                 } else if u.interface() {
                     *text = val.ty.text();
                 } else {
-                    if let Some(err) = val
-                        .implicit_error(self, &u.text())
-                        .or_else(|| self.shift_context(val.x, &typed.ty))
-                    {
-                        return vec![err];
+                    if let Some(err) = val.implicit_error(self, &u.text()) {
+                        return Err(vec![err]);
                     }
+                    shift = self.shift_context(val.x, &typed.ty);
                     *text = typed.ty.text();
                 }
                 u.key()
@@ -133,24 +141,24 @@ impl Ty<'_> {
         };
         let pos = x.x.pos();
         if a != b {
-            return vec![(
+            return Err(vec![(
                 pos,
                 format!(
                     "invalid operation: {} (mismatched types {a} and {b})",
                     self.call_text()
                 ),
-            )];
+            )]);
         }
         if !matches!(base.as_str(), "float32" | "float64" | "untyped float") {
-            return vec![(
+            return Err(vec![(
                 pos,
                 format!("invalid argument: arguments have type {a}, expected floating-point"),
-            )];
+            )]);
         }
-        Vec::new()
+        Ok(shift.into_iter().collect())
     }
 
-    fn extrema(&self, name: &str, args: &[Actual<'_>]) -> Vec<Diagnostic> {
+    fn extrema(&self, name: &str, args: &[Actual<'_>]) -> NumericResult {
         let mut current = &args[0];
         let mut winner = 0;
         let mut converted = 0;
@@ -158,10 +166,10 @@ impl Ty<'_> {
             let base = arg.ty.underlying().text();
             if base != "string" && !numeric(&base) {
                 let desc = arg.operand(self);
-                return vec![(
+                return Err(vec![(
                     arg.x.pos(),
                     format!("invalid argument: {desc} cannot be ordered"),
-                )];
+                )]);
             }
             if i == 0 {
                 continue;
@@ -172,18 +180,18 @@ impl Ty<'_> {
                     && current.ty.key() != arg.ty.key())
             {
                 let source = arg.source(self);
-                return vec![(
+                return Err(vec![(
                     arg.x.pos(),
                     format!(
                         "invalid argument: mismatched types {} (previous argument) and {} (type of {source})",
                         current.type_name(),
                         arg.type_name()
                     ),
-                )];
+                )]);
             }
             if current.untyped.is_none() {
                 if let Some(err) = arg.implicit_error(self, &current.ty.underlying().text()) {
-                    return vec![err];
+                    return Err(vec![err]);
                 }
             } else if arg.untyped.is_none() {
                 let selected = Actual {
@@ -191,7 +199,7 @@ impl Ty<'_> {
                     ..args[winner].clone()
                 };
                 if let Some(err) = selected.implicit_error(self, &base) {
-                    return vec![err];
+                    return Err(vec![err]);
                 }
                 converted = i;
                 current = arg;
@@ -213,7 +221,7 @@ impl Ty<'_> {
         }
         // go/types updates the other untyped arguments only after all
         // comparisons succeed, including operands that did not win.
-        args[..converted]
+        Ok(args[..converted]
             .iter()
             .enumerate()
             .filter(|(i, _)| *i != winner)
@@ -223,6 +231,6 @@ impl Ty<'_> {
                     .filter(|arg| arg.untyped.is_some())
                     .filter_map(|arg| self.shift_context(arg.x, &current.ty)),
             )
-            .collect()
+            .collect())
     }
 }

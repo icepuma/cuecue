@@ -411,6 +411,8 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       values and check generic function arguments before builtin diagnostics.
 - [x] Compare 23 shift expressions with Go. Check the operand type after
       implicit conversion in numeric builtins and argument assignments.
+- [x] Compare 153 Go declarations with numeric builtins. Keep result types
+      after late shift errors. Report assignment errors at the use site.
 - [ ] Complete Go type checking and constant evaluation in `get go`, including
       builtin calls and diagnostics for invalid expressions.
 - [x] Compare 57 import commands with Go CUE. Check mode selection,

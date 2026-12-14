@@ -321,7 +321,7 @@ impl<'a> Ty<'a> {
                                 a
                             }
                         })?;
-                        match name {
+                        let result = match name {
                             "min" | "max" => best,
                             "complex" if best.untyped.is_some() => literal("complex")?,
                             "complex" => {
@@ -339,6 +339,19 @@ impl<'a> Ty<'a> {
                                     _ => return None,
                                 })?))
                             }
+                        };
+                        // A variable shift can leave all arguments untyped.
+                        // Go gives nonconstant numeric results their default type.
+                        if result.untyped.is_some()
+                            && matches!(
+                                self.e
+                                    .is_constant(self.pkg, self.iota, None, self.file, self.x),
+                                Ok(false)
+                            )
+                        {
+                            typed(result.ty)
+                        } else {
+                            result
                         }
                     }
                     Some("recover") => {
