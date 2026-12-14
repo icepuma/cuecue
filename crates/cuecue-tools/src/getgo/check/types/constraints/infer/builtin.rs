@@ -7,7 +7,7 @@ impl Context<'_> {
             Err(msg) => Some(msg),
             Ok(None) => None,
             Ok(Some(mut arg)) => arg
-                .instantiate_builtin_operand(self)
+                .instantiate_without_target(self.file)
                 .err()
                 .map(|(pos, msg)| self.diagnostic(pos, msg)),
         }
@@ -51,7 +51,7 @@ impl Context<'_> {
                     return false;
                 };
                 if let [arg] = values.as_mut_slice()
-                    && let Err((pos, msg)) = arg.instantiate_builtin_operand(self)
+                    && let Err((pos, msg)) = arg.instantiate_without_target(self.file)
                 {
                     self.error(pos, msg);
                     return false;
@@ -303,39 +303,6 @@ impl<'a> Ty<'a> {
 }
 
 impl<'a> Actual<'a> {
-    // Go checks builtins with exprList, which supplies no target signature
-    // for a generic function. Only explicit type arguments and their
-    // constraints can determine missing type arguments here.
-    pub(super) fn instantiate_builtin_operand(
-        &mut self,
-        ctx: &Context<'_>,
-    ) -> Result<(), Diagnostic> {
-        let Some(params) = self.ty.signature.and_then(|sig| sig.type_params.as_ref()) else {
-            return Ok(());
-        };
-        if self.ty.args.len() >= params.num_fields() {
-            return Ok(());
-        }
-        let x = self.x.unparen();
-        if self.ty.args.is_empty() {
-            return Err((
-                x.pos(),
-                format!(
-                    "cannot use generic function {} without instantiation",
-                    ctx.file.expression(x)
-                ),
-            ));
-        }
-        let mut state = super::Inference::default();
-        state.register(&mut self.ty, params, 0);
-        state
-            .constrain(&[(&self.ty, params)])
-            .and_then(|()| state.finish(&mut self.ty, params))
-            .map_err(|msg| (x.pos(), msg))?;
-        self.ty
-            .verify_inferred(params, super::application(x).1, x.pos())
-    }
-
     fn is_string(&self) -> bool {
         matches!(self.ty.underlying().x, Expr::Ident(n) if n.name == "string")
     }

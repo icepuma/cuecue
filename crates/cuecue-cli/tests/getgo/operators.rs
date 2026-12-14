@@ -1,4 +1,9 @@
 &[
+    ("var n uint;var V int=float32(1<<n)", false),
+    ("var n uint;var V string=byte(1<<n+256)", false),
+    ("var n uint;var V=int8(float32(1<<n))", false),
+    ("var n uint;var V=1<<(1<<n+1.5)", false),
+    ("var n uint;var V=1<<(1<<n+1i)", false),
     ("var n uint;var V=make([]int,1<<n+1.5)", false),
     ("var n uint;var V uint8=1<<n+256", false),
     ("var n uint;var V=append([]uint8{},1<<n+(-1))", false),

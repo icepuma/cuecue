@@ -69,7 +69,13 @@ pub(super) fn check(
                     }
                     c.iota = None;
                 }
-                Decl::Func { recv, typ, .. } => {
+                Decl::Func {
+                    recv,
+                    name,
+                    typ,
+                    body,
+                    ..
+                } => {
                     c.bounds = Rc::default();
                     if let Some(recv) = recv
                         && let Some(t) = recv.list.first().and_then(|f| f.typ.as_ref())
@@ -78,6 +84,13 @@ pub(super) fn check(
                     }
                     c.parameters(typ.type_params.as_ref());
                     c.signature(typ);
+                    // go/types.funcDecl checks the declaration's own type
+                    // parameters, even when function bodies are ignored.
+                    if body.is_none()
+                        && typ.type_params.as_ref().is_some_and(|p| p.num_fields() > 0)
+                    {
+                        c.error(name.pos(), "generic function is missing function body");
+                    }
                 }
                 Decl::Bad { .. } => {}
             }

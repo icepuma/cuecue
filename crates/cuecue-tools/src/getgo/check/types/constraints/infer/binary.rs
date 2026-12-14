@@ -31,16 +31,14 @@ impl Context<'_> {
         if a.ty.invalid_type() || b.ty.invalid_type() {
             return false;
         }
+        let mut errors = Vec::new();
         let error = if matches!(op, Token::Shl | Token::Shr) {
-            site.shift_error(&a, &b)
+            site.shift_error(&a, &b, &mut errors)
         } else {
-            let mut errors = Vec::new();
-            let failure = site
-                .match_operands(&mut a, &mut b, &mut errors)
-                .or_else(|| site.binary_error(&a, *op, &b, &mut errors));
-            self.report(errors);
-            failure
+            site.match_operands(&mut a, &mut b, &mut errors)
+                .or_else(|| site.binary_error(&a, *op, &b, &mut errors))
         };
+        self.report(errors);
         if let Some((pos, msg)) = error {
             self.error(pos, msg);
             return false;
@@ -183,7 +181,12 @@ impl Ty<'_> {
         None
     }
 
-    fn shift_error(&self, a: &Actual<'_>, b: &Actual<'_>) -> Option<Diagnostic> {
+    fn shift_error(
+        &self,
+        a: &Actual<'_>,
+        b: &Actual<'_>,
+        errors: &mut Vec<Diagnostic>,
+    ) -> Option<Diagnostic> {
         if !(integer(&a.ty.underlying().text())
             || a.untyped.is_some() && self.e.integer_constant(self.pkg, self.iota, self.file, a.x))
         {
@@ -210,6 +213,10 @@ impl Ty<'_> {
             ));
         }
         if b.untyped.is_some() {
+            if negative.is_none() && !integer(&b.ty.underlying().text()) {
+                let uint = self.at(values::basic("uint").expect("predeclared uint"));
+                errors.extend(self.update_expr_type(b.x, &uint));
+            }
             return b.implicit_error(self, "uint");
         }
         if negative.is_none() && !integer(&b.ty.underlying().text()) {

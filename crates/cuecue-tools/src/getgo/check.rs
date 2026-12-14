@@ -12,7 +12,7 @@ use ast::{FuncType, Ident};
 use token::{Position, Token};
 
 pub(super) fn basic_type(name: &str) -> Option<&'static Expr> {
-    static TYPES: std::sync::LazyLock<[Expr; 12]> = std::sync::LazyLock::new(|| {
+    static TYPES: std::sync::LazyLock<[Expr; 13]> = std::sync::LazyLock::new(|| {
         [
             "int",
             "rune",
@@ -25,6 +25,7 @@ pub(super) fn basic_type(name: &str) -> Option<&'static Expr> {
             "nil",
             "byte",
             "uintptr",
+            "uint",
             "unsafe.Pointer",
         ]
         .map(|s| {

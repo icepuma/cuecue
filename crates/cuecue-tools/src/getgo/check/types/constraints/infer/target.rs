@@ -59,14 +59,7 @@ impl Context<'_> {
                 self.error(v.x.pos(), msg);
                 return;
             }
-            if let Err(msg) = state
-                .constrain(&[(&owner, list)])
-                .and_then(|()| state.finish(&mut owner, list))
-            {
-                self.error(v.x.pos(), msg);
-                return;
-            }
-            if let Err((pos, msg)) = owner.verify_inferred(list, explicit, v.x.pos()) {
+            if let Err((pos, msg)) = owner.finish_assignment(&mut state, list, fun) {
                 self.error(pos, msg);
                 return;
             }
@@ -76,6 +69,52 @@ impl Context<'_> {
         {
             self.error(v.x.pos(), msg);
         }
+    }
+}
+
+impl super::Actual<'_> {
+    // Builtin arguments and variables declared without a target signature
+    // use only the explicit arguments and the generic function's constraints.
+    pub(super) fn instantiate_without_target(
+        &mut self,
+        file: &crate::getgo::File,
+    ) -> Result<(), super::Diagnostic> {
+        let Some(params) = self.ty.signature.and_then(|sig| sig.type_params.as_ref()) else {
+            return Ok(());
+        };
+        if self.ty.args.len() >= params.num_fields() {
+            return Ok(());
+        }
+        let x = self.x.unparen();
+        if self.ty.args.is_empty() {
+            return Err((
+                x.pos(),
+                format!(
+                    "cannot use generic function {} without instantiation",
+                    file.expression(x)
+                ),
+            ));
+        }
+        let mut state = Inference::default();
+        state.register(&mut self.ty, params, 0);
+        self.ty.finish_assignment(&mut state, params, x)
+    }
+}
+
+impl<'a> Ty<'a> {
+    // Reconstruct the same instantiation when a later initializer reads
+    // the variable. Calls through it cannot infer a new set of arguments.
+    pub(super) fn finish_assignment(
+        &mut self,
+        state: &mut Inference<'a>,
+        params: &'a super::FieldList,
+        expr: &Expr,
+    ) -> Result<(), super::Diagnostic> {
+        state
+            .constrain(&[(self, params)])
+            .and_then(|()| state.finish(self, params))
+            .map_err(|msg| (expr.pos(), msg))?;
+        self.verify_inferred(params, application(expr).1, expr.pos())
     }
 }
 
@@ -134,7 +173,7 @@ impl Context<'_> {
         arg.x = x;
         // Generic functions get their type arguments from the destination
         // signature in the preceding inference pass.
-        if arg.ty.signature.is_some_and(|s| s.type_params.is_some()) {
+        if arg.mode != Mode::Variable && arg.ty.signature.is_some_and(|s| s.type_params.is_some()) {
             return;
         }
         if arg.untyped == Some("nil") {

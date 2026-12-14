@@ -12,7 +12,7 @@ impl Context<'_> {
             self.file.assignment(self.e, self.pkg, arg, 1, self.errors);
             return;
         };
-        if let Err((pos, msg)) = value.instantiate_builtin_operand(self) {
+        if let Err((pos, msg)) = value.instantiate_without_target(self.file) {
             self.error(pos, msg);
         } else if value.untyped == Some("nil") {
             self.error(arg.pos(), "use of untyped nil in argument to new");

@@ -4,7 +4,7 @@ use super::{BTreeSet, Context, Expr, Ty, assign, token};
 use crate::getgo::render::numeric;
 
 impl Context<'_> {
-    pub(in super::super) fn conversion(&mut self, call: &Expr) {
+    pub(in super::super) fn conversion(&mut self, call: &Expr) -> bool {
         let Expr::Call {
             fun,
             args,
@@ -13,57 +13,60 @@ impl Context<'_> {
             ..
         } = call
         else {
-            return;
+            return false;
         };
         let target = self.ty(fun);
         let arg = match args.as_slice() {
             [] => {
-                return self.error(
+                self.error(
                     *rparen,
                     format!("missing argument in conversion to {}", target.text()),
                 );
+                return false;
             }
             [one] if *ellipsis != token::NO_POS => {
-                return self.error(
+                self.error(
                     one.pos(),
                     format!("invalid use of ... in conversion to {}", target.text()),
                 );
+                return false;
             }
             [one] => one,
             [.., last] => {
-                return self.error(
+                self.error(
                     last.pos(),
                     format!("too many arguments in conversion to {}", target.text()),
                 );
+                return false;
             }
         };
         if target.invalid_type() {
-            return;
+            return false;
         }
         match self
             .e
             .is_constant(self.pkg, self.iota, self.inherited, self.file, call)
         {
-            Ok(true) => return,
+            Ok(true) => return true,
             Err(msg) => {
                 self.errors.push(msg);
-                return;
+                return false;
             }
             Ok(false) => {}
         }
         let Some(values) = self.ty(arg).values(&mut BTreeSet::new()) else {
-            return;
+            return false;
         };
         let [value] = values.as_slice() else {
             self.error(arg.pos(), target.multiple_values(arg, &values));
-            return;
+            return false;
         };
         let dest = target.underlying();
         if dest.interface() {
             let set = dest.set();
             if set.comparable || set.terms.is_some() {
                 self.error(call.pos(), format!("cannot use interface {} in conversion (contains specific type constraints or is comparable)",target.text()));
-                return;
+                return false;
             }
             if let Some(kind) = value.untyped
                 && let Some((text, Some(_))) = self.e.argument_constant(
@@ -77,30 +80,30 @@ impl Context<'_> {
                 let desc =
                     assign::constant(&self.file.expression(arg), &text, Some(kind), &value.ty);
                 self.error(arg.pos(), format!("{desc} overflows {}", value.ty.text()));
-                return;
+                return false;
             }
         }
         let actual = &value.ty;
         let mut cause = String::new();
         let desc = if value.untyped == Some("nil") {
             if assign::nilable(&dest) {
-                return;
+                return true;
             }
             "nil".into()
         } else {
             let failure = assign::failure(actual, &target);
             let untyped_number = value.untyped.and_then(super::values::rank).is_some();
             if failure.is_none()
-                || actual.convertible(&target)
+                || actual.convertible(&target, &mut cause)
                 || untyped_number && super::binary::number(&dest.key())
             {
                 if untyped_number {
                     let final_type = if dest.interface() { actual } else { &target };
                     self.report(target.update_expr_type(arg, final_type));
                 }
-                return;
+                return true;
             }
-            if value.untyped.is_none() {
+            if cause.is_empty() && value.untyped.is_none() {
                 cause = failure.unwrap_or_default();
             }
             let source = assign::source(&target, arg);
@@ -117,6 +120,7 @@ impl Context<'_> {
             arg.pos(),
             format!("cannot convert {desc} to type {}{cause}", target.text()),
         );
+        false
     }
 }
 
@@ -125,7 +129,7 @@ impl Ty<'_> {
         matches!(self.x,Expr::ArrayType { len:None,elt,.. } if matches!(self.at(elt).underlying().key().as_str(),"uint8"|"int32"))
     }
 
-    fn convertible(&self, target: &Self) -> bool {
+    fn convertible(&self, target: &Self, cause: &mut String) -> bool {
         let from = self.underlying();
         let to = target.underlying();
         let a = from.conversion_key();
@@ -160,17 +164,27 @@ impl Ty<'_> {
                 == to.at(y).underlying().conversion_key();
         }
         if let Expr::ArrayType { len: None, elt, .. } = from.x {
-            let array = match to.x {
-                Expr::Star { x, .. } => to.at(x).underlying(),
-                _ => to,
+            let (array, minimum, kind) = match to.x {
+                Expr::Star { x, .. } => (to.at(x).underlying(), 17, "array pointer"),
+                _ => (to, 20, "array"),
             };
             if let Expr::ArrayType {
                 len: Some(_),
                 elt: other,
                 ..
             } = array.x
+                && from.at(elt).key() == array.at(other).key()
             {
-                return from.at(elt).key() == array.at(other).key();
+                if target
+                    .file
+                    .go_minor(target.pkg)
+                    .is_some_and(|v| v < minimum)
+                {
+                    *cause =
+                        format!(": conversion of slice to {kind} requires go1.{minimum} or later");
+                    return false;
+                }
+                return true;
             }
         }
         false

@@ -417,6 +417,9 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       conversions, slice bounds in source order, calls through function
       values and the final types of arithmetic operands. Add 56 cases
       to the declaration suite.
+- [x] Detect missing generic function bodies. Infer type arguments when
+      a variable holds a generic function. Retain the conversion result type
+      after operand errors. Compare 25 declarations and 24 version checks.
 - [ ] Complete Go type checking and constant evaluation in `get go`, including
       builtin calls and diagnostics for invalid expressions.
 - [x] Compare 57 import commands with Go CUE. Check mode selection,

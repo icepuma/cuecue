@@ -836,8 +836,8 @@ impl Pending<'_> {
                     if c.builtin(t, usage) {
                         return;
                     }
-                } else {
-                    c.conversion(t);
+                } else if c.conversion(t) {
+                    return;
                 }
                 if errors.len() > before {
                     invalid.insert(std::ptr::from_ref(t));

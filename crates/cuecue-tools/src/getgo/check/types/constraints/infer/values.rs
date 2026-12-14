@@ -226,6 +226,7 @@ impl<'a> Ty<'a> {
                             .nth(v.result_index.unwrap_or(0))?
                     };
                     if v.token == Token::Var {
+                        value.instantiate_without_target(v.file).ok()?;
                         value.mode = Mode::Variable;
                         value.untyped = None;
                     }

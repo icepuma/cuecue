@@ -1396,6 +1396,14 @@ func G[X any](x X)X{return x};func F[A,B any](f func(A)B,g func(B)A,x A,y B)B{re
             dir.join("go.mod"),
             format!("module mod.test/app\n\ngo 1.{minor}\n"),
         )?;
+        for (decls, minimum) in [
+            ("var s []int;var V=[2]int(s)", 20),
+            ("var s []int;var V=(*[2]int)(s)", 17),
+            ("type A [3]int;var s []int;var V=A(s)", 20),
+            ("type A [3]int;var s []int;var V=(*A)(s)", 17),
+        ] {
+            check(decls, minor >= minimum)?;
+        }
         for &(decls, minimum) in UNSAFE_VERSIONS {
             check(decls, minimum.is_some_and(|v| minor >= v))?;
         }
