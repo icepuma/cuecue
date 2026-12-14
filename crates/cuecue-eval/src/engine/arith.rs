@@ -185,6 +185,17 @@ impl Engine {
         }
     }
 
+    fn repetition(
+        &mut self,
+        n: &crate::num::Num,
+        what: &str,
+        width: usize,
+    ) -> Result<usize, Arc<Bottom>> {
+        let k = repeat_count(n, what).map_err(Bottom::arc)?;
+        self.check_string_size(width.saturating_mul(k))?;
+        Ok(k)
+    }
+
     /// `at` is the operand expressions, their environment and the operator's position.
     fn binop(&mut self, op: BinOp, xv: &Value, yv: &Value, at: ([ExprId; 2], EnvId, Pos)) -> Value {
         // Go checks each operand for concreteness before combining errors.
@@ -254,9 +265,15 @@ impl Engine {
                 return num(x.quo(y));
             }
             (BinOp::Add, Value::Str(x), Value::Str(y)) => {
+                if let Err(b) = self.check_string_size(x.len().saturating_add(y.len())) {
+                    return Value::Bottom(b);
+                }
                 Some(Value::Str(Arc::from(format!("{x}{y}").as_str())))
             }
             (BinOp::Add, Value::Bytes(x), Value::Bytes(y)) => {
+                if let Err(b) = self.check_string_size(x.len().saturating_add(y.len())) {
+                    return Value::Bottom(b);
+                }
                 let mut v = x.to_vec();
                 v.extend_from_slice(y);
                 Some(Value::Bytes(Arc::from(v.as_slice())))
@@ -265,18 +282,18 @@ impl Engine {
             | (BinOp::Mul, Value::Num(n), Value::Str(s))
                 if n.is_int() =>
             {
-                return match repeat_count(n, "string multiplication") {
+                return match self.repetition(n, "string multiplication", s.len()) {
                     Ok(k) => Value::Str(Arc::from(s.repeat(k).as_str())),
-                    Err(b) => Value::bottom(b),
+                    Err(b) => Value::Bottom(b),
                 };
             }
             (BinOp::Mul, Value::Bytes(s), Value::Num(n))
             | (BinOp::Mul, Value::Num(n), Value::Bytes(s))
                 if n.is_int() =>
             {
-                return match repeat_count(n, "bytes multiplication") {
+                return match self.repetition(n, "bytes multiplication", s.len()) {
                     Ok(k) => Value::Bytes(Arc::from(s.repeat(k).as_slice())),
-                    Err(b) => Value::bottom(b),
+                    Err(b) => Value::Bottom(b),
                 };
             }
             (BinOp::Mul, Value::Num(n), Value::Vertex(w))

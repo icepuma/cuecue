@@ -186,7 +186,9 @@ impl Engine {
         if self.store.v(v).status >= Status::Finalizing {
             return;
         }
-        if self.enter().is_err() {
+        if let Err(b) = self.enter() {
+            self.add_err(v, b);
+            self.store.vm(v).status = Status::Final;
             return;
         }
         let x = self.store.vm(v);

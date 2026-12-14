@@ -77,3 +77,90 @@ fn cancellation_inside_a_host_call_stops_its_result() -> Result<(), Error> {
     );
     Ok(())
 }
+
+#[test]
+fn cancellation_applies_to_completed_values_and_survives_fallbacks() -> Result<(), Error> {
+    let mut ctx = Context::new();
+    let value = ctx.compile_str("input.cue", "answer: *42 | 7")?;
+    assert_eq!(ctx.export_json(value)?, r#"{"answer":42}"#);
+    ctx.cancel_token().cancel();
+    for error in [
+        ctx.export_json(value).expect_err("cancelled export"),
+        ctx.validate(value, true).expect_err("cancelled validation"),
+    ] {
+        assert!(
+            error.to_string().contains("evaluation cancelled"),
+            "{error}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn limits_apply_after_import_and_before_returning_cached_results() -> Result<(), Error> {
+    let limits = cuecue::SizeLimits {
+        max_string_bytes: 3,
+        max_list_len: 1,
+        max_struct_fields: 1,
+        ..cuecue::SizeLimits::default()
+    };
+    for (source, reason) in [
+        (r#""four""#, "string byte limit exceeded"),
+        (r#"#Hidden: "four""#, "string byte limit exceeded"),
+        (r#"x: *"four" | "ok""#, "string byte limit exceeded"),
+        ("x: *[1,2] | [3]", "list length limit exceeded"),
+        ("[1,2]", "list length limit exceeded"),
+        ("a: 1, b: 2", "struct field limit exceeded"),
+    ] {
+        let mut src = Context::new();
+        let value = src.compile_str("input.cue", source)?;
+        src.export_json(value)?;
+        let mut dst = src.fresh();
+        dst.set_size_limits(limits);
+        let copy = dst.import_value(&src, value);
+        let err = dst
+            .validate(copy, true)
+            .expect_err("import must respect limits");
+        assert!(err.to_string().contains(reason), "{source}: {err}");
+        src.set_size_limits(limits);
+        let err = src
+            .export_json(value)
+            .expect_err("cached value must respect limits");
+        assert!(err.to_string().contains(reason), "{source}: {err}");
+    }
+    Ok(())
+}
+
+#[test]
+fn arena_limit_includes_reserved_slots_and_resets_with_the_context() -> Result<(), Error> {
+    let mut ctx = Context::new();
+    let value = ctx.compile_str("input.cue", "x: 1")?;
+    ctx.export_json(value)?;
+    let bytes = ctx.arena_bytes();
+    assert!(bytes > 0);
+    ctx.set_size_limits(cuecue::SizeLimits {
+        max_arena_bytes: bytes,
+        ..Default::default()
+    });
+    assert_eq!(ctx.export_json(value)?, r#"{"x":1}"#);
+    ctx.set_size_limits(cuecue::SizeLimits {
+        max_arena_bytes: bytes - 1,
+        ..Default::default()
+    });
+    let error = ctx
+        .export_json(value)
+        .expect_err("reserved slots exceed the budget");
+    assert_eq!(
+        ctx.stop_reason(),
+        Some("evaluation arena byte limit exceeded")
+    );
+    assert!(
+        error
+            .to_string()
+            .contains("evaluation arena byte limit exceeded")
+    );
+    ctx = ctx.fresh();
+    assert_eq!(ctx.arena_bytes(), 0);
+    assert_eq!(ctx.stop_reason(), None);
+    Ok(())
+}

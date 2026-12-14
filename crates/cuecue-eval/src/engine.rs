@@ -97,6 +97,33 @@ impl Default for Limits {
     }
 }
 
+/// Optional limits on evaluation arenas and individual values. These do
+/// not limit total process memory or the input source. All limits are inclusive.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SizeLimits {
+    /// Reserved bytes in the vertex and environment buffers. The evaluator
+    /// checks capacity at evaluation boundaries, including after buffer growth.
+    /// Separately allocated payloads and the compiled program are excluded.
+    pub max_arena_bytes: usize,
+    /// UTF-8 bytes in one string, or raw bytes in one byte sequence.
+    pub max_string_bytes: usize,
+    /// Elements of one list.
+    pub max_list_len: usize,
+    /// Distinct declared fields of one struct, including constraints and definitions.
+    pub max_struct_fields: usize,
+}
+
+impl Default for SizeLimits {
+    fn default() -> Self {
+        Self {
+            max_arena_bytes: usize::MAX,
+            max_string_bytes: usize::MAX,
+            max_list_len: usize::MAX,
+            max_struct_fields: usize::MAX,
+        }
+    }
+}
+
 /// Runs `f`, first moving to a fresh stack segment if little stack is left. Go evaluates on
 /// a growable goroutine stack; the recursive parts of evaluation, export and printing run
 /// through this so input Go evaluates does not overflow ours.
@@ -124,6 +151,7 @@ pub struct Engine {
     pub(crate) let_vertices: crate::hash::FxSet<VertexId>,
     regexes: FxMap<Arc<str>, Result<regex::Regex, String>>,
     pub(crate) limits: Limits,
+    pub(crate) size_limits: SizeLimits,
     pub(crate) cancellation: Option<crate::CancelToken>,
     /// Go's `cuedebug.Config.SortFields`: struct fields in name order, not source order.
     pub(crate) sort_fields: bool,
@@ -148,13 +176,13 @@ pub struct Engine {
     /// Counts reads that Go's scheduler would wait on (a field not there yet in a value
     /// still being evaluated, a value still in progress): a task that read none fails
     /// rather than waits (`runTask`).
-    pub(crate) waits: std::cell::Cell<u64>,
+    pub(crate) waits: u64,
     /// The vertex of the last such read.
-    pub(crate) wait_target: std::cell::Cell<Option<crate::store::VertexId>>,
+    pub(crate) wait_target: Option<crate::store::VertexId>,
     /// While a vertex's waiting comprehensions are forced (Go's `unblockTasks`).
     pub(crate) unblocking: Option<crate::engine::comprehension::Unblock>,
     /// Counts lookups that met such a pending arc (`cyclic reference to field`).
-    pub(crate) pending_hits: std::cell::Cell<u64>,
+    pub(crate) pending_hits: u64,
     /// Vertices whose conjuncts are being unified into another (`add_vertex`), innermost
     /// last: unifying one again while that runs is a cycle through values
     /// (`total: list.Sum([for v in s {v}])` inside `s`).
@@ -191,7 +219,7 @@ pub struct Engine {
     /// Vertices being printed for a message (Go's `debug.printer.stack`).
     pub(crate) printing: Vec<VertexId>,
     /// Set when the budget is exhausted; evaluation then fails fast.
-    exhausted: bool,
+    exhausted: Option<&'static str>,
     /// The id of the last call started.
     pub(crate) next_call: u32,
     /// Successful calls, shared by re-evaluations in the same environment.
@@ -247,9 +275,9 @@ impl Engine {
             running_comp: None,
             frozen_fields: FxMap::default(),
             trials: Vec::new(),
-            waits: std::cell::Cell::new(0),
-            wait_target: std::cell::Cell::new(None),
-            pending_hits: std::cell::Cell::new(0),
+            waits: 0,
+            wait_target: None,
+            pending_hits: 0,
             unblocking: None,
             copying: Vec::new(),
             notifying: None,
@@ -280,11 +308,12 @@ impl Engine {
             let_vertices: crate::hash::FxSet::default(),
             regexes: FxMap::default(),
             limits: Limits::default(),
+            size_limits: SizeLimits::default(),
             cancellation: None,
             sort_fields: false,
             steps: 0,
             depth: 0,
-            exhausted: false,
+            exhausted: None,
             next_call: 0,
             call_results: FxMap::default(),
             validator_src: crate::ir::Pos::NONE,
@@ -358,38 +387,80 @@ impl Engine {
         root
     }
 
-    pub(crate) fn check_cancellation(&self) -> Result<(), Arc<Bottom>> {
-        if self
-            .cancellation
-            .as_ref()
-            .is_some_and(crate::CancelToken::is_cancelled)
-        {
-            return Err(Bottom::eval("evaluation cancelled").arc());
+    // Host limits apply across alternatives. A CUE disjunction or bottom
+    // comparison must not turn a failed budget check into a successful result.
+    pub(crate) fn stop_reason(&self) -> Option<&'static str> {
+        self.exhausted.or_else(|| {
+            if self.size_limits.max_arena_bytes != usize::MAX
+                && self.store.arena_bytes() > self.size_limits.max_arena_bytes
+            {
+                return Some("evaluation arena byte limit exceeded");
+            }
+            self.cancellation
+                .as_ref()
+                .is_some_and(crate::CancelToken::is_cancelled)
+                .then_some("evaluation cancelled")
+        })
+    }
+
+    pub(crate) fn stop(&mut self, message: &'static str) -> Arc<Bottom> {
+        Bottom::eval(*self.exhausted.get_or_insert(message)).arc()
+    }
+
+    pub(crate) fn check_host_limits(&self) -> Result<(), Arc<Bottom>> {
+        if let Some(reason) = self.stop_reason() {
+            return Err(Bottom::eval(reason).arc());
         }
         Ok(())
+    }
+
+    pub(crate) fn check_string_size(&mut self, n: usize) -> Result<(), Arc<Bottom>> {
+        if n > self.size_limits.max_string_bytes {
+            return Err(self.stop("string byte limit exceeded"));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn check_list_size(&mut self, n: usize) -> Result<(), Arc<Bottom>> {
+        if n > self.size_limits.max_list_len {
+            return Err(self.stop("list length limit exceeded"));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn check_struct_size(&mut self, n: usize) -> Result<(), Arc<Bottom>> {
+        if n > self.size_limits.max_struct_fields {
+            return Err(self.stop("struct field limit exceeded"));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn check_scalar_size(&mut self, val: &Value) -> Result<(), Arc<Bottom>> {
+        match val {
+            Value::Str(s) => self.check_string_size(s.len()),
+            Value::Bytes(b) => self.check_string_size(b.len()),
+            _ => Ok(()),
+        }
     }
 
     /// Counts a step; returns an error once the budget is exhausted.
     pub(crate) fn step(&mut self) -> Result<(), Arc<Bottom>> {
-        self.check_cancellation()?;
-        self.steps += 1;
-        if self.steps > self.limits.max_steps
+        self.check_host_limits()?;
+        if self.steps >= self.limits.max_steps
             || self.store.vertices.len() > self.limits.max_vertices
         {
-            self.exhausted = true;
+            return Err(self.stop("evaluation step budget exhausted"));
         }
-        if self.exhausted {
-            return Err(Bottom::eval("evaluation step budget exhausted").arc());
-        }
+        self.steps += 1;
         Ok(())
     }
 
     pub(crate) fn enter(&mut self) -> Result<(), Arc<Bottom>> {
-        self.depth += 1;
-        if self.depth > self.limits.max_depth {
-            self.depth -= 1;
-            return Err(Bottom::eval("evaluation depth budget exhausted").arc());
+        self.check_host_limits()?;
+        if self.depth >= self.limits.max_depth {
+            return Err(self.stop("evaluation depth budget exhausted"));
         }
+        self.depth += 1;
         Ok(())
     }
 

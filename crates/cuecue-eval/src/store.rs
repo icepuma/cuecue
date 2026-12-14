@@ -681,6 +681,15 @@ pub(crate) struct Store {
 pub(crate) const INDEX_THRESHOLD: usize = 8;
 
 impl Store {
+    /// Reserved storage of the two contiguous evaluation arenas. Values
+    /// allocated separately by a vertex are outside these buffers.
+    pub(crate) fn arena_bytes(&self) -> usize {
+        self.vertices
+            .capacity()
+            .saturating_mul(size_of::<Vertex>())
+            .saturating_add(self.envs.capacity().saturating_mul(size_of::<Env>()))
+    }
+
     pub(crate) fn zero_value(&mut self) -> VertexId {
         if let Some(id) = self.zero {
             return id;

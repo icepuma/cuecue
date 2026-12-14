@@ -225,6 +225,9 @@ impl Engine {
         }
         let known = src.fields_known;
         self.meet(field, value.clone(), self.prog.pos(*y), to.close.def.id);
+        if self.stop_reason().is_some() {
+            return false;
+        }
         let fresh = self.store.vm(field);
         fresh.fields_known = known;
         fresh.status = Status::Final;

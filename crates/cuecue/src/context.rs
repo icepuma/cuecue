@@ -269,6 +269,24 @@ impl Context {
         self.rt.set_limits(limits);
     }
 
+    /// Limit the sizes of individual strings, bytes, lists and structs during
+    /// evaluation. A limit violation stops the current context. Use [`Self::fresh`]
+    /// to start a new job with the same limits.
+    pub fn set_size_limits(&mut self, limits: crate::SizeLimits) {
+        self.rt.set_size_limits(limits);
+    }
+
+    /// Reserved capacity of the vertex and environment arenas in bytes.
+    /// This excludes source files, compiled expressions and separate payloads.
+    pub fn arena_bytes(&self) -> usize {
+        self.rt.arena_bytes()
+    }
+
+    /// The current host stop reason, independent of CUE evaluation errors.
+    pub fn stop_reason(&self) -> Option<&'static str> {
+        self.rt.stop_reason()
+    }
+
     /// Runs `f` on the arguments of builtin call `call` with a context over the evaluator
     /// running it: how a host builtin package (registered with [`Context::with_registry`])
     /// inspects its arguments with this API, as Go's builtins work on `cue.Value`s. The values

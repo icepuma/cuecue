@@ -1467,7 +1467,7 @@ impl Engine {
             .copying
             .last()
             .is_some_and(|&a| self.store.v(a).in_temp);
-        let waits = self.waits.get();
+        let waits = self.waits;
         let resolved = self.parked(ctx, |s| {
             let result = s.resolve_ref(e, env, Some(target));
             // Bare value aliases and self references have no label lookup.
@@ -1519,7 +1519,7 @@ impl Engine {
                 // even if the lookup itself did not suspend (issue 2052).
                 let failed = (b.code == ErrCode::Incomplete
                     || b.deferred.as_ref().is_some_and(|d| d.disjunction.is_some()))
-                    && self.waits.get() == waits
+                    && self.waits == waits
                     && ctx.queue.is_empty()
                     && ctx.comps.is_empty()
                     && ctx.released.is_empty();
@@ -1530,7 +1530,7 @@ impl Engine {
 
     /// Evaluates `e` and unifies the result in (Go's `handleExpr`).
     pub(crate) fn eval_task(&mut self, ctx: &mut NodeCtx, e: ExprId, env: EnvId, close: CloseCtx) {
-        let waits = self.waits.get();
+        let waits = self.waits;
         let outer = std::mem::replace(&mut self.cycle_refs, close.cycle_refs());
         let first_wait = ctx.operand_waits.len();
         let first_read = self.blocked_reads.len();
@@ -1587,7 +1587,7 @@ impl Engine {
             };
             // A cached dependency can still wake this task. A disjunction
             // can only inherit a wait registered on its own scheduler.
-            let failed = self.waits.get() == waits
+            let failed = self.waits == waits
                 && (self.blocked_reads.len() == first_read
                     || self.store.v(ctx.v).is_disjunct
                     || !ctx.disjunctions.is_empty());

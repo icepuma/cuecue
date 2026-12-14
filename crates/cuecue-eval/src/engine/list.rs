@@ -21,8 +21,16 @@ impl Engine {
         let v = ctx.v;
         let env2 = self.new_env(Some(env), v);
         // Elements first, so an incomplete comprehension defers the whole literal.
-        let mut items: Vec<Conjunct> = Vec::with_capacity(elems.len());
+        let mut items: Vec<Conjunct> =
+            Vec::with_capacity(elems.len().min(self.size_limits.max_list_len));
         for el in &elems {
+            // A comprehension can yield no elements, even at the limit.
+            if !matches!(el, ListElem::Comprehension(_))
+                && let Err(b) = self.check_list_size(items.len() + 1)
+            {
+                self.add_err(v, b);
+                return;
+            }
             match el {
                 ListElem::Vertex(w) => items.push(Conjunct {
                     expr: ConjExpr::value(crate::value::Value::Vertex(*w)),
@@ -34,8 +42,15 @@ impl Engine {
                     env: env2,
                     close,
                 }),
-                ListElem::Comprehension(c) => match self.parked(ctx, |s| s.yield_envs(c, env2)) {
+                ListElem::Comprehension(c) => match self
+                    .parked(ctx, |s| s.yield_envs(c, env2, Some(items.len())))
+                {
                     Ok((body, envs)) => {
+                        if let Err(b) = self.check_list_size(items.len().saturating_add(envs.len()))
+                        {
+                            self.add_err(v, b);
+                            return;
+                        }
                         for en in envs {
                             items.push(Conjunct {
                                 expr: ConjExpr::Expr(body),
@@ -115,6 +130,10 @@ impl Engine {
         closed: bool,
         computed: bool,
     ) -> bool {
+        if let Err(b) = self.check_list_size(n as usize) {
+            self.add_err(v, b);
+            return false;
+        }
         let ex = self.store.vm(v).extra();
         let max = ex.max_list_len;
         if (n < max && closed) || (n > max && ex.list_len.is_some()) {

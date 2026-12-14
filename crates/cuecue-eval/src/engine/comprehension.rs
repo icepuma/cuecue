@@ -47,13 +47,13 @@ impl Engine {
             // Completed tasks no longer own pending arcs.
             for (p, ..) in comps {
                 let outer = self.unblocking.replace(Unblock { v: ctx.v, freeze });
-                let hits = self.pending_hits.get();
+                let hits = self.pending_hits;
                 let n = ctx.pending.len();
                 self.run_pending(ctx, p);
                 self.unblocking = outer;
                 if freeze
                     && ctx.pending.len() > n
-                    && self.pending_hits.get() != hits
+                    && self.pending_hits != hits
                     && let Some((Pending::Comp { comp, .. }, b, _)) = ctx.pending.pop()
                 {
                     self.comp_done(ctx.v, comp.body);
@@ -297,11 +297,11 @@ impl Engine {
 
     /// Whether arc `label` of `p` is one a comprehension still waiting declares, while
     /// another one is forced: a pending arc whose parent task is blocked.
-    pub(crate) fn declared_now(&self, p: VertexId, label: Label) -> bool {
+    pub(crate) fn declared_now(&mut self, p: VertexId, label: Label) -> bool {
         let hit =
             (self.unblocking.as_ref()).is_some_and(|u| self.pending_producer(u.v, p, label, None));
         if hit {
-            self.pending_hits.set(self.pending_hits.get() + 1);
+            self.pending_hits += 1;
         }
         hit
     }
@@ -410,7 +410,7 @@ impl Engine {
             self.comp_done(ctx.v, comp.body);
             return;
         }
-        self.wait_target.set(None);
+        self.wait_target = None;
         // Go unblockTasks records the task that forced the field set.
         let at = self
             .unblocking
@@ -420,9 +420,9 @@ impl Engine {
         let outer = self.running_comp.replace((ctx.v, at, comp.body));
         // A guard reading its own value can start a pending disjunction.
         let r = if ctx.disjunctions.is_empty() && ctx.comps.is_empty() && ctx.queue.is_empty() {
-            self.with_reader(ctx.v, |s| s.yield_envs(comp, env))
+            self.with_reader(ctx.v, |s| s.yield_envs(comp, env, None))
         } else {
-            self.parked(ctx, |s| s.yield_envs(comp, env))
+            self.parked(ctx, |s| s.yield_envs(comp, env, None))
         };
         self.running_comp = outer;
         if ctx.alternatives_evaluated {
@@ -493,11 +493,16 @@ impl Engine {
         &mut self,
         comp: &Comprehension,
         env: EnvId,
+        list_prefix: Option<usize>,
     ) -> EvalResult<(ExprId, Vec<EnvId>)> {
         let mut envs = vec![env];
-        for cl in &comp.clauses {
+        for (index, cl) in comp.clauses.iter().enumerate() {
+            // Intermediate clauses can be filtered later. Only the last
+            // clause emits elements into the destination list.
+            let prefix = list_prefix.filter(|_| index + 1 == comp.clauses.len());
             let mut next = Vec::new();
             for e in envs {
+                self.check_host_limits()?;
                 match cl {
                     Clause::If(cond, pos) => {
                         let v = self.eval_scalar(*cond, e);
@@ -579,6 +584,12 @@ impl Engine {
                             return Err(b.arc());
                         }
                         for (l, a) in items {
+                            self.check_host_limits()?;
+                            if let Some(len) = prefix {
+                                self.check_list_size(
+                                    len.saturating_add(next.len()).saturating_add(1),
+                                )?;
+                            }
                             self.stat_escape(a);
                             let b = self.binding_vertex();
                             if let Some(k) = key {
@@ -594,6 +605,9 @@ impl Engine {
                             next.push(self.new_env(Some(e), b));
                         }
                     }
+                }
+                if let Some(len) = prefix {
+                    self.check_list_size(len.saturating_add(next.len()))?;
                 }
             }
             envs = next;

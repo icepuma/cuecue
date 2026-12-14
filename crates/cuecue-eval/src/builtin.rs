@@ -601,6 +601,22 @@ impl fmt::Debug for Call<'_> {
 }
 
 impl Call<'_> {
+    /// Check cancellation and the host's list limit before allocating elements.
+    pub fn check_list_size(&mut self, len: usize) -> Result<(), CallError> {
+        self.eng
+            .check_host_limits()
+            .and_then(|()| self.eng.check_list_size(len))
+            .map_err(|err| CallError::from_bottom(&err))
+    }
+
+    /// Check cancellation and the host's byte limit before allocating a string.
+    pub fn check_string_size(&mut self, bytes: usize) -> Result<(), CallError> {
+        self.eng
+            .check_host_limits()
+            .and_then(|()| self.eng.check_string_size(bytes))
+            .map_err(|err| CallError::from_bottom(&err))
+    }
+
     /// Number of arguments.
     pub fn len(&self) -> usize {
         self.args.len()

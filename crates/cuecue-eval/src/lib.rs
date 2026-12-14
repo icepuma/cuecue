@@ -39,7 +39,7 @@ mod value;
 
 pub use compile::{CompileError, Injection, SourceFile};
 pub use cuecue_num::Int;
-pub use engine::{Engine, FieldReads, Limits, grow_stack};
+pub use engine::{Engine, FieldReads, Limits, SizeLimits, grow_stack};
 pub use error::{Bottom, ErrCode, sanitize};
 pub use export::{ExportError, Exported};
 pub use inspect::trim::{Conjunct, ConjunctInfo, Src, SrcKind, ValueSource};

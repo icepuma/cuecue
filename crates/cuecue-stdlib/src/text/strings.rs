@@ -319,23 +319,6 @@ pub fn replace<'a>(s: &'a str, old: &str, new: &str, n: i64) -> Cow<'a, str> {
         return Cow::Borrowed(s);
     }
     let limit = usize::try_from(n).unwrap_or(usize::MAX);
-    if old.is_empty() {
-        let mut out = String::with_capacity(s.len() + new.len() * (s.len() + 1));
-        let mut done = 0;
-        for (i, c) in s.char_indices() {
-            if done == limit {
-                out.push_str(&s[i..]);
-                return Cow::Owned(out);
-            }
-            out.push_str(new);
-            out.push(c);
-            done += 1;
-        }
-        if done < limit {
-            out.push_str(new);
-        }
-        return Cow::Owned(out);
-    }
     if !s.contains(old) {
         return Cow::Borrowed(s);
     }
@@ -362,6 +345,9 @@ mod tests {
         assert_eq!(replace("ab", "", "-", -1), "-a-b-");
         assert_eq!(replace("ab", "", "-", 2), "-a-b");
         assert_eq!(replace("", "", "-", -1), "-");
+        assert_eq!(replace("é🌳", "", "-", -1), "-é-🌳-");
+        assert_eq!(replace("é🌳", "", "-", 0), "é🌳");
+        assert_eq!(replace("é🌳", "", "-", 2), "-é-🌳");
     }
 
     #[test]

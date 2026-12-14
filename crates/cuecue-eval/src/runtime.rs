@@ -62,6 +62,7 @@ impl Runtime {
     pub fn fresh(&self) -> Self {
         let mut engine = Engine::new(Arc::clone(&self.eng.registry));
         engine.limits = self.eng.limits;
+        engine.size_limits = self.eng.size_limits;
         engine.sort_fields = self.eng.sort_fields;
         Self::from_engine(engine)
     }
@@ -78,6 +79,21 @@ impl Runtime {
     /// none; a host evaluating untrusted input opts in.
     pub fn set_limits(&mut self, limits: crate::Limits) {
         self.eng.limits = limits;
+    }
+
+    /// Reserved bytes counted against [`crate::SizeLimits::max_arena_bytes`].
+    pub fn arena_bytes(&self) -> usize {
+        self.eng.store.arena_bytes()
+    }
+
+    /// Set arena and value size limits for subsequent evaluation.
+    pub fn set_size_limits(&mut self, limits: crate::SizeLimits) {
+        self.eng.size_limits = limits;
+    }
+
+    /// The first exhausted budget or a cancellation request, if any.
+    pub fn stop_reason(&self) -> Option<&'static str> {
+        self.eng.stop_reason()
     }
 
     /// A runtime over an engine in use (a builtin call's, see `Call::with_runtime`).

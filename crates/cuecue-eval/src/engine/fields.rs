@@ -132,11 +132,37 @@ impl Engine {
         c: Conjunct,
         group: crate::store::GroupId,
         pos: Pos,
-    ) -> VertexId {
+    ) {
+        // A lookup or an inactive comprehension can reserve an arc without
+        // declaring it. Count the label when its first declaration arrives.
+        if self.stop_reason().is_some() {
+            return;
+        }
+        let arcs = &self.store.v(v).arcs;
+        if arcs.len() >= self.size_limits.max_struct_fields
+            && label.as_index().is_none()
+            && at != ArcType::NotPresent
+            && self
+                .store
+                .arc(v, label)
+                .is_none_or(|a| self.store.v(a).arc_type == ArcType::NotPresent)
+        {
+            let count = arcs
+                .iter()
+                .filter(|&&a| {
+                    let x = self.store.v(a);
+                    x.arc_type != ArcType::NotPresent && x.label.as_index().is_none()
+                })
+                .count();
+            if let Err(b) = self.check_struct_size(count + 1) {
+                self.add_err(v, b);
+                return;
+            }
+        }
         let a = self.field_arc(v, label);
         // A finalized arc has no node context to accept another conjunct.
         if self.store.v(a).status == Status::Final {
-            return a;
+            return;
         }
         let late = self
             .frozen_fields
@@ -182,14 +208,13 @@ impl Engine {
             .at(at);
             self.add_err(v, b.arc());
             self.store.vm(a).arc_type = ArcType::NotPresent;
-            return a;
+            return;
         }
         let ax = self.store.vm(a);
         ax.arc_type = ax.arc_type.unify(at);
         if !group.is_none() {
             self.declare_label(v, group, label);
         }
-        a
     }
 
     /// Reopen the receiver, never the value it published. The original
@@ -368,6 +393,9 @@ impl Engine {
         self.ensure_groups(v, close.group);
         let close = ctx.note_embedding(self, close);
         for idx in 0..n {
+            if self.stop_reason().is_some() {
+                return;
+            }
             self.note_let_arcs(env2, sid, idx, close.via);
             let decl = self.prog.strukt(sid).decls[idx].clone();
             match decl {

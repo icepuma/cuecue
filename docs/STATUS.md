@@ -346,7 +346,10 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       loading a dependency from an offline module cache.
 - [x] Read typed field and declaration attributes with argument order,
       key lookup, flags and integer conversion.
-- [ ] Add byte and collection budgets and a frozen value API for hosts.
+- [x] Add optional limits on arena storage, string and byte lengths, list
+      lengths and field counts. Test cached and imported values too.
+- [x] Share a frozen graph between concurrent readers. Test independent
+      constraints in three workers after the original context is dropped.
 - [ ] Check typed diagnostic notes and suggestions separately from exact
       CUE message text.
 

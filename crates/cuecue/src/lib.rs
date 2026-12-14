@@ -39,6 +39,7 @@ mod decode;
 mod encode;
 mod error;
 pub mod flow;
+mod frozen;
 mod head;
 mod inspect;
 mod interpret;
@@ -62,8 +63,8 @@ pub use cuecue_eval::builtin;
 pub use cuecue_eval::builtin::Registry;
 pub use cuecue_eval::{
     Attr, CancelToken, Clause, Conjunct, Constraint, Decl, Elem, Exported, Expr, Hoisted, Int,
-    Kind, Limits, Literal, Num, NumKind, Op, Reference, Selector, SrcKind, Stats, SubsumeOptions,
-    ValidateOptions,
+    Kind, Limits, Literal, Num, NumKind, Op, Reference, Selector, SizeLimits, SrcKind, Stats,
+    SubsumeOptions, ValidateOptions,
 };
 #[cfg(feature = "registry")]
 pub use cuecue_load::RegistryResolver;
@@ -79,6 +80,7 @@ pub use debug::DebugFlags;
 #[cfg(feature = "serde")]
 pub use encode::EncodeOptions;
 pub use error::{Diagnostic, Error, SubsumeError};
+pub use frozen::FrozenValue;
 pub use inspect::{ConjunctInfo, Disjunction, Field, FieldEntry, FieldOption, PatternField, Src};
 pub use interpret::{Converted, Interpreter, Schema, detect};
 pub use path::{Path, parse_path};

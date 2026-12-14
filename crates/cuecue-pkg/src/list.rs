@@ -105,6 +105,7 @@ fn repeat(c: &mut Call<'_>) -> R {
         )));
     }
     let n = usize::try_from(n).unwrap_or(0);
+    c.check_list_size(l.len().saturating_mul(n))?;
     let out = (0..n).flat_map(|_| l.iter().cloned()).collect();
     Ok(c.make_list(out))
 }
@@ -125,7 +126,9 @@ fn list_of(c: &mut Call<'_>, v: &Val) -> Result<Vec<Val>, CallError> {
 fn concat(c: &mut Call<'_>) -> R {
     let mut out = Vec::new();
     for e in c.list(0)? {
-        out.extend(list_of(c, &e)?);
+        let items = list_of(c, &e)?;
+        c.check_list_size(out.len().saturating_add(items.len()))?;
+        out.extend(items);
     }
     Ok(c.make_list(out))
 }
@@ -135,8 +138,9 @@ fn flatten_n(c: &mut Call<'_>) -> R {
         for e in list_of(c, v)? {
             let e = c.default_value(e);
             if depth != 0 && c.kind_of(&e) == Kind::LIST {
-                go(c, &e, depth - 1, out)?;
+                go(c, &e, depth.saturating_sub(1), out)?;
             } else {
+                c.check_list_size(out.len() + 1)?;
                 out.push(e);
             }
         }
@@ -291,6 +295,8 @@ fn range(c: &mut Call<'_>) -> R {
         if (!neg && o != Ordering::Less) || (neg && o != Ordering::Greater) {
             break;
         }
+        // Decimal addition can round. Check each element as it is generated.
+        c.check_list_size(out.len() + 1)?;
         let next = cur.add(&step).map_err(|e| CallError::new(e.to_string()))?;
         if next.compare(&cur) == Ordering::Equal {
             return Err(CallError::new(format!(

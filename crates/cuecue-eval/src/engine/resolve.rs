@@ -564,7 +564,7 @@ impl Engine {
                 {
                     // The guard owns this wait. It retries in the same
                     // scheduler, without invalidating the enclosing vertex.
-                    self.waits.set(self.waits.get() + 1);
+                    self.waits += 1;
                     return Err(Bottom::new(ErrCode::Cycle, self.missing_field(p, label))
                         .at(pos)
                         .primary()
@@ -829,11 +829,11 @@ impl Engine {
     /// (Go's `ArcPending` arc, reported by `reportFieldIndexError` with the cycle's code.)
     fn not_yet(&mut self, p: VertexId, label: Label, pos: Pos) -> std::sync::Arc<Bottom> {
         self.blocked_reads.push((p, Some(label)));
-        self.waits.set(self.waits.get() + 1);
+        self.waits += 1;
         // A ready producer can still answer the lookup. Only a field
         // waiting on a running task forms a blocked dependency.
         if !self.has_ready_producer(p, label) {
-            self.wait_target.set(Some(p));
+            self.wait_target = Some(p);
         }
         Bottom::new(ErrCode::Cycle, self.missing_field(p, label))
             .at(pos)

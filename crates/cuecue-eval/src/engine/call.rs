@@ -456,7 +456,7 @@ impl Engine {
         };
         let result = func.imp.call(&mut call);
         self.builtin_source = outer;
-        if let Err(stop) = self.check_cancellation() {
+        if let Err(stop) = self.check_host_limits() {
             return Value::Bottom(stop);
         }
         match result {

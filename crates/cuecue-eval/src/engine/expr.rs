@@ -1,5 +1,6 @@
 //! Evaluating expressions to values (operands of operators, calls, conditions).
 
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use crate::engine::Engine;
@@ -241,6 +242,9 @@ impl Engine {
                 self.slice(x, lo, hi, env, pos)
             }
         };
+        if let Err(b) = self.check_scalar_size(&v) {
+            return Value::Bottom(b);
+        }
         match v {
             // Keep an explicit primary location, including a value with no
             // source. Go's wrapCycleError also leaves structural cycles alone.
@@ -866,7 +870,7 @@ impl Engine {
                 if !held {
                     self.store.vm(reader).extra().scalar_waits.push(w);
                 }
-                self.waits.set(self.waits.get() + 1);
+                self.waits += 1;
                 return Value::bottom(Bottom::new(crate::error::ErrCode::Cycle, IN_PROGRESS));
             }
             if let Some(&(dv, _)) = self.disjunct_of.get(&w).and_then(|ds| ds.last())
@@ -968,7 +972,7 @@ impl Engine {
                 return Value::Vertex(w);
             }
             self.blocked_reads.push((w, None));
-            self.waits.set(self.waits.get() + 1);
+            self.waits += 1;
             return Value::bottom(Bottom::new(crate::error::ErrCode::Cycle, IN_PROGRESS));
         }
         self.current_value(w)
@@ -1138,6 +1142,14 @@ impl Engine {
         let is_list = x.is_list;
         let open = x.extra.as_ref().is_none_or(|e| e.list_len.is_none());
         let arcs = self.data_arcs(w);
+        let size = if is_list {
+            self.check_list_size(arcs.len())
+        } else {
+            self.check_struct_size(arcs.len())
+        };
+        if let Err(b) = size {
+            return Value::Bottom(b);
+        }
         if is_list {
             let elems = arcs.into_iter().map(|(_, a)| self.data_all(a)).collect();
             return self.make_list(elems, open);
@@ -1155,7 +1167,9 @@ impl Engine {
         }
         for (l, e) in elems {
             let a = self.store.push_arc(x, l);
-            self.fill_value(a, e);
+            if let Err(b) = self.fill_value(a, e) {
+                return Value::Bottom(b);
+            }
         }
         self.store.vm(x).status = Status::Expanded;
         Value::Vertex(x)
@@ -1163,6 +1177,9 @@ impl Engine {
 
     /// Builds a finished list value.
     pub(crate) fn make_list(&mut self, elems: Vec<Value>, open: bool) -> Value {
+        if let Err(b) = self.check_list_size(elems.len()) {
+            return Value::Bottom(b);
+        }
         let v = self.store.new_vertex(Label::index(0), None);
         {
             let x = self.store.vm(v);
@@ -1179,7 +1196,9 @@ impl Engine {
             let a = self
                 .store
                 .push_arc(v, Label::index(u32::try_from(i).unwrap_or(u32::MAX)));
-            self.fill_value(a, e);
+            if let Err(b) = self.fill_value(a, e) {
+                return Value::Bottom(b);
+            }
         }
         self.store.vm(v).status = Status::Expanded;
         Value::Vertex(v)
@@ -1198,15 +1217,24 @@ impl Engine {
             let l = Label::string(&mut self.int, &k);
             let a = match self.store.arc(v, l) {
                 Some(a) => a,
-                None => self.store.push_arc(v, l),
+                None => {
+                    if let Err(b) = self.check_struct_size(self.store.v(v).arcs.len() + 1) {
+                        return Value::Bottom(b);
+                    }
+                    self.store.push_arc(v, l)
+                }
             };
-            self.fill_value(a, e);
+            if let Err(b) = self.fill_value(a, e) {
+                return Value::Bottom(b);
+            }
         }
         self.store.vm(v).status = Status::Expanded;
         Value::Vertex(v)
     }
 
-    fn fill_value(&mut self, a: VertexId, e: Value) {
+    fn fill_value(&mut self, a: VertexId, e: Value) -> Result<(), Arc<Bottom>> {
+        self.check_host_limits()?;
+        self.check_scalar_size(&e)?;
         let env = self.root_env();
         let x = self.store.vm(a);
         x.arc_type = ArcType::Member;
@@ -1215,6 +1243,7 @@ impl Engine {
             env,
             close: CloseCtx::default(),
         });
+        Ok(())
     }
 
     /// A disjunction value without defaults.
@@ -1454,14 +1483,14 @@ impl Engine {
         };
         let value = self.concrete(value);
         let want = Kind::STRING | Kind::NUMBER | Kind::BYTES | Kind::BOOL;
-        let mut out = Vec::new();
         if site.is_none() {
             return Value::Bottom(user(String::new()));
         }
         if let Value::Bottom(b) = value {
             return Value::Bottom(combine(b, user(String::new())));
         }
-        if !append_scalar(&mut out, &value, false) {
+        let out = scalar_text(&value, false);
+        if out.is_none() {
             let kind = self.kind_of(&value);
             if !kind.overlaps(want) {
                 let err = Bottom::eval(format!(
@@ -1479,7 +1508,9 @@ impl Engine {
                 return Value::Bottom(combine(err.arc(), user(String::new())));
             }
         }
-        Value::Bottom(user(String::from_utf8_lossy(&out).into_owned()))
+        Value::Bottom(user(
+            String::from_utf8_lossy(&out.unwrap_or_default()).into_owned(),
+        ))
     }
 
     fn error_argument(
@@ -1496,9 +1527,8 @@ impl Engine {
         } else {
             (v, None)
         };
-        let mut scalar = Vec::new();
-        if append_scalar(&mut scalar, &c, false) {
-            return MessageArg::Scalar(scalar);
+        if let Some(scalar) = scalar_text(&c, false) {
+            return MessageArg::Scalar(scalar.into_owned());
         }
         match c {
             Value::Bottom(_) => {
@@ -1563,6 +1593,11 @@ impl Engine {
         // not converted: only their own evaluation errors are added.
         let mut err: Option<Arc<Bottom>> = None;
         for (i, p) in parts.iter().enumerate() {
+            if error_site.is_none()
+                && let Err(b) = self.check_string_size(out.len().saturating_add(p.len()))
+            {
+                return Value::Bottom(b);
+            }
             out.extend_from_slice(p.as_bytes());
             let Some(&x) = exprs.get(i) else { break };
             // An inline unification is kept as its vertex, whose value is reported where it
@@ -1593,14 +1628,19 @@ impl Engine {
             if err.is_some() && !matches!(c, Value::Bottom(_)) {
                 continue;
             }
-            if append_scalar(&mut out, &c, bytes) {
+            let text = if matches!(c, Value::Null) {
+                Some(Cow::Borrowed(b"null".as_slice()))
+            } else {
+                scalar_text(&c, bytes)
+            };
+            if let Some(text) = text {
+                if let Err(b) = self.check_string_size(out.len().saturating_add(text.len())) {
+                    return Value::Bottom(b);
+                }
+                out.extend_from_slice(&text);
                 continue;
             }
             let b = match c {
-                Value::Null => {
-                    out.extend_from_slice(b"null");
-                    continue;
-                }
                 Value::Bottom(b) if inline.is_some() && b.pos.is_empty() => {
                     (*b).clone().at(self.prog.pos(x)).arc()
                 }
@@ -1679,16 +1719,19 @@ impl Engine {
 
 /// Go's `ToString` accepts four scalar kinds. Byte interpolation also
 /// preserves byte sequences that are invalid in strings.
-fn append_scalar(out: &mut Vec<u8>, value: &Value, bytes: bool) -> bool {
-    match value {
-        Value::Str(s) => out.extend_from_slice(s.as_bytes()),
-        Value::Bytes(b) if bytes => out.extend_from_slice(b),
-        Value::Bytes(b) => push_valid_utf8(out, b),
-        Value::Num(n) => out.extend_from_slice(n.to_json().as_bytes()),
-        Value::Bool(b) => out.extend_from_slice(if *b { b"true" } else { b"false" }),
-        _ => return false,
-    }
-    true
+fn scalar_text(value: &Value, bytes: bool) -> Option<Cow<'_, [u8]>> {
+    Some(match value {
+        Value::Str(s) => Cow::Borrowed(s.as_bytes()),
+        Value::Bytes(b) if bytes || std::str::from_utf8(b).is_ok() => Cow::Borrowed(b),
+        Value::Bytes(b) => {
+            let mut out = Vec::new();
+            push_valid_utf8(&mut out, b);
+            Cow::Owned(out)
+        }
+        Value::Num(n) => Cow::Owned(n.to_json().into_bytes()),
+        Value::Bool(b) => Cow::Borrowed(if *b { b"true" } else { b"false" }),
+        _ => return None,
+    })
 }
 
 /// Appends `b` with every run of invalid UTF-8 replaced by one U+FFFD (Go's

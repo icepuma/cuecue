@@ -59,6 +59,11 @@ impl Engine {
         def: u32,
         typed: &mut dyn FnMut(&mut Engine),
     ) {
+        // Direct host conjuncts and reused scalar fields can bypass expression evaluation.
+        if let Err(b) = self.check_scalar_size(&val) {
+            self.add_err(v, b);
+            return;
+        }
         match val {
             Value::Top => {}
             Value::Bottom(b) => {

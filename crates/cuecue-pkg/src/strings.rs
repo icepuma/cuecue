@@ -30,15 +30,24 @@ pub fn package() -> Package {
             Ok(Val::bytes(s::byte_slice(&b, i, j).map_err(std)?))
         })
         .func("Runes", &[S], Kind::LIST, |c| {
-            let v = s::runes(&c.string(0)?)
-                .into_iter()
+            let text = c.string(0)?;
+            c.check_list_size(text.chars().count())?;
+            let v = text
+                .chars()
                 .map(|r| Val::int(i64::from(u32::from(r))))
                 .collect();
             Ok(c.make_list(v))
         })
         .func("Repeat", &[S, I], S, |c| {
             let x = c.string(0)?;
-            Ok(Val::string(s::repeat(&x, c.int(1)?).map_err(std)?))
+            let count = c.int(1)?;
+            if (0..=s::MAX_REPEAT_COUNT).contains(&count) {
+                c.check_string_size(
+                    x.len()
+                        .saturating_mul(usize::try_from(count).unwrap_or(usize::MAX)),
+                )?;
+            }
+            Ok(Val::string(s::repeat(&x, count).map_err(std)?))
         })
         .validator("MinRunes", &[S, I], |c| {
             let x = c.string(0)?;
@@ -87,26 +96,13 @@ pub fn package() -> Package {
             let (a, b) = str2(c)?;
             Ok(Val::int(s::last_index_any(&a, &b)))
         })
-        .func("SplitN", &[S, S, I], Kind::LIST, |c| {
-            let (a, b) = str2(c)?;
-            let n = c.int(2)?;
-            Ok(string_list(c, &s::split_n(&a, &b, n)))
-        })
-        .func("SplitAfterN", &[S, S, I], Kind::LIST, |c| {
-            let (a, b) = str2(c)?;
-            let n = c.int(2)?;
-            Ok(string_list(c, &s::split_after_n(&a, &b, n)))
-        })
-        .func("Split", &[S, S], Kind::LIST, |c| {
-            let (a, b) = str2(c)?;
-            Ok(string_list(c, &s::split(&a, &b)))
-        })
-        .func("SplitAfter", &[S, S], Kind::LIST, |c| {
-            let (a, b) = str2(c)?;
-            Ok(string_list(c, &s::split_after(&a, &b)))
-        })
+        .func("SplitN", &[S, S, I], Kind::LIST, |c| split(c, false))
+        .func("SplitAfterN", &[S, S, I], Kind::LIST, |c| split(c, true))
+        .func("Split", &[S, S], Kind::LIST, |c| split(c, false))
+        .func("SplitAfter", &[S, S], Kind::LIST, |c| split(c, true))
         .func("Fields", &[S], Kind::LIST, |c| {
             let a = c.string(0)?;
+            c.check_list_size(a.split_whitespace().count())?;
             Ok(string_list(c, &s::fields(&a)))
         })
         .func("Join", &[Kind::LIST, S], S, join)
@@ -150,6 +146,12 @@ pub fn package() -> Package {
         .func("Replace", &[S, S, S, I], S, |c| {
             let (a, b) = str2(c)?;
             let (new, n) = (c.string(2)?, c.int(3)?);
+            if new.len() > b.len() && n != 0 {
+                let limit = usize::try_from(n).unwrap_or(usize::MAX);
+                let matches = a.matches(&b).take(limit).count();
+                let extra = (new.len() - b.len()).saturating_mul(matches);
+                c.check_string_size(a.len().saturating_add(extra))?;
+            }
             Ok(Val::string(s::replace(&a, &b, &new, n)))
         })
         .func("Index", &[S, S], I, |c| {
@@ -158,8 +160,29 @@ pub fn package() -> Package {
         })
 }
 
+fn split(c: &mut Call<'_>, keep_sep: bool) -> R {
+    let (text, sep) = str2(c)?;
+    let n = if c.len() == 3 { c.int(2)? } else { -1 };
+    let limit = usize::try_from(n).unwrap_or(usize::MAX);
+    let len = if sep.is_empty() {
+        text.chars().count().min(limit)
+    } else {
+        text.split(&sep).take(limit).count()
+    };
+    c.check_list_size(len)?;
+    let items = if keep_sep {
+        s::split_after_n(&text, &sep, n)
+    } else {
+        s::split_n(&text, &sep, n)
+    };
+    Ok(string_list(c, &items))
+}
+
 fn join(c: &mut Call<'_>) -> R {
     let l = string_args(c, 0)?;
     let sep = c.string(1)?;
+    let separators = sep.len().saturating_mul(l.len().saturating_sub(1));
+    let bytes = l.iter().fold(separators, |n, s| n.saturating_add(s.len()));
+    c.check_string_size(bytes)?;
     Ok(Val::string(s::join(&l, &sep)))
 }

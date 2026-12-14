@@ -180,6 +180,54 @@ impl Engine {
         }
     }
 
+    // A cached or imported value can already be final before the host sets
+    // limits. Check it when it is visited, without forcing any other fields.
+    pub(crate) fn check_finalized_size(&mut self, w: VertexId) -> Result<(), Arc<Bottom>> {
+        self.check_host_limits()?;
+        let node = self.store.v(w);
+        // A list can also have definitions and hidden fields. Apply each
+        // limit to its own labels, just as when adding declarations.
+        if node.is_list && node.arcs.len() > self.size_limits.max_list_len {
+            let count = node
+                .arcs
+                .iter()
+                .filter(|&&id| {
+                    let arc = self.store.v(id);
+                    arc.label.as_index().is_some() && arc.arc_type == ArcType::Member
+                })
+                .count();
+            self.check_list_size(count)?;
+        }
+        let node = self.store.v(w);
+        if node.arcs.len() > self.size_limits.max_struct_fields {
+            let count = node
+                .arcs
+                .iter()
+                .filter(|&&id| {
+                    let arc = self.store.v(id);
+                    arc.label.as_index().is_none() && arc.arc_type != ArcType::NotPresent
+                })
+                .count();
+            self.check_struct_size(count)?;
+        }
+        match &self.store.v(w).scalar {
+            Some(Value::Str(s)) => self.check_string_size(s.len()),
+            Some(Value::Bytes(b)) => self.check_string_size(b.len()),
+            _ => Ok(()),
+        }
+    }
+
+    /// A host stop applies to the whole job. A CUE disjunction or `try`
+    /// cannot recover from cancellation or a depleted budget.
+    pub(crate) fn stopped_export(&self, v: VertexId) -> Option<Vec<ExportError>> {
+        let reason = self.stop_reason()?;
+        Some(vec![ExportError {
+            path: self.path_of(v),
+            err: Bottom::eval(reason).arc(),
+            made: true,
+        }])
+    }
+
     /// Exports `v` as compact JSON, or returns every error found.
     pub fn export_json(&mut self, v: VertexId) -> Result<String, Vec<ExportError>> {
         self.export_json_data(v).map(|x| x.to_json())
@@ -188,6 +236,9 @@ impl Engine {
     /// Build the data tree for a JSON encoder with its own formatting options.
     pub fn export_json_data(&mut self, v: VertexId) -> Result<Exported, Vec<ExportError>> {
         if self.store.zero == Some(v) {
+            if let Some(errors) = self.stopped_export(v) {
+                return Err(errors);
+            }
             return Ok(Exported::Null);
         }
         self.export_inner(v, Some(crate::Stats::default()), false)
@@ -225,6 +276,9 @@ impl Engine {
             path,
         };
         let mut out = x.vertex(v);
+        if let Some(errors) = x.eng.stopped_export(v) {
+            return Err(errors);
+        }
         if x.errs.is_empty()
             && let Some(reader) = x.json
         {
@@ -373,6 +427,9 @@ impl Exporter<'_> {
     fn vertex_inner(&mut self, v: VertexId) -> Exported {
         self.eng.finalize(v);
         let w = self.eng.store.deref(v);
+        if self.eng.check_finalized_size(w).is_err() {
+            return Exported::Null;
+        }
         let x = self.eng.store.v(w);
         if let Some(e) = x.err.clone() {
             // ValidateAll reports the failure of a shared vertex once.
@@ -494,7 +551,7 @@ impl Exporter<'_> {
     fn check(&mut self, a: VertexId) {
         self.eng.finalize(a);
         let w = self.eng.store.deref(a);
-        if self.checked.insert(w) {
+        if self.checked.insert(w) && self.eng.check_finalized_size(w).is_ok() {
             self.check_arcs(w);
         }
     }
@@ -517,6 +574,9 @@ impl Exporter<'_> {
     }
 
     fn value(&mut self, v: &Value) -> Exported {
+        if self.eng.check_scalar_size(v).is_err() {
+            return Exported::Null;
+        }
         match v {
             Value::Null => Exported::Null,
             Value::Bool(b) => Exported::Bool(*b),

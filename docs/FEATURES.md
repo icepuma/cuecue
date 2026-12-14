@@ -20,6 +20,21 @@ No existing Rust CUE crate is usable: they are cgo wrappers or partial (the best
 9. **Stable facade:** `cuecue` is the semver-stable API, and `cuecue-eval` and below may change freely (Nickel's split).
    A future C ABI sits on the facade.
 
+### Host controls
+
+Use `Context::set_size_limits` before evaluation. The limits are inclusive
+and disabled by default. String and byte limits count bytes. List and field
+limits apply to each collection. `Context::arena_bytes` counts the reserved
+storage for vertices and environments. A buffer can grow past the limit
+before the next check. This measure excludes source text, compiled programs,
+and separate heap allocations. It cannot bound process memory.
+
+Use `Context::stop_reason` to check why evaluation stopped. Replace the
+context with `ctx = ctx.fresh()` to release its arenas and caches. This keeps
+the host settings and starts a new cancellation token. To keep a value,
+call `ctx.freeze(value)` first. Each worker can read the shared snapshot or
+call `frozen.thaw(&mut worker)` to apply its own constraints.
+
 ## Also v1 (promoted from should-have)
 
 - Validating JSON/YAML/TOML data with source positions in the data file (`vet schema.cue data.yaml`), including multi-document YAML.

@@ -86,6 +86,9 @@ impl Engine {
             path,
         };
         x.validate(v);
+        if let Some(errors) = x.eng.stopped_export(v) {
+            return errors;
+        }
         for e in &mut x.errs {
             x.eng.render_error(&mut e.err);
         }
@@ -136,6 +139,9 @@ impl Validator<'_> {
     fn validate_inner(&mut self, v: VertexId) {
         self.eng.finalize(v);
         let w = self.eng.store.deref(v);
+        if self.eng.check_finalized_size(w).is_err() {
+            return;
+        }
         if w != v {
             // Each dereferenced node is processed at most once per kind of visit, which
             // bounds the work and prevents cycles.
@@ -207,10 +213,17 @@ impl Validator<'_> {
             let ds = x.disjuncts().to_vec();
             let defaults: Vec<_> = ds.iter().filter(|d| d.mode == DefaultMode::Is).collect();
             if defaults.len() == 1 {
-                return match defaults[0].value.clone() {
+                let value = &defaults[0].value;
+                if self.eng.check_scalar_size(value).is_err() {
+                    return Ok(None);
+                }
+                return match value.clone() {
                     Value::Vertex(d) => {
                         self.eng.finalize(d);
                         let d = self.eng.store.deref(d);
+                        if self.eng.check_finalized_size(d).is_err() {
+                            return Ok(None);
+                        }
                         self.concrete_default(d)
                     }
                     v if v.is_concrete_scalar() => Ok(None),
