@@ -685,7 +685,7 @@ pub(crate) struct Store {
 }
 
 /// Arc count above which lookups go through `arc_index`.
-pub(crate) const INDEX_THRESHOLD: usize = 8;
+const INDEX_THRESHOLD: usize = 8;
 
 impl Store {
     /// Reserved storage of the two contiguous evaluation arenas. Values
@@ -719,7 +719,20 @@ impl Store {
     pub(crate) fn push_vertex(&mut self, x: Vertex) -> VertexId {
         let id = VertexId(u32::try_from(self.vertices.len()).unwrap_or(u32::MAX));
         self.vertices.push(x);
+        self.index_arcs(id);
         id
+    }
+
+    /// The index belongs to the parent ID, even when a shallow copy
+    /// shares all its members with the original vertex.
+    pub(crate) fn index_arcs(&mut self, v: VertexId) {
+        let arcs = &self.vertices[v.0 as usize].arcs;
+        if arcs.len() > INDEX_THRESHOLD {
+            for &a in arcs {
+                let label = self.v(a).label;
+                self.arc_index.insert((v, label), a);
+            }
+        }
     }
 
     /// Makes `v` the vertex evaluating the inline expression `e`.
@@ -804,15 +817,10 @@ impl Store {
         let a = self.new_vertex(label, Some(v));
         self.vm(a).closed_recursive |= self.v(v).closed_recursive;
         let n = self.v(v).arcs.len();
-        if n == INDEX_THRESHOLD {
-            let arcs = self.v(v).arcs.clone();
-            for x in arcs {
-                let l = self.v(x).label;
-                self.arc_index.insert((v, l), x);
-            }
-        }
         self.vm(v).arcs.push(a);
-        if n >= INDEX_THRESHOLD {
+        if n == INDEX_THRESHOLD {
+            self.index_arcs(v);
+        } else if n > INDEX_THRESHOLD {
             self.arc_index.insert((v, label), a);
         }
         a

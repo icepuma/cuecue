@@ -72,3 +72,45 @@ fn raw_subsumption_of_evaluated_values() -> Result<(), Error> {
     }
     Ok(())
 }
+
+#[test]
+fn evaluated_copies_keep_indexed_members() -> Result<(), Error> {
+    for count in [8, 9, 20] {
+        let fields = (0..count)
+            .map(|i| format!("f{i}:{i}"))
+            .collect::<Vec<_>>()
+            .join(",");
+        let items = (0..count)
+            .map(|i| i.to_string())
+            .collect::<Vec<_>>()
+            .join(",");
+        let mut ctx = Context::new();
+        let root = ctx.compile_str(
+            "in.cue",
+            &format!("s:{{{fields}}}, alias:s, l:[{items}, ...int]"),
+        )?;
+        for name in ["s", "alias"] {
+            let original = ctx.lookup_field(root, name).expect("struct");
+            let data = ctx.eval(original);
+            for i in [0, count - 1] {
+                let key = format!("f{i}");
+                let value = ctx.lookup_field(data, &key).expect("evaluated field");
+                assert_eq!(ctx.export_json(value)?, i.to_string());
+            }
+            assert!(ctx.lookup_field(data, "absent").is_none());
+        }
+        let list = ctx.lookup_field(root, "l").expect("open list");
+        let prefix = ctx.default(list).expect("default list");
+        for i in [0, count - 1] {
+            let value = ctx
+                .lookup_path(prefix, &[cuecue::Selector::Index(i)])
+                .expect("list element");
+            assert_eq!(ctx.export_json(value)?, i.to_string());
+        }
+        assert!(
+            ctx.lookup_path(prefix, &[cuecue::Selector::Index(count)])
+                .is_none()
+        );
+    }
+    Ok(())
+}

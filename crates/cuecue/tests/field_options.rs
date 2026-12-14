@@ -163,3 +163,49 @@ fn fields_keep_the_alias_parent_after_resolving_the_target() -> Result<(), Error
     }
     Ok(())
 }
+
+#[test]
+fn inspection_before_and_after_eval() -> Result<(), Error> {
+    for (schema, closed, recursive, subsumes, fields) in [
+        ("{x:1,y?:int}", false, false, true, "x y?"),
+        ("close({x:1,y?:int})", true, false, true, "x y?"),
+        ("#T", true, true, true, "x y?"),
+        ("{x:1,y!:int}", false, false, true, "x y!"),
+        ("{x:1,[string]:int}", false, false, false, "x"),
+        ("*{x:1}|{x:2}", false, false, true, "x"),
+    ] {
+        let mut ctx = Context::new();
+        let root = ctx.compile_str(
+            "in.cue",
+            &format!("#T:{{x:1,y?:int}},a:{schema},b:a,c:{{x:1,y:2}}"),
+        )?;
+        let original = ctx.lookup_field(root, "b").expect("alias");
+        let other = ctx.lookup_field(root, "c").expect("data");
+        for v in [original, ctx.eval(original)] {
+            assert_eq!(ctx.is_closed(v), closed, "{schema}");
+            assert_eq!(ctx.is_closed_recursively(v), recursive, "{schema}");
+            assert_eq!(ctx.allows(v, Selector::Field("extra")), !closed, "{schema}");
+            assert!(ctx.equals(v, original), "{schema}");
+            assert_eq!(ctx.subsumes(v, other), subsumes, "{schema}");
+            assert_eq!(
+                selectors(&mut ctx, v, &[FieldOption::Optional(true)])?,
+                fields,
+                "{schema}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn eval_reports_ambiguous_fields_at_the_resolved_path() -> Result<(), Error> {
+    let mut ctx = Context::new();
+    let root = ctx.compile_str("in.cue", "a:{x:1}|{x:2}, b:a")?;
+    let original = ctx.lookup_field(root, "b").expect("alias");
+    for (v, path) in [(original, "b"), (ctx.eval(original), "a")] {
+        let err = selectors(&mut ctx, v, &[FieldOption::Optional(true)]).expect_err("ambiguous");
+        assert_eq!(err.diagnostics[0].path, path);
+        assert_eq!(err.diagnostics[0].msg, "non-concrete value struct");
+    }
+    Ok(())
+}

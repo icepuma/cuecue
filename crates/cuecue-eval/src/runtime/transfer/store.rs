@@ -4,8 +4,8 @@
 use super::Transfer;
 use crate::grow_stack;
 use crate::store::{
-    ConjExpr, Conjunct, DisjKey, EnvId, Extra, INDEX_THRESHOLD, KindExpr, Pattern, PostCheck,
-    RefId, Validation, VertexId,
+    ConjExpr, Conjunct, DisjKey, EnvId, Extra, KindExpr, Pattern, PostCheck, RefId, Validation,
+    VertexId,
 };
 
 impl Transfer<'_> {
@@ -52,15 +52,10 @@ impl Transfer<'_> {
             }
             self.conjunct(c);
         }
-        let indexed = x.arcs.len() > INDEX_THRESHOLD;
         for arc in &mut x.arcs {
             *arc = self.vertex(*arc);
             if let Some(error) = self.dst.stop_error {
                 return error;
-            }
-            if indexed {
-                let label = self.dst.store.v(*arc).label;
-                self.dst.store.arc_index.insert((v, label), *arc);
             }
         }
         x.scalar = x.scalar.map(|s| self.value(s));
@@ -97,6 +92,7 @@ impl Transfer<'_> {
             self.extra(ex);
         }
         *self.dst.store.vm(v) = x;
+        self.dst.store.index_arcs(v);
         self.vertex_state(id, v);
         v
     }
