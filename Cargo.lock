@@ -302,6 +302,7 @@ dependencies = [
  "cuecue-load",
  "cuecue-num",
  "cuecue-pkg",
+ "cuecue-registry",
  "cuecue-stdlib",
  "cuecue-syntax",
  "serde",

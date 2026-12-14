@@ -18,11 +18,17 @@
 //! assert_eq!(ctx.decode::<Vec<u16>>(checked).unwrap(), [80, 443]);
 //! # }
 //! ```
+//!
+//! Enable the `registry` feature to resolve imports from the shared CUE module
+//! cache. Pass a `RegistryResolver` to [`Loader::with_resolver`]. Use
+//! `ModuleCache::from_env()` for registry access or `ModuleCache::offline(dir)`
+//! to use only modules that are already in the cache.
 
 /// Go's `convert.maxNestingDepth` for host values and task results.
 const MAX_NESTING_DEPTH: usize = 10_000;
 
 mod args;
+mod attribute;
 mod build_instances;
 mod context;
 mod data;
@@ -47,6 +53,7 @@ mod value_format;
 pub use value_format::ValueFormat;
 
 pub use args::{ArgOptions, Built, Selected};
+pub use attribute::{AttrKind, Attribute, AttributeArg};
 pub use context::{CompileOptions, Context, ContextId, DataOptions, Value, registry, total_stats};
 /// The builtin interface, for host packages (see [`Context::in_call`]).
 pub use cuecue_eval::builtin;
@@ -56,11 +63,15 @@ pub use cuecue_eval::{
     Literal, Num, NumKind, Op, Reference, Selector, SrcKind, Stats, SubsumeOptions,
     ValidateOptions,
 };
+#[cfg(feature = "registry")]
+pub use cuecue_load::RegistryResolver;
 pub use cuecue_load::{
-    Dependencies, EmbedDecoder, FileSystem, Instance, Interpretation, LoadConfig, LoadError,
-    Loader, MemFs, ModuleResolver, OsFs, ParseCache, SchemaTags,
+    AbsolutePackage, Dependencies, EmbedDecoder, FileSystem, Instance, Interpretation, LoadConfig,
+    LoadError, Loader, MemFs, ModuleResolver, OsFs, ParseCache, ResolvedPackage, SchemaTags,
 };
 pub use cuecue_pkg::builtin_source;
+#[cfg(feature = "registry")]
+pub use cuecue_registry::{Error as RegistryError, Imports, MainModule, ModFile, ModuleCache};
 pub use cuecue_syntax as syntax;
 pub use debug::DebugFlags;
 #[cfg(feature = "serde")]

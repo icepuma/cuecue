@@ -1,6 +1,7 @@
 //! Introspection: fields, docs, attributes, kinds, disjunctions, constraints and references
 //! of a value, for schema export and code generation (Go's `cue.Value` accessors).
 
+use crate::attribute::{AttrKind, Attribute};
 use crate::context::{Context, Value};
 use crate::error::Error;
 use cuecue_eval::{
@@ -214,21 +215,53 @@ impl Context {
         self.rt.attribute(v.vertex(self.id), name)
     }
 
-    /// The attributes of `v` (Go's `Value.Attributes(cue.ValueAttr)`): its field attributes,
-    /// then the declaration attributes of its struct.
-    pub fn value_attributes(&mut self, v: Value) -> Vec<Attr> {
-        let mut out: Vec<Attr> = self
-            .rt
+    /// The first field attribute with this name. A missing attribute has an
+    /// [`Attribute::err`] and retains its requested name.
+    pub fn field_attribute(&self, v: Value, name: &str) -> Attribute {
+        self.rt
             .field_attributes(v.vertex(self.id))
             .into_iter()
-            .map(|a| a.0)
-            .collect();
-        out.extend(
-            self.rt
-                .decl_attributes(v.vertex(self.id))
-                .into_iter()
-                .map(|a| a.0),
-        );
+            .find(|(a, _)| a.name == name)
+            .map_or_else(
+                || Attribute::missing(name),
+                |(a, _)| Attribute::new(a, AttrKind::FIELD),
+            )
+    }
+
+    /// The parsed attributes selected by `mask`, in field then declaration order.
+    pub fn attributes(&mut self, v: Value, mask: AttrKind) -> Vec<Attribute> {
+        self.collect_attributes(v, mask, Attribute::new)
+    }
+
+    /// The raw field attributes of `v`, then the declaration attributes of its struct.
+    pub fn value_attributes(&mut self, v: Value) -> Vec<Attr> {
+        self.collect_attributes(v, AttrKind::VALUE, |a, _| a)
+    }
+
+    fn collect_attributes<T>(
+        &mut self,
+        v: Value,
+        mask: AttrKind,
+        convert: impl Fn(Attr, AttrKind) -> T,
+    ) -> Vec<T> {
+        let vertex = v.vertex(self.id);
+        let mut out = Vec::new();
+        if mask.contains(AttrKind::FIELD) {
+            out.extend(
+                self.rt
+                    .field_attributes(vertex)
+                    .into_iter()
+                    .map(|(attr, _)| convert(attr, AttrKind::FIELD)),
+            );
+        }
+        if mask.contains(AttrKind::DECL) {
+            out.extend(
+                self.rt
+                    .decl_attributes(vertex)
+                    .into_iter()
+                    .map(|(attr, _)| convert(attr, AttrKind::DECL)),
+            );
+        }
         out
     }
 

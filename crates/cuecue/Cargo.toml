@@ -9,6 +9,7 @@ repository.workspace = true
 
 [features]
 default = ["serde"]
+registry = ["cuecue-load/registry", "dep:cuecue-registry"]
 serde = ["dep:serde"]
 
 [dependencies]
@@ -18,6 +19,7 @@ cuecue-format = { path = "../cuecue-format" }
 cuecue-load = { path = "../cuecue-load" }
 cuecue-num = { path = "../cuecue-num" }
 cuecue-pkg = { path = "../cuecue-pkg" }
+cuecue-registry = { path = "../cuecue-registry", optional = true }
 cuecue-stdlib = { path = "../cuecue-stdlib" }
 cuecue-syntax = { path = "../cuecue-syntax" }
 serde = { workspace = true, optional = true }

@@ -71,8 +71,9 @@ does not check all assignments to named types or compute all struct layouts for
 `cue lsp` and `cue lsp serve` accept editor requests over standard I/O, TCP
 and Unix sockets. Sessions keep separate copies of open files. The server
 handles incremental edits, diagnostics, formatting and symbol requests.
-It resolves local field references. Package analysis and external validation
-are incomplete.
+It resolves references across packages and applies editor changes to imports.
+Use `--extconfig PATH` to configure external validation. The editor must run
+`cuelsp.externalvalidate` to send tracked files and unsaved changes for validation.
 
 On Unix, `--cpuprofile` samples the process at 100 Hz. `--memprofile` records
 allocation stacks and totals for allocated and live memory. Use `go tool pprof`
