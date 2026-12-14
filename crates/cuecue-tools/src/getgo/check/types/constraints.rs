@@ -704,15 +704,15 @@ impl<'a> Ty<'a> {
                             t.text()
                         ));
                     }
-                    if *d != SEND | RECV {
-                        if d != e && *e != SEND | RECV {
-                            return Err(format!(
-                                "channels {} and {} have conflicting directions",
-                                first.text(),
-                                t.text()
-                            ));
-                        }
+                    if d == e || *e == SEND | RECV {
                         continue;
+                    }
+                    if *d != SEND | RECV {
+                        return Err(format!(
+                            "channels {} and {} have conflicting directions",
+                            first.text(),
+                            t.text()
+                        ));
                     }
                 } else if base.key() != u.key() {
                     return Err(format!(

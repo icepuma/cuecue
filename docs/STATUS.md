@@ -456,6 +456,10 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       Preserve variable-size results for slice and string parameters.
       All 449 direct comparisons matched Go. The declaration suite includes
       90 combinations of constraints and subscripts.
+- [x] Keep array lengths and field types available when generic elements
+      have variable size. Check nested unsafe calls for constant results.
+      Preserve the first compatible channel in `make` diagnostics.
+      All 144 direct Go comparisons matched.
 - [ ] Complete Go type checking and constant evaluation in `get go`, including
       builtin calls and diagnostics for invalid expressions.
 - [x] Compare 57 import commands with Go CUE. Check mode selection,

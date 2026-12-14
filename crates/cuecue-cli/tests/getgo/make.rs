@@ -1,4 +1,5 @@
 &[
+    ("type B chan int; type C chan int; type A[T B|C|chan string] [len(make(T))]byte", false),
     ("func F[A,B any](A,B){};var V=make([]int,F)", false),
     ("func F[A,B any](A,B){};var V=make(chan int,F[int])", false),
     ("func F[A any](A){};var V=make([]int,F[int])", false),

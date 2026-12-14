@@ -69,7 +69,9 @@ enum Kind<'a> {
 #[derive(Clone)]
 struct Shape<'a> {
     named: Option<Rc<Named<'a>>>,
-    layout: Layout,
+    // An array can have a constant length even when its element has
+    // variable size. Only operations on its memory layout need both.
+    layout: Option<Layout>,
     kind: Kind<'a>,
 }
 
@@ -146,8 +148,8 @@ impl<'a> Writer<'a> {
                 };
                 return m.length(&o.at(args.first()?), x, op);
             }
-            "Sizeof" => (x, m.shape(&o)?.layout.size),
-            "Alignof" => return Some(m.shape(&o)?.layout.align),
+            "Sizeof" => (x, m.shape(&o)?.layout?.size),
+            "Alignof" => return Some(m.shape(&o)?.layout?.align),
             "Offsetof" => {
                 let Expr::Selector { x, sel } = x.unparen() else {
                     return None;
@@ -176,7 +178,7 @@ impl<'a> Measure<'_, 'a> {
     fn scalar(&self, name: &'a str) -> Option<Shape<'a>> {
         Some(Shape {
             named: None,
-            layout: self.writer.e.target.basic(name)?,
+            layout: Some(self.writer.e.target.basic(name)?),
             kind: Kind::Basic(name),
         })
     }
@@ -190,7 +192,7 @@ impl<'a> Measure<'_, 'a> {
     fn slice(&self, elem: Operand<'a>) -> Shape<'a> {
         Shape {
             named: None,
-            layout: self.writer.e.target.word().array(3),
+            layout: Some(self.writer.e.target.word().array(3)),
             kind: Kind::Slice(elem),
         }
     }
@@ -416,7 +418,7 @@ impl<'a> Measure<'_, 'a> {
         };
         Some(Shape {
             named: None,
-            layout: word,
+            layout: Some(word),
             kind,
         })
     }
@@ -546,14 +548,7 @@ impl<'a> Measure<'_, 'a> {
             Expr::Call { fun, args, .. } => {
                 // Checking a nested len or cap already visits its operand.
                 if matches!(s.pkg.builtin(fun), Some("len" | "cap")) {
-                    let saved = self.writer.render_error.take();
-                    let value = self.writer.evaluate(s, o.expr, self.iota, self.seen);
-                    self.writer.render_error = saved;
-                    return if value.is_some() {
-                        Constant
-                    } else {
-                        CallOrReceive
-                    };
+                    return self.call_mode(o);
                 }
                 let arg = args
                     .iter()
@@ -565,7 +560,7 @@ impl<'a> Measure<'_, 'a> {
                 }
                 if let Some(name) = s.file.unsafe_builtin(fun) {
                     return match name {
-                        "Sizeof" | "Alignof" | "Offsetof" => Constant,
+                        "Sizeof" | "Alignof" | "Offsetof" => self.call_mode(o),
                         _ => CallOrReceive,
                     };
                 }
@@ -594,6 +589,19 @@ impl<'a> Measure<'_, 'a> {
         }
     }
 
+    // A nested builtin counts as a call if its result is not constant.
+    // In particular, unsafe operations may depend on a type parameter.
+    fn call_mode(&mut self, o: &Operand<'a>) -> Mode {
+        let saved = self.writer.render_error.take();
+        let value = self.writer.evaluate(o.scope, o.expr, self.iota, self.seen);
+        self.writer.render_error = saved;
+        if value.is_some() {
+            Mode::Constant
+        } else {
+            Mode::CallOrReceive
+        }
+    }
+
     fn array(&mut self, o: &Operand<'a>) -> Option<Shape<'a>> {
         let t = if let Expr::CompositeLit { typ: Some(t), .. } = o.expr {
             t.as_ref()
@@ -619,20 +627,28 @@ impl<'a> Measure<'_, 'a> {
         };
         Some(Shape {
             named: None,
-            layout: self.shape(&elem)?.layout.array(count),
+            layout: self
+                .shape(&elem)
+                .and_then(|s| s.layout)
+                .map(|l| l.array(count)),
             kind: Kind::Array(elem, count),
         })
     }
 
     fn structure(&mut self, o: &Operand<'a>, fields: &'a FieldList) -> Option<Shape<'a>> {
-        let mut layout = Layout::default();
+        let mut layout = Some(Layout::default());
         let mut members = Vec::new();
         let mut last_zero = false;
         for f in &fields.list {
             let t = f.typ.as_ref()?;
             let operand = o.typ(t);
-            let field = self.shape(&operand)?.layout;
-            last_zero = field.size == Some(0);
+            // Field types remain selectable even when a parameter makes
+            // the enclosing struct's offsets and size nonconstant.
+            let field = self.shape(&operand).and_then(|s| s.layout);
+            if field.is_none() {
+                layout = None;
+            }
+            last_zero = field.is_some_and(|f| f.size == Some(0));
             for i in 0..f.names.len().max(1) {
                 let name = match f.names.get(i) {
                     Some(n) => &n.name,
@@ -641,14 +657,14 @@ impl<'a> Measure<'_, 'a> {
                 members.push(Field {
                     name,
                     embedded: f.names.is_empty(),
-                    offset: layout.field(field),
+                    offset: layout.as_mut().zip(field).and_then(|(l, f)| l.field(f)),
                     operand: operand.clone(),
                 });
             }
         }
         Some(Shape {
             named: None,
-            layout: layout.finish(last_zero),
+            layout: layout.map(|l| l.finish(last_zero)),
             kind: Kind::Struct(members.into(), o.clone()),
         })
     }
@@ -666,6 +682,9 @@ impl<'a> Measure<'_, 'a> {
                 if let Kind::Pointer(t) = shape.kind {
                     indirect |= root.is_some();
                     shape = self.shape(&t)?;
+                }
+                if offset_only {
+                    shape.layout?;
                 }
                 if !visited.insert(std::ptr::from_ref(owner.expr)) {
                     continue;
@@ -729,10 +748,10 @@ impl<'a> Measure<'_, 'a> {
         {
             return Some(Shape {
                 named: None,
-                layout: Layout {
+                layout: Some(Layout {
                     size: Some(0),
                     align: 8,
-                },
+                }),
                 kind: Kind::Other,
             });
         }
@@ -784,7 +803,7 @@ impl<'a> Measure<'_, 'a> {
                         func.explicit(o, self.seen)?;
                         return Some(Shape {
                             named: None,
-                            layout: self.writer.e.target.word(),
+                            layout: Some(self.writer.e.target.word()),
                             kind: Kind::Function(func),
                         });
                     }
