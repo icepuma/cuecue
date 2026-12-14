@@ -403,7 +403,8 @@ impl<'a> Checker<'a, '_> {
             | Expr::Star { .. } => {
                 self.var_type(typ);
                 if self.errors.len() != before {
-                    if super::Local::lookup(self.locals, t).is_none() {
+                    if super::Local::lookup(self.locals, super::import_base(type_base(t))).is_none()
+                    {
                         self.checks.unused_args.insert(std::ptr::from_ref(typ));
                     }
                     return None;

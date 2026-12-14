@@ -183,6 +183,36 @@ impl Context<'_> {
             .map_err(|(pos, msg)| self.diagnostic(pos, msg))
     }
 
+    fn index_operand(&mut self, index: &Expr) -> bool {
+        let ty = self.ty(index);
+        if ty.is_type_operand() {
+            self.error(
+                index.pos(),
+                format!(
+                    "{} (type) is not an expression",
+                    self.file.operand_text(index)
+                ),
+            );
+        } else if matches!(index.unparen(), Expr::Ident(n) if n.name == "_") {
+            self.error(index.unparen().pos(), "cannot use _ as value or type");
+        } else if ty
+            .binding(super::super::super::import_base(index))
+            .is_none()
+            && (self.pkg.builtin(index).is_some() || self.file.unsafe_builtin(index).is_some())
+        {
+            self.error(
+                index.pos(),
+                format!(
+                    "{} (built-in) must be called",
+                    self.file.operand_text(index)
+                ),
+            );
+        } else {
+            return true;
+        }
+        false
+    }
+
     pub(in super::super) fn subscript(&mut self, expr: &Expr, inputs: &mut Inputs<'_, '_>) -> bool {
         let (x, indices, usage, slice) = if let Expr::Slice {
             x, low, high, max, ..
@@ -204,7 +234,7 @@ impl Context<'_> {
                 }
                 // Go's check.use visits the bounds of an invalid operand,
                 // but there is no container to check their ranges against.
-                for bound in slice.into_iter().flatten().flatten().chain(index) {
+                for bound in slice.into_iter().flatten().flatten().chain(indices) {
                     inputs.check(self, bound);
                 }
                 return false;
@@ -221,7 +251,7 @@ impl Context<'_> {
                 self.error(pos, msg);
                 // A valid but unsliceable operand ends the slice check
                 // before Go evaluates the bounds.
-                if let Some(index) = index {
+                for index in indices {
                     inputs.check(self, index);
                 }
                 if let Some(bounds) = slice {
@@ -247,7 +277,7 @@ impl Context<'_> {
             self.error(extra.pos(), "invalid operation: more than one index");
         }
         // The result type remains usable after a failed index check.
-        if index.is_some_and(|i| !inputs.check(self, i)) {
+        if index.is_some_and(|i| !inputs.check(self, i) || !self.index_operand(i)) {
             return true;
         }
         if let Some(check) = key_check {

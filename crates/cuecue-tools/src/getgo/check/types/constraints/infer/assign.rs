@@ -110,7 +110,10 @@ pub(super) fn check_value(
     context: impl Fn() -> String,
 ) -> Result<Vec<Diagnostic>, Diagnostic> {
     let actual = &arg.ty;
-    if actual.invalid_underlying() || arg.untyped.is_none() && actual.key() == want.key() {
+    if actual.invalid_underlying()
+        || want.invalid_type()
+        || arg.untyped.is_none() && actual.key() == want.key()
+    {
         return Ok(Vec::new());
     }
     let u = want.underlying();

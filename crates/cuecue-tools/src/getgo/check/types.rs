@@ -700,6 +700,15 @@ impl<'a> Checker<'a, '_> {
             self.arity(t, None);
             return;
         }
+        if let Expr::Selector { x, sel } = base
+            && (self.parameter(x) || Local::lookup(self.locals, x).is_some())
+        {
+            self.error(
+                sel.pos(),
+                format!("{} is not a type", self.file.operand_text(base)),
+            );
+            return;
+        }
         if let Some(local) = Local::lookup(self.locals, base) {
             if let Some(Spec::Type { type_params, .. }) = local.type_spec {
                 self.arity(t, type_params.as_ref().map(|p| (self.pkg, self.file, p)));
@@ -922,8 +931,8 @@ impl<'a> Checker<'a, '_> {
         if args.is_empty() {
             return false;
         }
-        if let Some(local) = Local::lookup(self.locals, base) {
-            if local.type_spec.is_none() {
+        if let Some(local) = Local::lookup(self.locals, import_base(base)) {
+            if matches!(base, Expr::Selector { .. }) || local.type_spec.is_none() {
                 return false;
             }
             self.typ(expr);
@@ -1301,7 +1310,7 @@ impl<'a> Checker<'a, '_> {
                 }
                 Expr::Index { .. } | Expr::IndexList { .. } => {
                     if !self.indexed(expr, false) {
-                        let (base, indices) = application(expr);
+                        let (base, _) = application(expr);
                         if self.builtin_operand(base) {
                             self.error(
                                 base.pos(),
@@ -1310,14 +1319,12 @@ impl<'a> Checker<'a, '_> {
                             return false;
                         }
                         self.value_or_type(base);
-                        self.subscript_inputs(expr, [indices.first(), None, None]);
+                        self.subscript_inputs(expr);
                     }
                 }
-                Expr::Slice {
-                    x, low, high, max, ..
-                } => {
+                Expr::Slice { x, .. } => {
                     self.initializer(x);
-                    self.subscript_inputs(expr, [low, high, max].map(|b| b.as_deref()));
+                    self.subscript_inputs(expr);
                 }
                 _ => return true,
             }

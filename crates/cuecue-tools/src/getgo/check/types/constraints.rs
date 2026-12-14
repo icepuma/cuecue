@@ -93,10 +93,18 @@ impl<'a> Checker<'a, '_> {
         self.defer(Check::Literal(root, operands));
     }
 
-    pub(super) fn subscript_inputs(&mut self, root: &'a Expr, bounds: [Option<&'a Expr>; 3]) {
+    pub(super) fn subscript_inputs(&mut self, root: &'a Expr) {
         let mut operands = Operands::new();
-        for bound in bounds.into_iter().flatten() {
-            self.operand_input(bound, &mut operands, Self::initializer);
+        if let Expr::Slice { low, high, max, .. } = root {
+            for bound in [low, high, max].into_iter().flatten() {
+                self.operand_input(bound, &mut operands, Self::initializer);
+            }
+        } else {
+            // An invalid base uses all indices, but only an indexable
+            // operand requires the first index to be a value.
+            for index in application(root).1 {
+                self.operand_input(index, &mut operands, Self::use_operand);
+            }
         }
         self.defer(Check::Subscript(root, operands));
     }
@@ -657,6 +665,13 @@ impl<'a> Ty<'a> {
 
     fn invalid(&self, underlying: bool) -> bool {
         let (base, args) = application(self.x.unparen());
+        // A qualified type requires a package name. A local binding in
+        // its place was diagnosed when resolving the declaration.
+        if self.signature.is_none()
+            && matches!(base, Expr::Selector { x, .. } if self.binding(x).is_some())
+        {
+            return true;
+        }
         let local = self.binding(base.unparen());
         let spec = if let Some(spec) = local.and_then(|b| b.type_spec) {
             if local.is_some_and(|b| b.typ.is_none()) {
