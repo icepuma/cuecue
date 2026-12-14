@@ -68,8 +68,8 @@ pub(super) fn underlying_expr<'a>(
     Ty::new(e, pkg, file, t, invalid).underlying().x
 }
 
-// A map key must succeed before the checker visits its value. Keep
-// expression checks with their operands, including in elided literals.
+// Keep checks with each operand until its value is needed. Go checks a
+// map key before its value and each slice bound before the next expression.
 type Operands<'a> = BTreeMap<*const Expr, Vec<Pending<'a>>>;
 
 impl<'a> Checker<'a, '_> {
@@ -82,6 +82,14 @@ impl<'a> Checker<'a, '_> {
         let ty = Ty::new(self.e, self.pkg, self.file, typ, &invalid);
         self.literal_inputs(&ty, elts, &mut operands);
         self.defer(Check::Literal(root, operands));
+    }
+
+    pub(super) fn slice_bounds(&mut self, root: &'a Expr, bounds: [Option<&'a Expr>; 3]) {
+        let mut operands = Operands::new();
+        for bound in bounds.into_iter().flatten() {
+            self.operand_input(bound, &mut operands);
+        }
+        self.defer(Check::Slice(root, operands));
     }
 
     fn literal_inputs(&mut self, ty: &Ty<'_>, elts: &'a [Expr], checks: &mut Operands<'a>) {
@@ -131,6 +139,10 @@ impl<'a> Checker<'a, '_> {
             self.literal_inputs(&ty, elts, checks);
             return;
         }
+        self.operand_input(x, checks);
+    }
+
+    fn operand_input(&mut self, x: &'a Expr, checks: &mut Operands<'a>) {
         let start = self.delayed.len();
         let before = self.errors.len();
         let outer = std::mem::replace(&mut self.in_argument, true);
@@ -143,18 +155,18 @@ impl<'a> Checker<'a, '_> {
     }
 }
 
-struct Literal<'a, 'b> {
+struct Inputs<'a, 'b> {
     root: &'a Expr,
     operands: Operands<'a>,
     unused: &'b mut BTreeSet<*const Expr>,
 }
 
-impl Literal<'_, '_> {
+impl Inputs<'_, '_> {
     fn check(&mut self, c: &mut Context<'_>, x: &Expr) -> bool {
         let Some(tasks) = self.operands.remove(&std::ptr::from_ref(x)) else {
             return !c.has_invalid_operand(x);
         };
-        // A bad element does not invalidate the enclosing literal's type.
+        // An operand error does not invalidate the type of the enclosing expression.
         let mut invalid = c.invalid.clone();
         let before = c.errors.len();
         for task in tasks {
@@ -170,6 +182,21 @@ pub(super) fn parameters(list: &FieldList) -> impl Iterator<Item = (&str, &Expr)
             .iter()
             .filter_map(|n| Some((n.name.as_str(), f.typ.as_ref()?)))
     })
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TypeFormat {
+    Text,
+    Qualified,
+    Identity,
+    // Go's IdenticalIgnoreTags applies recursively to anonymous types.
+    Conversion,
+}
+
+impl TypeFormat {
+    fn canonical(self) -> bool {
+        matches!(self, Self::Identity | Self::Conversion)
+    }
 }
 
 impl<'a> Ty<'a> {
@@ -326,30 +353,23 @@ impl<'a> Ty<'a> {
 
     // Preserve aliases in diagnostics. Identity resolves aliases, including
     // the two predeclared aliases rune and byte, and scopes named types.
-    fn format(&self, full: bool, identity: bool) -> String {
-        self.format_type(full, identity, &[])
-    }
-
-    fn format_type(&self, full: bool, identity: bool, trail: &[*const Expr]) -> String {
+    fn format_type(&self, mode: TypeFormat, trail: &[*const Expr]) -> String {
         let signature = self.signature.or(match self.x {
             Expr::FuncType(sig) => Some(sig),
             _ => None,
         });
         if let Some(sig) = signature {
-            return format!(
-                "func{}",
-                methods::format_signature(self, sig, identity, trail)
-            );
+            return format!("func{}", methods::format_signature(self, sig, mode, trail));
         }
         match self.x {
             Expr::Ellipsis { elt: Some(x), .. } => {
-                return format!("[]{}", self.at(x).format_type(full, identity, trail));
+                return format!("[]{}", self.at(x).format_type(mode, trail));
             }
             Expr::Unary {
                 op: Token::Tilde,
                 x,
                 ..
-            } => return format!("~{}", self.at(x).format_type(full, identity, trail)),
+            } => return format!("~{}", self.at(x).format_type(mode, trail)),
             Expr::Binary {
                 x,
                 y,
@@ -358,8 +378,8 @@ impl<'a> Ty<'a> {
             } => {
                 return format!(
                     "{} | {}",
-                    self.at(x).format_type(full, identity, trail),
-                    self.at(y).format_type(full, identity, trail)
+                    self.at(x).format_type(mode, trail),
+                    self.at(y).format_type(mode, trail)
                 );
             }
             _ => {}
@@ -367,15 +387,18 @@ impl<'a> Ty<'a> {
         tags::qualified_name(self.file, self.x, &mut |n| self.array_length(n), &|x| {
             let t = self.at(x);
             if !std::ptr::eq(x, t.x) {
-                return Some(t.format_type(full, identity, trail));
+                return Some(t.format_type(mode, trail));
             }
             match x {
-                Expr::InterfaceType { methods, .. } => {
-                    return methods::interface(&t, methods, full, identity, trail);
+                Expr::StructType { fields, .. } if mode.canonical() => {
+                    return Some(t.struct_key(fields, mode, trail));
                 }
-                Expr::FuncType(_) => return Some(t.format_type(full, identity, trail)),
+                Expr::InterfaceType { methods, .. } => {
+                    return methods::interface(&t, methods, mode, trail);
+                }
+                Expr::FuncType(_) => return Some(t.format_type(mode, trail)),
                 Expr::ChanType { dir, value, .. } => {
-                    let elem = t.at(value).format_type(full, identity, trail);
+                    let elem = t.at(value).format_type(mode, trail);
                     return Some(match *dir {
                         crate::go::ast::SEND => format!("chan<- {elem}"),
                         crate::go::ast::RECV => format!("<-chan {elem}"),
@@ -386,17 +409,23 @@ impl<'a> Ty<'a> {
                 _ => {}
             }
             if let Some((pkg, name)) = t.named() {
-                if identity && pkg.decl(name).is_some_and(|(_, _, alias)| alias) {
+                if mode.canonical() && pkg.decl(name).is_some_and(|(_, _, alias)| alias) {
                     let base = t.expand(true);
                     if !std::ptr::eq(base.x, t.x)
                         && !base
                             .named()
                             .is_some_and(|(p, n)| p.decl(n).is_some_and(|(_, _, a)| a))
                     {
-                        return Some(base.format_type(true, true, trail));
+                        return Some(base.format_type(mode, trail));
                     }
                 }
-                if full {
+                if !application(x).1.is_empty() {
+                    // Named instantiations need identical type arguments even
+                    // for conversions (go/types.identicalInstance).
+                    return (mode == TypeFormat::Conversion)
+                        .then(|| t.format_type(TypeFormat::Identity, trail));
+                }
+                if mode != TypeFormat::Text {
                     return Some(format!("{}.{name}", pkg.import_path));
                 }
                 if !std::ptr::eq(pkg, self.origin) {
@@ -404,7 +433,7 @@ impl<'a> Ty<'a> {
                 }
                 return Some(name.to_string());
             }
-            if identity
+            if mode.canonical()
                 && let Expr::Ident(n) = x
                 && t.bound().is_none()
             {
@@ -425,11 +454,50 @@ impl<'a> Ty<'a> {
         })
     }
 
+    fn struct_key(&self, fields: &'a FieldList, mode: TypeFormat, trail: &[*const Expr]) -> String {
+        let mut rows = Vec::new();
+        for field in &fields.list {
+            let Some(t) = &field.typ else { continue };
+            let mut ty = self.at(t).format_type(mode, trail);
+            if mode == TypeFormat::Identity
+                && let Some(tag) = field
+                    .tag
+                    .as_ref()
+                    .and_then(|v| crate::getgo::unquote(&v.value))
+                && !tag.is_empty()
+            {
+                ty.push(' ');
+                ty.push_str(&cuecue_syntax::literal::go_quote(&tag));
+            }
+            // An embedded alias keeps its declared field name even when its
+            // type resolves to the same type as another embedded field.
+            let embedded = field.names.is_empty();
+            let names = field
+                .names
+                .iter()
+                .chain(embedded.then(|| crate::getgo::check::embedded(t)).flatten());
+            for name in names {
+                let name = &name.name;
+                let prefix = if embedded { "*" } else { "" };
+                if crate::getgo::exported(name) {
+                    rows.push(format!("{prefix}{name} {ty}"));
+                } else {
+                    rows.push(format!("{prefix}{}.{name} {ty}", self.pkg.import_path));
+                }
+            }
+        }
+        format!("struct{{{}}}", rows.join("; "))
+    }
+
+    fn conversion_key(&self) -> String {
+        self.format_type(TypeFormat::Conversion, &[])
+    }
+
     pub(in crate::getgo) fn key(&self) -> String {
-        self.format(true, true)
+        self.format_type(TypeFormat::Identity, &[])
     }
     fn text(&self) -> String {
-        self.format(false, false)
+        self.format_type(TypeFormat::Text, &[])
     }
     fn invalid_type(&self) -> bool {
         !self.invalid.is_empty()
@@ -488,7 +556,7 @@ impl Term<'_> {
         format!(
             "{}{}",
             if self.tilde { "~" } else { "" },
-            self.ty.format(true, false)
+            self.ty.format_type(TypeFormat::Qualified, &[])
         )
     }
     fn includes(&self, other: &Self) -> bool {
@@ -632,6 +700,7 @@ pub(super) enum Check<'a> {
     MakeSize(&'a Expr, Option<&'a Expr>),
     ArrayLength(&'a Expr),
     Literal(&'a Expr, Operands<'a>),
+    Slice(&'a Expr, Operands<'a>),
     Value(&'a Expr),
     Key(&'a Expr),
     Arguments(&'a Package, &'a File, &'a FieldList, &'a [Expr]),
@@ -704,7 +773,7 @@ impl Pending<'_> {
             .guard
             .is_some_and(|x| invalid.contains(&std::ptr::from_ref(x)))
         {
-            if let Check::Expression(x) | Check::Assertion(x, _) = self.check {
+            if let Check::Expression(x) | Check::Slice(x, _) | Check::Assertion(x, _) = self.check {
                 invalid.insert(std::ptr::from_ref(x));
             }
             return;
@@ -727,16 +796,23 @@ impl Pending<'_> {
                     invalid.insert(std::ptr::from_ref(len));
                 }
             }
-            Check::Literal(literal, operands) => {
-                let Expr::CompositeLit { typ: Some(t), .. } = literal else {
-                    unreachable!()
-                };
-                let mut state = Literal {
-                    root: literal,
+            Check::Literal(root, operands) | Check::Slice(root, operands) => {
+                let mut state = Inputs {
+                    root,
                     operands,
                     unused: unused_args,
                 };
-                c.literal_elements(&mut state, &c.ty(t), literal);
+                match root {
+                    Expr::CompositeLit { typ: Some(t), .. } => {
+                        c.literal_elements(&mut state, &c.ty(t), root);
+                    }
+                    Expr::Slice { .. } => {
+                        if !c.subscript(root, Some(&mut state)) {
+                            invalid.insert(std::ptr::from_ref(root));
+                        }
+                    }
+                    _ => unreachable!(),
+                }
             }
             Check::Assignment(name, target, x) => c.assignment(name, target, x),
             Check::Call(t) => {
@@ -778,7 +854,7 @@ impl Pending<'_> {
                         }
                         callable
                     }
-                    _ => c.subscript(t),
+                    _ => c.subscript(t, None),
                 };
                 if !valid {
                     invalid.insert(std::ptr::from_ref(t));

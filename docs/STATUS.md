@@ -413,6 +413,10 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       implicit conversion in numeric builtins and argument assignments.
 - [x] Compare 153 Go declarations with numeric builtins. Keep result types
       after late shift errors. Report assignment errors at the use site.
+- [x] Compare 593 declarations with Go. Check nested struct tags in
+      conversions, slice bounds in source order, calls through function
+      values and the final types of arithmetic operands. Add 56 cases
+      to the declaration suite.
 - [ ] Complete Go type checking and constant evaluation in `get go`, including
       builtin calls and diagnostics for invalid expressions.
 - [x] Compare 57 import commands with Go CUE. Check mode selection,

@@ -1,5 +1,5 @@
 //! Method sets for Go constraint satisfaction.
-use super::Ty;
+use super::{Ty, TypeFormat};
 use crate::getgo::{
     Decl, Expr, FieldList,
     check::{application, embedded},
@@ -43,15 +43,25 @@ pub(super) type Methods<'a> = BTreeMap<MethodId<'a>, Ty<'a>>;
 
 // Parameter names and grouping do not participate in signature identity.
 pub(super) fn signature<'a>(owner: &Ty<'a>, sig: &'a FuncType, canonical: bool) -> String {
-    format_signature(owner, sig, canonical, &[])
+    format_signature(
+        owner,
+        sig,
+        if canonical {
+            TypeFormat::Identity
+        } else {
+            TypeFormat::Text
+        },
+        &[],
+    )
 }
 
 pub(super) fn format_signature<'a>(
     owner: &Ty<'a>,
     sig: &'a FuncType,
-    canonical: bool,
+    mode: TypeFormat,
     trail: &[*const Expr],
 ) -> String {
+    let canonical = mode.canonical();
     let types = |list: &'a FieldList| {
         let mut out = Vec::new();
         for f in &list.list {
@@ -61,7 +71,7 @@ pub(super) fn format_signature<'a>(
                 _ => ("", t),
             };
             let ty = owner.at(t);
-            let name = ty.format_type(canonical, canonical, trail);
+            let name = ty.format_type(mode, trail);
             let text = format!("{prefix}{name}");
             if canonical || f.names.is_empty() {
                 out.extend(std::iter::repeat_n(text, f.names.len().max(1)));
@@ -75,7 +85,7 @@ pub(super) fn format_signature<'a>(
     if let Some(recv) = &owner.receiver {
         let (ty, name) = recv.as_ref();
         let text = if canonical {
-            ty.key()
+            ty.format_type(mode, trail)
         } else if sig.params.list.first().is_some_and(|p| !p.names.is_empty()) {
             format!("{name} {}", ty.text())
         } else {
@@ -106,12 +116,11 @@ pub(super) fn format_signature<'a>(
 pub(super) fn interface<'a>(
     ty: &Ty<'a>,
     fields: &'a FieldList,
-    full: bool,
-    identity: bool,
+    mode: TypeFormat,
     trail: &[*const Expr],
 ) -> Option<String> {
     let mut rows = Vec::new();
-    if identity {
+    if mode.canonical() {
         // An embedded interface may refer to this interface through a
         // method parameter or result. Record the recursive edge once.
         let id = std::ptr::from_ref(ty.x);
@@ -127,7 +136,7 @@ pub(super) fn interface<'a>(
         path.push(id);
         for (id, field) in set.methods {
             let method = Method::from_field(id.name(), &field)?;
-            let sig = format_signature(&method.owner, method.sig, true, &path);
+            let sig = format_signature(&method.owner, method.sig, mode, &path);
             rows.push(match id {
                 MethodId::Exported(name) => format!("{name}{sig}"),
                 MethodId::Private(name, pkg) => format!("{pkg}.{name}{sig}"),
@@ -141,7 +150,7 @@ pub(super) fn interface<'a>(
                 let Expr::FuncType(sig) = x else { return None };
                 rows.push(format!("{}{}", name.name, signature(ty, sig, false)));
             } else {
-                embedded.push(ty.at(x).format(full, false));
+                embedded.push(ty.at(x).format_type(mode, trail));
             }
         }
         rows.sort();

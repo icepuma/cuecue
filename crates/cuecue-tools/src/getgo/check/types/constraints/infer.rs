@@ -107,6 +107,12 @@ impl<'ctx> Context<'ctx> {
         Ok(arg)
     }
 
+    fn report(&mut self, errors: Vec<Diagnostic>) {
+        for (pos, msg) in errors {
+            self.error(pos, msg);
+        }
+    }
+
     pub(super) fn call(&mut self, expr: &Expr) {
         let Expr::Call { fun, .. } = expr else { return };
         let call = self.ty(expr);
@@ -114,7 +120,10 @@ impl<'ctx> Context<'ctx> {
         let Some((owner, sig)) = call.function(fun, &mut seen) else {
             return;
         };
-        if let Err((pos, msg)) = call.infer(owner, sig, &mut seen) {
+        let mut errors = Vec::new();
+        let result = call.infer(owner, sig, &mut seen, &mut errors);
+        self.report(errors);
+        if let Err((pos, msg)) = result {
             self.error(pos, msg);
         }
     }
@@ -154,6 +163,7 @@ impl<'a> Ty<'a> {
         mut owner: Self,
         sig: &'a FuncType,
         seen: &mut BTreeSet<*const Expr>,
+        errors: &mut Vec<Diagnostic>,
     ) -> Result<Option<Self>, Diagnostic> {
         let Expr::Call {
             fun,
@@ -165,7 +175,13 @@ impl<'a> Ty<'a> {
             return Ok(None);
         };
         let list = sig.type_params.as_ref().filter(|_| owner.args.is_empty());
-        let explicit = application(fun.unparen()).1;
+        // An index on a collection of functions selects a value. Only a
+        // generic signature consumes the bracketed expressions as types.
+        let explicit = if list.is_some() {
+            application(fun.unparen()).1
+        } else {
+            &[]
+        };
         if explicit.len() > list.map_or(0, FieldList::num_fields) {
             return Ok(None);
         }
@@ -309,9 +325,9 @@ impl<'a> Ty<'a> {
         }
         for (formal, arg) in formals.iter().zip(&actual) {
             if formal.scope == Some(0) {
-                assign::check(self, arg, &owner.at(formal.x))?;
+                errors.extend(assign::check(self, arg, &owner.at(formal.x))?);
             } else {
-                assign::check(self, arg, formal)?;
+                errors.extend(assign::check(self, arg, formal)?);
             }
         }
         if let Some(list) = list {

@@ -1,4 +1,12 @@
 &[
+    ("var a [3]int;var V=a[-1:len(1)]", false),
+    ("var a [3]int;var V=a[4:len(1)]", false),
+    ("var V=[2]int{}[len(1):]", false),
+    ("var a [3]int;var V=a[4:5:len(1)]", false),
+    ("var a [3]int;var V=a[1:2:3]", true),
+    ("var s string;var V=s[0:0:len(1)]", false),
+    ("var a []int;var V=a[1:0]", false),
+    ("var a int;var V=a[len(1):]", false),
     ("var A [3]int;var V=A[3]", false),
     ("var V=[3]int{}[3]", false),
     ("var V=[...]int{1,2}[2]", false),

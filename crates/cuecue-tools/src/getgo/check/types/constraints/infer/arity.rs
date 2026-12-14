@@ -25,7 +25,7 @@ pub(super) fn check(
                 *ellipsis,
                 format!(
                     "cannot use ... in call to non-variadic {}",
-                    call.file.expression(fun)
+                    call.file.operand_text(fun)
                 ),
             ));
         }
@@ -71,7 +71,7 @@ pub(super) fn check(
         })
         .collect::<Vec<_>>()
         .join(", ");
-    let name = call.file.expression(fun);
+    let name = call.file.operand_text(fun);
     Err((
         pos,
         format!("{reason} arguments in call to {name}\n\thave ({have})\n\twant ({want})"),

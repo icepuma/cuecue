@@ -56,9 +56,11 @@ impl Context<'_> {
             Ok(None) => return,
             Err(msg) => return self.errors.push(msg),
         };
-        if let Err((pos, msg)) = self.ty(size).runtime_bound(&arg, "index") {
-            self.error(pos, msg);
-        } else if literal.is_some() {
+        match self.ty(size).runtime_bound(&arg, "index") {
+            Err((pos, msg)) => return self.error(pos, msg),
+            Ok(errors) => self.report(errors),
+        }
+        if literal.is_some() {
             self.error(
                 size.pos(),
                 format!(
@@ -75,31 +77,28 @@ impl Ty<'_> {
         &self,
         arg: &Actual<'_>,
         allow_negative: bool,
-    ) -> Result<(), Diagnostic> {
+    ) -> Result<Vec<Diagnostic>, Diagnostic> {
         if let Some(result) =
             self.e
                 .length_constant(self.pkg, self.iota, self.file, arg.x, allow_negative)
         {
-            return result.map(|_| ()).map_err(|msg| (arg.x.pos(), msg));
+            return result.map(|_| Vec::new()).map_err(|msg| (arg.x.pos(), msg));
         }
         self.runtime_bound(arg, "length")
     }
 
-    fn runtime_bound(&self, arg: &Actual<'_>, what: &str) -> Result<(), Diagnostic> {
+    fn runtime_bound(&self, arg: &Actual<'_>, what: &str) -> Result<Vec<Diagnostic>, Diagnostic> {
         // A non-constant shift can still have an untyped left operand.
         // Go gives that operand type int in both length and index contexts.
         if arg.untyped.is_some() {
             let int = self.at(super::values::basic("int").expect("predeclared int"));
-            if let Some(err) = arg
-                .implicit_error(self, "int")
-                .or_else(|| self.shift_context(arg.x, &int))
-            {
+            if let Some(err) = arg.implicit_error(self, "int") {
                 return Err(err);
             }
-            return Ok(());
+            return Ok(self.update_expr_type(arg.x, &int));
         }
         if matches!(arg.ty.underlying().x, Expr::Ident(n) if super::binary::integer(&n.name)) {
-            return Ok(());
+            return Ok(Vec::new());
         }
         let source = arg.source(self);
         Err((

@@ -115,34 +115,16 @@ impl<'a> Ty<'a> {
         if let Expr::FuncLit { typ, .. } = fun {
             return Some((self.at(fun), typ));
         }
-        if self.member(fun) {
-            return self.at(fun).single(seen)?.ty.callable();
-        }
-        let (pkg, name) = self.symbol(application(fun).0)?;
-        if let Some((file, sig)) = function(pkg, name) {
-            return Some((self.rebind(pkg, file, fun), sig));
-        }
-        // A variable may hold a previously instantiated generic function.
-        let v = pkg.value_decl(name)?;
-        if let Some(t) = v.typ {
-            return self.rebind(pkg, v.file, t).callable();
-        }
-        let init = v.initializer?.unparen();
-        let caller = self.rebind(pkg, v.file, init);
-        if caller.member(init) {
-            return caller.single(seen)?.ty.callable();
-        }
-        let (base, args) = application(init);
-        let (pkg, name) = caller.symbol(base)?;
-        let (file, sig) = function(pkg, name)?;
-        let mut decl = caller.rebind(pkg, file, base);
-        if let Some(list) = &sig.type_params {
-            if args.len() != list.num_fields() {
-                return None;
+        let (base, _) = application(fun);
+        if let Some((pkg, name)) = self.symbol(base) {
+            if let Some((file, sig)) = function(pkg, name) {
+                return Some((self.rebind(pkg, file, fun), sig));
             }
-            decl.args = super::explicit_arguments(&caller, list, args);
+            pkg.value_decl(name)?;
         }
-        Some((decl, sig))
+        // Variables, field selections, indices and calls can yield function
+        // values. Resolve their type by the same rules as other operands.
+        self.at(fun).single(seen)?.ty.callable()
     }
 
     pub(super) fn values(&self, seen: &mut BTreeSet<*const Expr>) -> Option<Vec<Actual<'a>>> {
@@ -285,7 +267,7 @@ impl<'a> Ty<'a> {
                     return Some(vec![typed(ty)]);
                 }
                 if let Some((owner, sig)) = self.function(fun, seen) {
-                    let decl = self.infer(owner, sig, seen).ok()??;
+                    let decl = self.infer(owner, sig, seen, &mut Vec::new()).ok()??;
                     return Some(
                         sig.results
                             .iter()

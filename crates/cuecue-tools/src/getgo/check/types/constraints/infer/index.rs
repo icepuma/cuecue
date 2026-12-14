@@ -1,5 +1,6 @@
 //! go/types/index.go. Resolve the container before checking its indices.
 //! A bad index still leaves the result type available for assignment.
+use super::super::Inputs;
 use super::{Actual, Context, Diagnostic, Expr, Mode, Ty, application, assign, values};
 
 impl<'a> Ty<'a> {
@@ -70,27 +71,51 @@ impl<'a> Ty<'a> {
 }
 
 impl Context<'_> {
-    fn map_index(&self, site: &Ty<'_>, index: &Expr, key: &Ty<'_>) -> Result<(), String> {
-        if let Some(arg) = self.checked_operand(index, "value")? {
-            assign::check_value(site, &arg, key, || "map index".into())
-                .map_err(|(pos, msg)| self.diagnostic(pos, msg))?;
-        }
-        Ok(())
+    fn map_index(
+        &self,
+        site: &Ty<'_>,
+        index: &Expr,
+        key: &Ty<'_>,
+    ) -> Result<Vec<super::Diagnostic>, String> {
+        let Some(arg) = self.checked_operand(index, "value")? else {
+            return Ok(Vec::new());
+        };
+        assign::check_value(site, &arg, key, || "map index".into())
+            .map_err(|(pos, msg)| self.diagnostic(pos, msg))
     }
 
-    pub(in super::super) fn subscript(&mut self, expr: &Expr) -> bool {
-        let (x, indices, usage) = if let Expr::Slice { x, .. } = expr {
-            (x.as_ref(), &[][..], "value")
+    pub(in super::super) fn subscript(
+        &mut self,
+        expr: &Expr,
+        inputs: Option<&mut Inputs<'_, '_>>,
+    ) -> bool {
+        let (x, indices, usage, slice) = if let (
+            Expr::Slice {
+                x, low, high, max, ..
+            },
+            Some(inputs),
+        ) = (expr, inputs)
+        {
+            let bounds = [low, high, max].map(|b| b.as_deref());
+            (x.as_ref(), &[][..], "value", Some((inputs, bounds)))
         } else {
             let (x, indices) = application(expr);
-            (x, indices, "value or type")
+            (x, indices, "value or type", None)
         };
         let site = self.ty(expr);
         let base = match self.checked_operand(x, usage) {
             Ok(Some(base)) => base,
-            Ok(None) => return false,
-            Err(msg) => {
-                self.errors.push(msg);
+            failed => {
+                if let Err(msg) = failed {
+                    self.errors.push(msg);
+                }
+                // Go's check.use visits the bounds of an invalid operand,
+                // but there is no container to check their ranges against.
+                if let Some((inputs, bounds)) = slice {
+                    for bound in bounds.into_iter().flatten() {
+                        inputs.check(self, bound);
+                    }
+                }
                 return false;
             }
         };
@@ -98,6 +123,13 @@ impl Context<'_> {
             Ok((_, u)) => u,
             Err((pos, msg)) => {
                 self.error(pos, msg);
+                // A valid but unsliceable operand ends the slice check
+                // before Go evaluates the bounds.
+                if let Some((inputs, bounds)) = slice {
+                    for bound in bounds.into_iter().flatten() {
+                        inputs.unused.insert(std::ptr::from_ref(bound));
+                    }
+                }
                 return false;
             }
         };
@@ -117,16 +149,21 @@ impl Context<'_> {
             self.error(extra.pos(), "invalid operation: more than one index");
         }
         if let Some(check) = key_check {
-            if let Err(msg) = check {
-                self.errors.push(msg);
+            match check {
+                Ok(errors) => self.report(errors),
+                Err(msg) => self.errors.push(msg),
             }
             return true;
         }
-        if let Expr::Slice { low, high, max, .. } = expr {
+        if let Some((inputs, bounds)) = slice {
             let limit = length.and_then(|n| n.checked_add(1));
-            let bounds = [low, high, max];
-            let values =
-                bounds.map(|bound| bound.as_deref().and_then(|i| self.index_value(i, limit)));
+            let values = bounds.map(|bound| {
+                let i = bound?;
+                if !inputs.check(self, i) {
+                    return None;
+                }
+                self.index_value(i, limit)
+            });
             // Go reports only the first reversed pair, even if the
             // middle index is unknown or invalid.
             for (i, j) in [(0, 1), (0, 2), (1, 2)] {

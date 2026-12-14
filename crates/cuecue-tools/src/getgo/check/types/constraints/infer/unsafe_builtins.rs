@@ -26,7 +26,11 @@ impl<'a> Ty<'a> {
         })
     }
 
-    pub(super) fn unsafe_call(&self, name: &str, args: &[Actual<'_>]) -> Result<(), Diagnostic> {
+    pub(super) fn unsafe_call(
+        &self,
+        name: &str,
+        args: &[Actual<'_>],
+    ) -> Result<Vec<Diagnostic>, Diagnostic> {
         let arg = &args[0];
         let context = || format!("argument to unsafe.{name}");
         let ty = |kind| self.at(basic(kind).expect("predeclared type"));
@@ -35,7 +39,7 @@ impl<'a> Ty<'a> {
                 if arg.untyped == Some("nil") {
                     return Err((arg.x.pos(), format!("use of untyped nil in {}", context())));
                 }
-                assign::check_value(self, arg, &arg.ty, context)?;
+                return assign::check_value(self, arg, &arg.ty, context);
             }
             "Slice" | "SliceData" => {
                 let u = arg.ty.underlying();
@@ -52,15 +56,19 @@ impl<'a> Ty<'a> {
                     ));
                 }
             }
-            "Add" => assign::check_value(self, arg, &ty("unsafe.Pointer"), context)?,
-            "String" => assign::check_value(self, arg, &ty("byte").pointer(), context)?,
-            "StringData" => assign::check_value(self, arg, &ty("string"), context)?,
+            "Add" => {
+                assign::check_value(self, arg, &ty("unsafe.Pointer"), context)?;
+            }
+            "String" => {
+                assign::check_value(self, arg, &ty("byte").pointer(), context)?;
+            }
+            "StringData" => return assign::check_value(self, arg, &ty("string"), context),
             _ => unreachable!("unknown unsafe built-in"),
         }
         if let Some(length) = args.get(1) {
-            self.unsafe_length(length, name == "Add")?;
+            return self.unsafe_length(length, name == "Add");
         }
-        Ok(())
+        Ok(Vec::new())
     }
 }
 

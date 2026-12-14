@@ -1,4 +1,13 @@
 &[
+    ("var V=func(x int)int{return x}(\"s\")", false),
+    ("var V=func(x int)int{return x}()", false),
+    ("var fs []func(int)int;var V=fs[0](\"a\")", false),
+    ("var fs []func(int)int;var V=fs[0](1)", true),
+    ("var fs []func(int)int;var V=fs[0]()", false),
+    ("func get()func(int)int;var V=get()(1,2)", false),
+    ("var ptr *func(int)int;var V=(*ptr)(\"s\")", false),
+    ("var a any;var V=a.(func(int)int)(\"s\")", false),
+    ("var V=[]func(int)int{}[0](\"s\")", false),
     ("func G[T any](T)[]T{return nil};func F[A,B,C any](func(A)C,func(B)C,A)B{panic(0)};var V=F(G,G,1)", true),
     ("func G[T any](T)[]T{return nil};func F[A any](func(A)A)A{panic(0)};var V=F(G)", false),
     ("func Id[T any](x T)T{return x}; func Use(f func(int)int)int{return 0};var V=Use(Id)", true),

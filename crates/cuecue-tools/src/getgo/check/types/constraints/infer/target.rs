@@ -169,24 +169,15 @@ impl Context<'_> {
         if target.invalid_type() || arg.ty.invalid_type() {
             return;
         }
-        if arg.untyped.and_then(super::values::rank).is_some() {
-            let materialized = if target.underlying().interface() {
-                &arg.ty
-            } else {
-                &target
-            };
-            if let Some((pos, msg)) = site.shift_context(x, materialized) {
-                return self.error(pos, msg);
-            }
-        }
-        if let Err((pos, msg)) = assign::check_value(&site, arg, &target, || {
+        match assign::check_value(&site, arg, &target, || {
             if constant {
                 "constant declaration".into()
             } else {
                 "variable declaration".into()
             }
         }) {
-            self.error(pos, msg);
+            Ok(errors) => self.report(errors),
+            Err((pos, msg)) => self.error(pos, msg),
         }
     }
 }
@@ -203,9 +194,9 @@ impl Ty<'_> {
             && count == 2
             && matches!(arg.mode, Mode::CommaOk | Mode::MapIndex)
         {
-            if let Err(err) = assign::check_value(self, arg, dest, || "multiple assignment".into())
-            {
-                errors.push(err);
+            match assign::check_value(self, arg, dest, || "multiple assignment".into()) {
+                Ok(issues) => errors.extend(issues),
+                Err(err) => errors.push(err),
             }
             let base = dest.underlying();
             if base.key() != "bool" && !base.interface() {

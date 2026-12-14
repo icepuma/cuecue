@@ -59,14 +59,18 @@ pub(super) fn source(call: &Ty<'_>, x: &Expr) -> String {
     call.file.operand_text(x)
 }
 
-pub(super) fn check(call: &Ty<'_>, arg: &Actual<'_>, want: &Ty<'_>) -> Result<(), Diagnostic> {
+pub(super) fn check(
+    call: &Ty<'_>,
+    arg: &Actual<'_>,
+    want: &Ty<'_>,
+) -> Result<Vec<Diagnostic>, Diagnostic> {
     let Expr::Call { fun, .. } = call.x else {
         unreachable!("assignment requires a call")
     };
     check_value(call, arg, want, || {
         let name = match call.pkg.builtin(fun) {
             Some(name @ ("print" | "println")) => format!("built-in {name}"),
-            _ => call.at(fun).text(),
+            _ => call.file.operand_text(fun),
         };
         format!("argument to {name}")
     })
@@ -77,10 +81,10 @@ pub(super) fn check_value(
     arg: &Actual<'_>,
     want: &Ty<'_>,
     context: impl Fn() -> String,
-) -> Result<(), Diagnostic> {
+) -> Result<Vec<Diagnostic>, Diagnostic> {
     let actual = &arg.ty;
     if arg.untyped.is_none() && actual.key() == want.key() {
-        return Ok(());
+        return Ok(Vec::new());
     }
     let u = want.underlying();
     let error = |desc: String, target: &Ty<'_>, cause: &str| {
@@ -95,7 +99,7 @@ pub(super) fn check_value(
     };
     if arg.untyped == Some("nil") {
         return if nilable(&u) {
-            Ok(())
+            Ok(Vec::new())
         } else {
             Err(error("nil".into(), want, ""))
         };
@@ -110,7 +114,7 @@ pub(super) fn check_value(
         if let Expr::Ident(n) = base.x {
             let name = n.name.as_str();
             if !u.interface() && name == kind && matches!(kind, "bool" | "string") {
-                return Ok(());
+                return Ok(Vec::new());
             }
             if super::values::rank(kind).is_some()
                 && crate::getgo::render::numeric(name)
@@ -126,7 +130,7 @@ pub(super) fn check_value(
                     return Err(error(desc, target, reason));
                 }
                 if !u.interface() {
-                    return Ok(());
+                    return Ok(Vec::new());
                 }
             } else if super::values::rank(kind).is_some()
                 && (crate::getgo::render::numeric(name)
@@ -142,18 +146,29 @@ pub(super) fn check_value(
                         return Err(error(desc, target, reason));
                     }
                     value = Some(text);
-                } else if let Some(err) = call.shift_context(arg.x, target) {
-                    return Err(err);
+                } else {
+                    let mut errors = call.update_expr_type(arg.x, target);
+                    if u.interface()
+                        && let Some(cause) = failure(actual, want)
+                    {
+                        let desc = format!(
+                            "{} (value of {})",
+                            arg.source(call),
+                            actual.described_type()
+                        );
+                        errors.push(error(desc, want, &cause));
+                    }
+                    return Ok(errors);
                 }
                 if !u.interface() {
-                    return Ok(());
+                    return Ok(Vec::new());
                 }
             }
         }
     }
 
     let Some(cause) = failure(actual, want) else {
-        return Ok(());
+        return Ok(Vec::new());
     };
 
     let s = arg.source(call);

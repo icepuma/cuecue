@@ -1,6 +1,6 @@
 //! Composite literal checks follow go/types.compositeLit and indexedElts.
 mod structure;
-use super::super::Literal;
+use super::super::Inputs;
 use super::{BTreeSet, Context, Expr, Ty, assign};
 use crate::getgo::render::Bound;
 
@@ -28,7 +28,7 @@ impl<'ctx> Context<'ctx> {
 
     pub(in super::super) fn literal_elements(
         &mut self,
-        literal: &mut Literal<'_, '_>,
+        literal: &mut Inputs<'_, '_>,
         ty: &Ty<'_>,
         expr: &Expr,
     ) {
@@ -53,7 +53,7 @@ impl<'ctx> Context<'ctx> {
 
     fn indexed_elements(
         &mut self,
-        literal: &mut Literal<'_, '_>,
+        literal: &mut Inputs<'_, '_>,
         element: &Ty<'_>,
         limit: Option<u64>,
         elts: &[Expr],
@@ -95,7 +95,7 @@ impl<'ctx> Context<'ctx> {
 
     fn map_elements(
         &mut self,
-        literal: &mut Literal<'_, '_>,
+        literal: &mut Inputs<'_, '_>,
         key_type: &Ty<'_>,
         value_type: &Ty<'_>,
         elts: &[Expr],
@@ -130,7 +130,7 @@ impl<'ctx> Context<'ctx> {
 
     fn element<'a>(
         &mut self,
-        literal: &mut Literal<'_, '_>,
+        literal: &mut Inputs<'_, '_>,
         want: &Ty<'a>,
         value: &'a Expr,
         context: &str,
@@ -183,10 +183,12 @@ impl<'ctx> Context<'ctx> {
                 return None;
             }
         };
-        if let Err((pos, msg)) = assign::check_value(&self.ty(value), &arg, want, || context.into())
-        {
-            self.error(pos, msg);
-            return None;
+        match assign::check_value(&self.ty(value), &arg, want, || context.into()) {
+            Err((pos, msg)) => {
+                self.error(pos, msg);
+                return None;
+            }
+            Ok(errors) => self.report(errors),
         }
         Some(arg.ty)
     }

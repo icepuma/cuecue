@@ -56,7 +56,7 @@ impl Ty<'_> {
             )]),
             _ if x.untyped.and_then(values::rank).is_some() => {
                 let target = self.at(values::basic("complex128").expect("predeclared complex128"));
-                Ok(self.shift_context(x.x, &target).into_iter().collect())
+                Ok(self.update_expr_type(x.x, &target))
             }
             _ if matches!(x.ty.underlying().key().as_str(), "complex64" | "complex128") => {
                 Ok(Vec::new())
@@ -72,7 +72,7 @@ impl Ty<'_> {
     }
 
     fn complex(&self, x: &Actual<'_>, y: &Actual<'_>) -> NumericResult {
-        let mut shift = None;
+        let mut errors = Vec::new();
         let mut a = x.type_name();
         let mut b = y.type_name();
         let base = match (x.untyped, y.untyped) {
@@ -90,14 +90,13 @@ impl Ty<'_> {
                     })
                 {
                     let float = self.at(values::basic("float64").expect("predeclared float64"));
-                    let mut errors = Vec::new();
                     let mut valid = true;
                     for arg in [x, y] {
                         if let Some(err) = arg.implicit_error(self, "float64") {
                             valid = false;
                             errors.push(err);
-                        } else if let Some(err) = self.shift_context(arg.x, &float) {
-                            errors.push(err);
+                        } else {
+                            errors.extend(self.update_expr_type(arg.x, &float));
                         }
                     }
                     return if valid { Ok(errors) } else { Err(errors) };
@@ -133,7 +132,7 @@ impl Ty<'_> {
                     if let Some(err) = val.implicit_error(self, &u.text()) {
                         return Err(vec![err]);
                     }
-                    shift = self.shift_context(val.x, &typed.ty);
+                    errors.extend(self.update_expr_type(val.x, &typed.ty));
                     *text = typed.ty.text();
                 }
                 u.key()
@@ -155,7 +154,7 @@ impl Ty<'_> {
                 format!("invalid argument: arguments have type {a}, expected floating-point"),
             )]);
         }
-        Ok(shift.into_iter().collect())
+        Ok(errors)
     }
 
     fn extrema(&self, name: &str, args: &[Actual<'_>]) -> NumericResult {
@@ -229,7 +228,7 @@ impl Ty<'_> {
             .chain(
                 args.iter()
                     .filter(|arg| arg.untyped.is_some())
-                    .filter_map(|arg| self.shift_context(arg.x, &current.ty)),
+                    .flat_map(|arg| self.update_expr_type(arg.x, &current.ty)),
             )
             .collect())
     }

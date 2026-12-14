@@ -16,13 +16,17 @@ impl Context<'_> {
             self.error(pos, msg);
         } else if value.untyped == Some("nil") {
             self.error(arg.pos(), "use of untyped nil in argument to new");
-        } else if let Err((pos, msg)) = assign::check(&ty, &value, &value.ty) {
-            self.error(pos, msg);
-        } else if self.file.go_minor(self.pkg).is_some_and(|v| v < 26) {
-            self.error(
-                call.pos(),
-                format!("new({}) requires go1.26 or later", assign::source(&ty, arg)),
-            );
+        } else {
+            match assign::check(&ty, &value, &value.ty) {
+                Ok(errors) => self.report(errors),
+                Err((pos, msg)) => return self.error(pos, msg),
+            }
+            if self.file.go_minor(self.pkg).is_some_and(|v| v < 26) {
+                self.error(
+                    call.pos(),
+                    format!("new({}) requires go1.26 or later", assign::source(&ty, arg)),
+                );
+            }
         }
     }
 }

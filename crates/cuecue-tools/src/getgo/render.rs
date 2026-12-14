@@ -970,6 +970,10 @@ impl<'a> Writer<'a> {
                     .map_or_else(String::new, |v| v.to_string())
             },
             &|x| {
+                // Qualify the base and each type argument separately.
+                if matches!(x, Expr::Index { .. } | Expr::IndexList { .. }) {
+                    return None;
+                }
                 let (owner, n) = r.scope.named(e, x)?;
                 if owner.import_path == pkg.import_path {
                     return Some(n.to_owned());

@@ -1,7 +1,7 @@
 //! Struct literals use field names or declaration order. Go 1.27 also
 //! accepts promoted fields if no pointer indirection is needed.
 use super::super::{FieldList, Selection, methods, selector, token};
-use super::{Context, Expr, Literal, Ty};
+use super::{Context, Expr, Inputs, Ty};
 use crate::getgo::{check::field_names, exported};
 
 const MIXED: &str = "mixture of field:value and value elements in struct literal";
@@ -9,7 +9,7 @@ const MIXED: &str = "mixture of field:value and value elements in struct literal
 impl Context<'_> {
     pub(super) fn struct_elements(
         &mut self,
-        literal: &mut Literal<'_, '_>,
+        literal: &mut Inputs<'_, '_>,
         ty: &Ty<'_>,
         fields: &FieldList,
         elts: &[Expr],
@@ -70,7 +70,7 @@ impl Context<'_> {
         }
     }
 
-    fn keyed_fields(&mut self, literal: &mut Literal<'_, '_>, ty: &Ty<'_>, elts: &[Expr]) {
+    fn keyed_fields(&mut self, literal: &mut Inputs<'_, '_>, ty: &Ty<'_>, elts: &[Expr]) {
         let base = ty.underlying();
         let mut visited = std::collections::BTreeMap::<Vec<usize>, &str>::new();
         for entry in elts {

@@ -915,10 +915,7 @@ impl<'a> Checker<'a, '_> {
                     if check_callee {
                         self.guard_checks(arg_start, expr);
                     }
-                    if valid_args
-                        && (indexed
-                            || matches!(fun.unparen(), Expr::Ident(_) | Expr::Selector { .. }))
-                    {
+                    if valid_args {
                         if builtin.is_some() {
                             self.defer(constraints::Check::Builtin(expr, usage));
                         } else {
@@ -947,10 +944,7 @@ impl<'a> Checker<'a, '_> {
                     x, low, high, max, ..
                 } => {
                     self.initializer(x);
-                    for index in [low, high, max].into_iter().flatten() {
-                        self.initializer(index);
-                    }
-                    self.defer(constraints::Check::Expression(expr));
+                    self.slice_bounds(expr, [low, high, max].map(|b| b.as_deref()));
                 }
                 _ => return true,
             }

@@ -34,8 +34,12 @@ impl Context<'_> {
         let error = if matches!(op, Token::Shl | Token::Shr) {
             site.shift_error(&a, &b)
         } else {
-            site.match_operands(&mut a, &mut b)
-                .or_else(|| site.binary_error(&a, *op, &b))
+            let mut errors = Vec::new();
+            let failure = site
+                .match_operands(&mut a, &mut b, &mut errors)
+                .or_else(|| site.binary_error(&a, *op, &b, &mut errors));
+            self.report(errors);
+            failure
         };
         if let Some((pos, msg)) = error {
             self.error(pos, msg);
@@ -46,7 +50,12 @@ impl Context<'_> {
 }
 
 impl Ty<'_> {
-    fn match_operands<'a>(&self, a: &mut Actual<'a>, b: &mut Actual<'a>) -> Option<Diagnostic> {
+    fn match_operands<'a>(
+        &self,
+        a: &mut Actual<'a>,
+        b: &mut Actual<'a>,
+        errors: &mut Vec<Diagnostic>,
+    ) -> Option<Diagnostic> {
         let (val, other) = match (a.untyped, b.untyped) {
             (None, None) => return None,
             (Some(x), Some(y)) => {
@@ -77,19 +86,23 @@ impl Ty<'_> {
         if u.interface() {
             val.untyped = None;
         } else if is_number || target == kind {
-            if let Some(error) = val
-                .implicit_error(self, &target)
-                .or_else(|| self.shift_context(val.x, &other.ty))
-            {
+            if let Some(error) = val.implicit_error(self, &target) {
                 return Some(error);
             }
+            errors.extend(self.update_expr_type(val.x, &other.ty));
             val.ty = other.ty.clone();
             val.untyped = None;
         }
         None
     }
 
-    fn binary_error(&self, a: &Actual<'_>, op: Token, b: &Actual<'_>) -> Option<Diagnostic> {
+    fn binary_error(
+        &self,
+        a: &Actual<'_>,
+        op: Token,
+        b: &Actual<'_>,
+        errors: &mut Vec<Diagnostic>,
+    ) -> Option<Diagnostic> {
         let compare = matches!(
             op,
             Token::Eql | Token::Neq | Token::Lss | Token::Leq | Token::Gtr | Token::Geq
@@ -137,10 +150,13 @@ impl Ty<'_> {
                     }
                 }
             }
-            return [a, b]
-                .into_iter()
-                .filter(|v| v.untyped.and_then(values::rank).is_some())
-                .find_map(|v| self.shift_context(v.x, &v.ty));
+            errors.extend(
+                [a, b]
+                    .into_iter()
+                    .filter(|v| v.untyped.and_then(values::rank).is_some())
+                    .flat_map(|v| self.update_expr_type(v.x, &v.ty)),
+            );
+            return None;
         }
         let kind = a.ty.underlying().text();
         let valid = match op {
@@ -208,57 +224,73 @@ impl Ty<'_> {
         None
     }
 
-    // A non-constant shift materializes an untyped left operand at the
-    // final type of the surrounding arithmetic expression (go/types.updateExprType).
-    pub(super) fn shift_context(&self, x: &Expr, target: &Ty<'_>) -> Option<Diagnostic> {
-        let mut pending = vec![x];
-        while let Some(expr) = pending.pop() {
-            match expr.unparen() {
+    // go/types.updateExprType finalizes the operands of untyped runtime
+    // arithmetic. A folded subexpression is converted as a whole; the
+    // right operand of a shift already has its own type.
+    pub(super) fn update_expr_type(&self, x: &Expr, target: &Ty<'_>) -> Vec<Diagnostic> {
+        let mut errors = Vec::new();
+        let kind = target.underlying().text();
+        if !matches!(
+            self.e.is_constant(self.pkg, self.iota, None, self.file, x),
+            Ok(false)
+        ) {
+            return errors;
+        }
+        let mut pending = vec![(x, false, false)];
+        while let Some((expr, lhs, finalize)) = pending.pop() {
+            if finalize {
+                if lhs && !integer(&kind) {
+                    errors.push((
+                        expr.pos(),
+                        format!(
+                            "invalid operation: shifted operand {} (type {}) must be integer",
+                            self.file.operand_text(expr),
+                            target.text()
+                        ),
+                    ));
+                } else if let Some(mut arg) = self.at(expr).single(&mut BTreeSet::new()) {
+                    arg.x = expr;
+                    if let Some(err) = arg.implicit_error(self, &kind) {
+                        errors.push(err);
+                    }
+                }
+                continue;
+            }
+            if let Expr::Paren { x, .. } = expr {
+                pending.push((expr, lhs, true));
+                pending.push((x, false, false));
+                continue;
+            }
+            if matches!(
+                self.e
+                    .is_constant(self.pkg, self.iota, None, self.file, expr),
+                Ok(true)
+            ) {
+                pending.push((expr, lhs, true));
+                continue;
+            }
+            if lhs {
+                pending.push((expr, true, true));
+            }
+            match expr {
                 Expr::Binary {
                     x,
                     op: Token::Shl | Token::Shr,
-                    y,
                     ..
-                } => {
-                    if matches!(
-                        self.e.is_constant(self.pkg, self.iota, None, self.file, y),
-                        Ok(true)
-                    ) {
-                        pending.push(x);
-                        continue;
-                    }
-                    let mut lhs = self.at(x).single(&mut BTreeSet::new())?;
-                    if lhs.untyped.is_none() {
-                        continue;
-                    }
-                    lhs.x = x;
-                    let kind = target.underlying().text();
-                    if number(&kind) && !integer(&kind) {
-                        return Some((
-                            x.pos(),
-                            format!(
-                                "invalid operation: shifted operand {} (type {}) must be integer",
-                                self.file.operand_text(x),
-                                target.text()
-                            ),
-                        ));
-                    }
-                    if integer(&kind)
-                        && let Some(err) = lhs.implicit_error(self, &kind)
-                    {
-                        return Some(err);
-                    }
-                    pending.push(x);
-                }
+                } => pending.push((x, true, false)),
+                Expr::Binary {
+                    op: Token::Eql | Token::Neq | Token::Lss | Token::Leq | Token::Gtr | Token::Geq,
+                    ..
+                } => {}
                 Expr::Binary { x, y, .. } => {
-                    pending.push(y);
-                    pending.push(x);
+                    pending.push((y, false, false));
+                    pending.push((x, false, false));
                 }
-                Expr::Unary { x, .. } => pending.push(x),
+                Expr::Unary { x, .. } => pending.push((x, false, false)),
                 _ => {}
             }
         }
-        None
+        errors
     }
 
     pub(super) fn composite_kind(&self) -> Option<&'static str> {

@@ -88,11 +88,20 @@ impl Context<'_> {
             }
             "nil".into()
         } else {
-            let Some(reason) = assign::failure(actual, &target) else {
+            let failure = assign::failure(actual, &target);
+            let untyped_number = value.untyped.and_then(super::values::rank).is_some();
+            if failure.is_none()
+                || actual.convertible(&target)
+                || untyped_number && super::binary::number(&dest.key())
+            {
+                if untyped_number {
+                    let final_type = if dest.interface() { actual } else { &target };
+                    self.report(target.update_expr_type(arg, final_type));
+                }
                 return;
-            };
-            if actual.convertible(&target) {
-                return;
+            }
+            if value.untyped.is_none() {
+                cause = failure.unwrap_or_default();
             }
             let source = assign::source(&target, arg);
             if let Some((text, _)) = self
@@ -101,7 +110,6 @@ impl Context<'_> {
             {
                 assign::constant(&source, &text, value.untyped, actual)
             } else {
-                cause = reason;
                 format!("{source} ({})", value.description())
             }
         };
@@ -112,42 +120,17 @@ impl Context<'_> {
     }
 }
 
-impl<'a> Ty<'a> {
+impl Ty<'_> {
     fn string_slice(&self) -> bool {
         matches!(self.x,Expr::ArrayType { len:None,elt,.. } if matches!(self.at(elt).underlying().key().as_str(),"uint8"|"int32"))
-    }
-
-    fn identical_ignoring_tags(&self, other: &Self) -> bool {
-        if self.key() == other.key() {
-            return true;
-        }
-        let (Expr::StructType { fields: a, .. }, Expr::StructType { fields: b, .. }) =
-            (self.x, other.x)
-        else {
-            return false;
-        };
-        let fields = |list: &'a super::FieldList| {
-            list.list.iter().flat_map(|f| {
-                let names = f
-                    .names
-                    .iter()
-                    .map(|n| Some(n.name.as_str()))
-                    .chain(f.names.is_empty().then_some(None));
-                names.zip(std::iter::repeat(f.typ.as_ref()))
-            })
-        };
-        a.num_fields() == b.num_fields() && fields(a).zip(fields(b)).all(|((n,x),(m,y))|{
-            n == m && (n.is_none_or(crate::getgo::exported) || self.pkg.import_path==other.pkg.import_path)
-            && matches!((x,y),(Some(x),Some(y)) if self.at(x).identical_ignoring_tags(&other.at(y)))
-        })
     }
 
     fn convertible(&self, target: &Self) -> bool {
         let from = self.underlying();
         let to = target.underlying();
-        let a = from.key();
-        let b = to.key();
-        if from.identical_ignoring_tags(&to) || numeric(&a) && numeric(&b) {
+        let a = from.conversion_key();
+        let b = to.conversion_key();
+        if a == b || numeric(&a) && numeric(&b) {
             return true;
         }
         let complex = |n: &str| matches!(n, "complex64" | "complex128");
@@ -173,10 +156,8 @@ impl<'a> Ty<'a> {
             && pointer(&from)
             && pointer(&to)
         {
-            return from
-                .at(x)
-                .underlying()
-                .identical_ignoring_tags(&to.at(y).underlying());
+            return from.at(x).underlying().conversion_key()
+                == to.at(y).underlying().conversion_key();
         }
         if let Expr::ArrayType { len: None, elt, .. } = from.x {
             let array = match to.x {

@@ -121,6 +121,13 @@ pub(super) fn qualified_name<'a>(
     length: &mut impl FnMut(&'a Expr) -> String,
     qualify: &impl Fn(&'a Expr) -> Option<String>,
 ) -> String {
+    if matches!(
+        x,
+        Expr::StructType { .. } | Expr::Index { .. } | Expr::IndexList { .. }
+    ) && let Some(name) = qualify(x)
+    {
+        return name;
+    }
     match x {
         Expr::Star { x, .. } => format!("*{}", qualified_name(file, x, length, qualify)),
         Expr::Paren { x, .. } => qualified_name(file, x, length, qualify),

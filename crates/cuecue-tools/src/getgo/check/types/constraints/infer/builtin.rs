@@ -99,7 +99,7 @@ impl Context<'_> {
             return self.offset(&args[0]) && self.check_layout(call);
         }
         if imported.is_some() {
-            let diagnostic = site.unsafe_call(name, &actual).err();
+            let result = site.unsafe_call(name, &actual);
             let version = match name {
                 "Add" | "Slice" => 17,
                 "String" | "StringData" | "SliceData" => 20,
@@ -111,9 +111,12 @@ impl Context<'_> {
                     format!("unsafe.{name} requires go1.{version} or later"),
                 );
             }
-            if let Some((pos, msg)) = diagnostic {
-                self.error(pos, msg);
-                return false;
+            match result {
+                Err((pos, msg)) => {
+                    self.error(pos, msg);
+                    return false;
+                }
+                Ok(errors) => self.report(errors),
             }
             return name != "Sizeof" || self.check_layout(call);
         }
@@ -144,12 +147,16 @@ impl Context<'_> {
             name,
             "clear" | "close" | "delete" | "panic" | "print" | "println"
         ) {
-            let (pos, msg) = site.statement(name, &actual).err().unwrap_or_else(|| {
-                (
-                    call.pos(),
-                    format!("{} (no value) used as {usage}", site.call_text()),
-                )
-            });
+            let (pos, msg) = match site.statement(name, &actual) {
+                Err(err) => err,
+                Ok(errors) => {
+                    self.report(errors);
+                    (
+                        call.pos(),
+                        format!("{} (no value) used as {usage}", site.call_text()),
+                    )
+                }
+            };
             if name == "clear" && self.file.go_minor(self.pkg).is_some_and(|v| v < 21) {
                 self.error(fun.pos(), "clear requires go1.21 or later");
             }
@@ -189,7 +196,8 @@ impl<'a> Ty<'a> {
 
     // Package initializers require a value. Diagnose invalid operands
     // before reporting that a valid statement produces no value.
-    fn statement(&self, name: &str, args: &[Actual<'a>]) -> Result<(), Diagnostic> {
+    fn statement(&self, name: &str, args: &[Actual<'a>]) -> Result<Vec<Diagnostic>, Diagnostic> {
+        let mut errors = Vec::new();
         if matches!(name, "panic" | "print" | "println") {
             for arg in args {
                 if arg.untyped == Some("nil") {
@@ -200,15 +208,17 @@ impl<'a> Ty<'a> {
                         ));
                     }
                 } else {
-                    assign::check(self, arg, &arg.ty)?;
+                    errors.extend(assign::check(self, arg, &arg.ty)?);
                 }
             }
-            return Ok(());
+            return Ok(errors);
         }
         let arg = &args[0];
         let base = arg.ty.underlying();
         let error = match (name, base.x) {
-            ("clear", Expr::MapType { .. } | Expr::ArrayType { len: None, .. }) => return Ok(()),
+            ("clear", Expr::MapType { .. } | Expr::ArrayType { len: None, .. }) => {
+                return Ok(errors);
+            }
             ("clear", _) => format!(
                 "invalid argument: cannot clear {}: argument must be (or constrained by) map or slice",
                 arg.operand(self)
@@ -217,7 +227,7 @@ impl<'a> Ty<'a> {
                 "invalid operation: cannot close receive-only channel {}",
                 arg.operand(self)
             ),
-            ("close", Expr::ChanType { .. }) => return Ok(()),
+            ("close", Expr::ChanType { .. }) => return Ok(errors),
             ("close", _) => format!(
                 "invalid operation: cannot close non-channel {}",
                 arg.operand(self)
@@ -283,14 +293,11 @@ impl<'a> Ty<'a> {
             if elem.key() == "uint8" && args[1].is_string() {
                 return Ok(Vec::new());
             }
-            return Ok(assign::check(self, &args[1], &elem.slice())
-                .err()
-                .into_iter()
-                .collect());
+            return Ok(assign::check(self, &args[1], &elem.slice()).unwrap_or_else(|e| vec![e]));
         }
         Ok(args[1..]
             .iter()
-            .filter_map(|arg| assign::check(self, arg, &elem).err())
+            .flat_map(|arg| assign::check(self, arg, &elem).unwrap_or_else(|e| vec![e]))
             .collect())
     }
 }

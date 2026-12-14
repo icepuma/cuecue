@@ -1,4 +1,13 @@
 &[
+    ("var n uint;var V=make([]int,1<<n+1.5)", false),
+    ("var n uint;var V uint8=1<<n+256", false),
+    ("var n uint;var V=append([]uint8{},1<<n+(-1))", false),
+    ("var n uint;var V=byte(1<<n+256+257)", false),
+    ("var n uint;var V=map[byte]int{}[1<<n+256]", false),
+    ("var n uint;var V=float32(1<<n+1i)", false),
+    ("var n uint;var V=func(x uint8)uint8{return x}(1<<n+1.5)", false),
+    ("var n uint;var V uint8=1<<n+(256-1)", true),
+    ("var n uint;var V=byte(1<<n+(1.5+0.5))", true),
     ("var V=&1", false),
     ("var V=*1", false),
     ("var V=<-1", false),
