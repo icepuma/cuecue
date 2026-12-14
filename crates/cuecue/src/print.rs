@@ -239,9 +239,9 @@ impl Context {
             (out.tree, out.root)
         } else {
             p.preserve_defaults = !fmt.plus;
-            let root = if let Some((x, b)) = p.ctx.rt.child_error(v.0)
+            let root = if let Some((x, b)) = p.ctx.rt.child_error(v.vertex(p.ctx.id))
                 && !b.is_incomplete()
-                && let Some(e) = p.error(Value::new(x))
+                && let Some(e) = p.error(p.ctx.id.value(x))
             {
                 p.bottom(Some(&e))
             } else {
@@ -307,7 +307,10 @@ impl Printer<'_> {
                 self.file(v)
             } else {
                 let postfix = self.postfix;
-                self.pivot = self.ctx.rt.eval_pivot(v.0, opts.inline_imports, postfix);
+                self.pivot =
+                    self.ctx
+                        .rt
+                        .eval_pivot(v.vertex(self.ctx.id), opts.inline_imports, postfix);
                 let mut decls = self.data(v);
                 if let Some(mut s) = self.pivot.take() {
                     let lets = self.ctx.rt.pivot_lets(&mut s);
@@ -673,7 +676,7 @@ impl<'a> Printer<'a> {
             return None;
         }
         let e = if let Some(s) = &mut self.pivot {
-            self.ctx.rt.leaf_syntax_in(s, v.0)
+            self.ctx.rt.leaf_syntax_in(s, v.vertex(self.ctx.id))
         } else {
             let postfix = self.postfix;
             self.ctx.leaf_syntax_for(v, postfix)
@@ -837,7 +840,7 @@ impl<'a> Printer<'a> {
         }
         if let Some(d) = self.alternatives(v) {
             let defaults = if self.preserve_defaults {
-                self.ctx.rt.disjunction_default_count(v.0)
+                self.ctx.rt.disjunction_default_count(v.vertex(self.ctx.id))
             } else {
                 0
             };
@@ -882,7 +885,7 @@ impl<'a> Printer<'a> {
             let fs = self.shown(v);
             let mut elts = Vec::new();
             if self.scope.is_some() && self.opts.attributes {
-                for (a, _) in self.ctx.rt.decl_attributes(v.0) {
+                for (a, _) in self.ctx.rt.decl_attributes(v.vertex(self.ctx.id)) {
                     let attr = self.attr(&a.name, &a.body);
                     self.t.set_rel(attr, RelPos::NoSpace);
                     elts.push(attr);

@@ -60,6 +60,18 @@ pub enum Imp {
     Dyn(DynFn),
 }
 
+impl PartialEq for Imp {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Static(a), Self::Static(b)) => std::ptr::fn_addr_eq(*a, *b),
+            (Self::Dyn(a), Self::Dyn(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        }
+    }
+}
+
+impl Eq for Imp {}
+
 impl fmt::Debug for Imp {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
@@ -96,7 +108,7 @@ pub enum Mode {
 }
 
 /// A builtin function.
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Func {
     /// Qualified name for messages, e.g. `strings.MinRunes` (or `len`).
     pub name: String,
@@ -130,7 +142,7 @@ impl fmt::Debug for Func {
 }
 
 /// A constant member of a builtin package.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Const {
     Int(i64),
     /// An integer or decimal in CUE literal syntax (arbitrary precision).
@@ -306,6 +318,9 @@ type PackageEntry = (String, Vec<(String, Value)>, Option<String>, bool);
 pub struct Registry {
     funcs: Vec<Func>,
     packages: Vec<PackageEntry>,
+    // Available by index to transferred graphs only. Importing a value must not
+    // change the packages that later compilations resolve by name.
+    imported: Vec<PackageEntry>,
 }
 
 impl Registry {
@@ -323,11 +338,7 @@ impl Registry {
         let mut members = Vec::new();
         for (name, m) in pkg.members {
             let v = match m {
-                Member::Func(f) => {
-                    let id = FuncId(u32::try_from(self.funcs.len()).unwrap_or(u32::MAX));
-                    self.funcs.push(f);
-                    Value::Func(id, None)
-                }
+                Member::Func(f) => Value::Func(self.push_func(f), None),
                 Member::Const(c) => const_value(&c),
             };
             members.push((name, v));
@@ -335,6 +346,17 @@ impl Registry {
         self.packages.retain(|(p, ..)| *p != pkg.path);
         self.packages
             .push((pkg.path, members, pkg.cue, pkg.cue_positions));
+    }
+
+    pub(crate) fn push_func(&mut self, f: Func) -> FuncId {
+        let id = FuncId(u32::try_from(self.funcs.len()).unwrap_or(u32::MAX));
+        self.funcs.push(f);
+        id
+    }
+
+    pub(crate) fn find_func(&self, f: &Func) -> Option<FuncId> {
+        let i = self.funcs.iter().position(|other| other == f)?;
+        Some(FuncId(u32::try_from(i).ok()?))
     }
 
     pub fn func(&self, id: FuncId) -> Option<&Func> {
@@ -354,18 +376,35 @@ impl Registry {
         self.packages.iter().position(|(p, ..)| p == path)
     }
 
+    fn package(&self, idx: usize) -> Option<&PackageEntry> {
+        self.packages.iter().chain(&self.imported).nth(idx)
+    }
+
+    pub(crate) fn import_package(
+        &mut self,
+        src: &Self,
+        idx: usize,
+        members: Vec<(String, Value)>,
+    ) -> usize {
+        let (path, _, cue, positions) = src.package(idx).expect("registered package");
+        let index = self.packages.len() + self.imported.len();
+        self.imported
+            .push((path.clone(), members, cue.clone(), *positions));
+        index
+    }
+
     pub(crate) fn package_members(&self, idx: usize) -> &[(String, Value)] {
-        self.packages.get(idx).map_or(&[], |p| &p.1)
+        self.package(idx).map_or(&[], |p| &p.1)
     }
 
     pub(crate) fn package_cue(&self, idx: usize) -> Option<&str> {
-        self.packages.get(idx).and_then(|p| p.2.as_deref())
+        self.package(idx).and_then(|p| p.2.as_deref())
     }
 
     /// The import path and CUE source of package `idx` if positions in its source are
     /// reported (see [`Package::cue_source`]).
     pub(crate) fn package_source(&self, idx: usize) -> Option<(&str, &str)> {
-        let p = self.packages.get(idx).filter(|p| p.3)?;
+        let p = self.package(idx).filter(|p| p.3)?;
         Some((&p.0, p.2.as_deref()?))
     }
 

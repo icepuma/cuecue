@@ -2,6 +2,24 @@
 use crate::Case;
 
 pub fn export<E>(case: &Case<E>) -> Result<Vec<serde_json::Value>, String> {
+    let (mut ctx, built) = build(case)?;
+    let mut out = Vec::new();
+    for s in built.values {
+        // `cue` prints errors sanitized (Go's `errors.Sanitize`).
+        let mut e = ctx.export(s.value).map_err(|mut e| {
+            e.sanitize(std::path::Path::new("/"));
+            e.to_string()
+        })?;
+        for l in s.placement.into_iter().rev() {
+            e = cuecue::Exported::Struct(vec![(l, e)]);
+        }
+        let json = e.to_json();
+        out.push(serde_json::from_str(&json).map_err(|e| format!("bad json {json}: {e}"))?);
+    }
+    Ok(out)
+}
+
+fn build<E>(case: &Case<E>) -> Result<(cuecue::Context, cuecue::Built), String> {
     if std::env::var_os("CUECUE_TRACE").is_some() {
         eprintln!("case {}", case.id);
     }
@@ -52,18 +70,33 @@ pub fn export<E>(case: &Case<E>) -> Result<Vec<serde_json::Value>, String> {
             e.sanitize(std::path::Path::new("/"));
             e.to_string()
         })?;
-    let mut out = Vec::new();
-    for s in built.values {
-        // `cue` prints errors sanitized (Go's `errors.Sanitize`).
-        let mut e = ctx.export(s.value).map_err(|mut e| {
-            e.sanitize(std::path::Path::new("/"));
-            e.to_string()
-        })?;
-        for l in s.placement.into_iter().rev() {
-            e = cuecue::Exported::Struct(vec![(l, e)]);
+    Ok((ctx, built))
+}
+
+#[test]
+fn transfer_preserves_corpus_values() -> Result<(), String> {
+    let mut count = 0;
+    for case in crate::load_corpus(&crate::corpus_dir())? {
+        match build(&case) {
+            Err(err) => match case.expect {
+                crate::Expect::Error(want) => assert_eq!(err.trim(), want.trim(), "{}", case.id),
+                crate::Expect::Export(_) => return Err(format!("{}: {err}", case.id)),
+            },
+            Ok((mut src, built)) => {
+                let mut dst = cuecue::Context::with_registry(cuecue_schema::registry());
+                dst.compile_str("unrelated.cue", "unrelated: 1")
+                    .map_err(|e| e.to_string())?;
+                let values: Vec<_> = built.values.iter().map(|s| s.value).collect();
+                let imported = dst.import_values(&src, &values);
+                assert_eq!(values.len(), imported.len(), "{}", case.id);
+                for (v, w) in values.into_iter().zip(imported) {
+                    assert_eq!(src.export_json(v), dst.export_json(w), "{}", case.id);
+                    count += 1;
+                }
+            }
         }
-        let json = e.to_json();
-        out.push(serde_json::from_str(&json).map_err(|e| format!("bad json {json}: {e}"))?);
     }
-    Ok(out)
+    assert!(count > 0);
+    println!("Verified {count} transferred values");
+    Ok(())
 }

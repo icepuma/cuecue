@@ -720,3 +720,56 @@ impl Engine {
         out
     }
 }
+
+impl crate::runtime::transfer::Transfer<'_> {
+    pub(crate) fn group(&mut self, id: GroupId) -> GroupId {
+        if id.is_none() {
+            return id;
+        }
+        if let Some(&mapped) = self.groups.get(&id) {
+            return mapped;
+        }
+        let src = &self.src.groups;
+        let node = src.nodes[id.0 as usize];
+        let parent = crate::engine::grow_stack(|| self.group(node.parent));
+        let mapped = self.dst.groups.add(parent, node.scope);
+        self.groups.insert(id, mapped);
+        if node.base != id {
+            let base = self.group(node.base);
+            self.dst.groups.nodes[mapped.0 as usize].base = base;
+        }
+        if let Some(&other) = src.opposite.get(&id) {
+            let opposite = self.group(other);
+            self.dst.groups.opposite.insert(mapped, opposite);
+        }
+        mapped
+    }
+
+    /// Restore the lookup keys used when a later unification re-enters a scope.
+    pub(crate) fn group_indexes(&mut self) {
+        let src = &self.src.groups;
+        for (&(parent, label), child) in &src.child {
+            if let (Some(&p), Some(&c)) = (self.groups.get(&parent), self.groups.get(child)) {
+                let label = self.label(label);
+                self.dst.groups.child.insert((p, label), c);
+            }
+        }
+        for (&(inner, outer), nested) in &src.nest {
+            if let (Some(&a), Some(&b), Some(&n)) = (
+                self.groups.get(&inner),
+                self.groups.get(&outer),
+                self.groups.get(nested),
+            ) {
+                self.dst.groups.nest.insert((a, b), n);
+            }
+        }
+        for (&(site, label), root) in &src.def_roots {
+            if let Some(&r) = self.groups.get(root)
+                && let Some(&v) = self.vertices.get(&VertexId(site))
+            {
+                let label = self.label(label);
+                self.dst.groups.def_roots.insert((v.0, label), r);
+            }
+        }
+    }
+}

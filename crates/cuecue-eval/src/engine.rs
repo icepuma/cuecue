@@ -55,6 +55,7 @@ pub(crate) use unify::NodeCtx;
 /// A package known to the engine.
 #[derive(Debug, Clone)]
 pub(crate) struct PkgEntry {
+    pub(crate) imported: bool,
     pub(crate) path: String,
     /// Compiled files (struct literal expressions); empty for builtin-only packages.
     pub(crate) files: Vec<ExprId>,

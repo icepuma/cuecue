@@ -2,6 +2,8 @@
 
 mod host;
 mod length;
+pub(crate) mod transfer;
+pub use transfer::Imported;
 
 use std::sync::Arc;
 
@@ -97,7 +99,12 @@ impl Runtime {
 
     /// Reserves a package id for an import path (so packages can be compiled in any order).
     pub fn declare_package(&mut self, path: &str) -> PkgId {
-        if let Some(i) = self.eng.pkgs.iter().position(|p| p.path == path) {
+        if let Some(i) = self
+            .eng
+            .pkgs
+            .iter()
+            .position(|p| !p.imported && p.path == path)
+        {
             return PkgId(u32::try_from(i).unwrap_or(u32::MAX));
         }
         self.new_package(path)
@@ -108,6 +115,7 @@ impl Runtime {
     pub fn new_package(&mut self, path: &str) -> PkgId {
         let builtin = self.eng.registry.package_index(path);
         self.eng.pkgs.push(PkgEntry {
+            imported: false,
             path: path.to_owned(),
             files: Vec::new(),
             builtin,
@@ -123,7 +131,12 @@ impl Runtime {
     /// The id of a builtin package, if the registry has it.
     pub fn builtin_package(&mut self, path: &str) -> Option<PkgId> {
         let idx = self.eng.registry.package_index(path)?;
-        if let Some(i) = self.eng.pkgs.iter().position(|p| p.path == path) {
+        if let Some(i) = self
+            .eng
+            .pkgs
+            .iter()
+            .position(|p| !p.imported && p.path == path)
+        {
             return Some(PkgId(u32::try_from(i).unwrap_or(u32::MAX)));
         }
         let id = self.declare_package(path);

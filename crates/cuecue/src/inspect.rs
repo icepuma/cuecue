@@ -99,7 +99,7 @@ impl Context {
     /// hidden fields and definitions.
     pub fn fields(&mut self, v: Value) -> Vec<Field> {
         self.rt
-            .fields(v.0)
+            .fields(v.vertex(self.id))
             .into_iter()
             .map(|f| Field {
                 name: f.name,
@@ -160,6 +160,7 @@ impl Context {
             }
         }
         let selected = self.default(v).unwrap_or(v);
+        let selected_id = selected.vertex(self.id);
         // Go permits scalar operands when inspecting schema fields. A
         // child's error must not prevent iteration over its siblings.
         if !hidden
@@ -167,9 +168,9 @@ impl Context {
             && !patterns
             && !self
                 .rt
-                .child_error(selected.0)
+                .child_error(selected_id)
                 .is_some_and(|(origin, err)| {
-                    origin != selected.0 || (!final_data && err.is_incomplete())
+                    origin != selected_id || (!final_data && err.is_incomplete())
                 })
         {
             self.check_kind(selected, Kind::STRUCT)?;
@@ -186,11 +187,12 @@ impl Context {
                 continue;
             }
             if field.required && (!optional || final_data) {
-                field.value.0 = self.rt.missing_required_field(field.value.0);
+                let id = self.rt.missing_required_field(field.value.vertex(self.id));
+                field.value = field.value.with_vertex(id);
                 field.required = false;
             }
             if selected != v {
-                field.value = self.child(v, field.value.0);
+                field.value = self.child(v, field.value.vertex(self.id));
             }
             entries.push(FieldEntry::Field(field));
         }
@@ -199,17 +201,17 @@ impl Context {
 
     /// The doc comment of field `v`.
     pub fn doc(&self, v: Value) -> Option<String> {
-        self.rt.doc(v.0)
+        self.rt.doc(v.vertex(self.id))
     }
 
     /// The doc comment of the first declaration of field `v` that has one.
     pub fn first_doc(&self, v: Value) -> Option<String> {
-        self.rt.first_doc(v.0)
+        self.rt.first_doc(v.vertex(self.id))
     }
 
     /// The body of field attribute `@name(...)` of `v`.
     pub fn attribute(&self, v: Value, name: &str) -> Option<String> {
-        self.rt.attribute(v.0, name)
+        self.rt.attribute(v.vertex(self.id), name)
     }
 
     /// The attributes of `v` (Go's `Value.Attributes(cue.ValueAttr)`): its field attributes,
@@ -217,23 +219,28 @@ impl Context {
     pub fn value_attributes(&mut self, v: Value) -> Vec<Attr> {
         let mut out: Vec<Attr> = self
             .rt
-            .field_attributes(v.0)
+            .field_attributes(v.vertex(self.id))
             .into_iter()
             .map(|a| a.0)
             .collect();
-        out.extend(self.rt.decl_attributes(v.0).into_iter().map(|a| a.0));
+        out.extend(
+            self.rt
+                .decl_attributes(v.vertex(self.id))
+                .into_iter()
+                .map(|a| a.0),
+        );
         out
     }
 
     /// The kinds `v` can still take (Go `IncompleteKind`).
     pub fn incomplete_kind(&mut self, v: Value) -> Kind {
-        self.rt.incomplete_kind(v.0)
+        self.rt.incomplete_kind(v.vertex(self.id))
     }
 
     /// The alternatives of `v` if it is an unresolved disjunction.
     pub fn disjunction(&mut self, v: Value) -> Option<Disjunction> {
-        self.rt.disjunction(v.0).map(|d| Disjunction {
-            values: d.values.into_iter().map(Value::new).collect(),
+        self.rt.disjunction(v.vertex(self.id)).map(|d| Disjunction {
+            values: d.values.into_iter().map(|id| self.id.value(id)).collect(),
             default: d.default,
             references: d.references,
         })
@@ -248,9 +255,9 @@ impl Context {
         defaults: bool,
     ) -> Option<Disjunction> {
         self.rt
-            .evaluated_disjunction(v.0, defaults)
+            .evaluated_disjunction(v.vertex(self.id), defaults)
             .map(|d| Disjunction {
-                values: d.values.into_iter().map(Value::new).collect(),
+                values: d.values.into_iter().map(|id| self.id.value(id)).collect(),
                 default: d.default,
                 references: d.references,
             })
@@ -258,108 +265,118 @@ impl Context {
 
     /// The default of disjunction `v`.
     pub fn default(&mut self, v: Value) -> Option<Value> {
-        self.rt.default(v.0).map(Value::new)
+        self.rt
+            .default(v.vertex(self.id))
+            .map(|id| self.id.value(id))
     }
 
     /// The concrete scalar of `v` (default applied), if any.
     pub fn literal(&mut self, v: Value) -> Option<Literal> {
-        self.rt.literal(v.0)
+        self.rt.literal(v.vertex(self.id))
     }
 
     /// How the scalar `v` was written, when not in its canonical form (see
     /// [`cuecue_eval::Runtime::literal_text`]).
     pub fn literal_text(&mut self, v: Value) -> Option<String> {
-        self.rt.literal_text(v.0)
+        self.rt.literal_text(v.vertex(self.id))
     }
 
     /// The evaluated scalar `v` as simplified export prints it: its literal, or its kind and
     /// bounds (a predeclared type when they are exactly one, `int64`) and validators.
     pub fn scalar_syntax(&mut self, v: Value) -> Expr {
-        self.rt.scalar_syntax(v.0)
+        self.rt.scalar_syntax(v.vertex(self.id))
     }
 
     /// Bounds and validators of `v` besides its kind.
     pub fn constraints(&mut self, v: Value) -> Vec<Constraint> {
-        self.rt.constraints(v.0)
+        self.rt.constraints(v.vertex(self.id))
     }
 
     /// Whether a selector is allowed, including an optional or absent field.
     pub fn allows(&mut self, v: Value, selector: crate::Selector<'_>) -> bool {
-        self.rt.allows(v.0, selector)
+        self.rt.allows(v.vertex(self.id), selector)
     }
 
     /// The value any regular field of struct `v` must unify with (`[string]: T`).
     pub fn any_field(&mut self, v: Value) -> Option<Value> {
-        self.rt.any_field(v.0).map(Value::new)
+        self.rt
+            .any_field(v.vertex(self.id))
+            .map(|id| self.id.value(id))
     }
 
     /// The intersection of declared patterns that match all strings. A bare
     /// ellipsis permits extra fields but does not declare a pattern.
     pub fn string_pattern(&mut self, v: Value) -> Option<Value> {
-        self.rt.string_pattern(v.0).map(Value::new)
+        self.rt
+            .string_pattern(v.vertex(self.id))
+            .map(|id| self.id.value(id))
     }
 
     /// The validators of `v` with every argument as a value, literal or not
     /// (`matchN(>=1, [{a!: int}])` gives `("matchN", [>=1, [{a!: int}]])`).
     pub fn validators(&mut self, v: Value) -> Vec<(String, Vec<Value>)> {
         self.rt
-            .validators(v.0)
+            .validators(v.vertex(self.id))
             .into_iter()
-            .map(|(n, args)| (n, args.into_iter().map(Value::new).collect()))
+            .map(|(n, args)| (n, args.into_iter().map(|id| self.id.value(id)).collect()))
             .collect()
     }
 
     /// Whether struct `v` is declared open with `...` (`{a!: number, ...}`), as opposed to
     /// merely not closed.
     pub fn is_explicitly_open(&mut self, v: Value) -> bool {
-        self.rt.is_explicitly_open(v.0)
+        self.rt.is_explicitly_open(v.vertex(self.id))
     }
 
     /// The value elements past the fixed ones of list `v` must unify with (`[...T]`).
     pub fn any_element(&mut self, v: Value) -> Option<Value> {
-        self.rt.any_element(v.0).map(Value::new)
+        self.rt
+            .any_element(v.vertex(self.id))
+            .map(|id| self.id.value(id))
     }
 
     /// `Some(open)` if `v` is a list.
     pub fn list_info(&mut self, v: Value) -> Option<bool> {
-        self.rt.list_info(v.0)
+        self.rt.list_info(v.vertex(self.id))
     }
 
     /// Whether a definition or an explicit close operation closed `v`.
     pub fn is_closed(&mut self, v: Value) -> bool {
-        self.rt.is_closed(v.0)
+        self.rt.is_closed(v.vertex(self.id))
     }
 
     /// Resolve `v` as data for unification, keeping constraints on nested values.
     /// This is Go CUE's `Value.Eval`. The original value is unchanged.
     pub fn eval(&mut self, v: Value) -> Value {
-        Value(self.rt.eval(v.0), v.1)
+        v.with_vertex(self.rt.eval(v.vertex(self.id)))
     }
 
     /// Where `v` points if it is declared by exactly one reference (`x: #A`).
     pub fn reference(&mut self, v: Value) -> Option<Reference> {
-        self.rt.reference(v.0)
+        self.rt.reference(v.vertex(self.id))
     }
 
     /// Go's `Value.ReferencePath`. Get the root and absolute path of a single
     /// reference. The root can belong to an imported package. Use
     /// `ctx.lookup_path(root, &path.selectors())` to access the target.
     pub fn reference_path(&mut self, v: Value) -> Option<(Value, crate::Path)> {
-        let (root, labels) = self.rt.reference_path(v.0)?;
+        let (root, labels) = self.rt.reference_path(v.vertex(self.id))?;
         let path = match labels {
             Ok(labels) => {
                 crate::Path::from_selectors(labels.into_iter().map(|l| self.rt.path_selector(l)))?
             }
             Err(errors) => crate::Path::invalid(errors),
         };
-        Some((Value::new(root), path))
+        Some((self.id.value(root), path))
     }
 
     /// Go's `cue.Dereference`: what `v` refers to when its single conjunct is a reference
     /// (resolved in that conjunct's environment, so it works below an unresolved
     /// disjunction), else `v`. A failed resolution returns an error value at the original path.
     pub fn dereference(&mut self, v: Value) -> Option<Value> {
-        self.rt.dereference(v.0).map(Value::new)
+        self.rt
+            .dereference(v.vertex(self.id))
+            .map(|id| self.id.value(id))
     }
 
     /// The top-level operation of `v` as written and its operands (Go's `Value.Expr`):
@@ -368,8 +385,8 @@ impl Context {
     /// A slice always has three operands. Use [`Context::exists`] on each bound
     /// to tell an omitted bound from an explicit index.
     pub fn expr(&mut self, v: Value) -> (Op, Vec<Value>) {
-        let (op, a) = self.rt.expr(v.0);
-        (op, a.into_iter().map(Value::new).collect())
+        let (op, a) = self.rt.expr(v.vertex(self.id));
+        (op, a.into_iter().map(|id| self.id.value(id)).collect())
     }
 
     /// [`Context::expr`] of `v`'s evaluated value (Go's `v.Eval().Expr()`): an unresolved
@@ -377,20 +394,20 @@ impl Context {
     /// disjunctions), bounds come simplified (`int32 & >10 & <1000` is
     /// `(And, [int, >10, <1000])`, a lone `>0` is `(Greater, [0])`); others `(None, [v])`.
     pub fn eval_expr(&mut self, v: Value) -> (Op, Vec<Value>) {
-        let (op, a) = self.rt.eval_expr(v.0);
-        (op, a.into_iter().map(Value::new).collect())
+        let (op, a) = self.rt.eval_expr(v.vertex(self.id));
+        (op, a.into_iter().map(|id| self.id.value(id)).collect())
     }
 
     /// The kind of `v` if it is concrete (Go's `Value.Kind`): structs and lists count, a
     /// value with only bounds or validators is `BOTTOM`.
     pub fn kind(&mut self, v: Value) -> Kind {
-        self.rt.kind(v.0)
+        self.rt.kind(v.vertex(self.id))
     }
 
     /// Reports whether the value itself is concrete, including terminal errors.
     /// A struct or list may still contain incomplete members.
     pub fn is_concrete(&mut self, v: Value) -> bool {
-        self.rt.is_concrete(v.0)
+        self.rt.is_concrete(v.vertex(self.id))
     }
 
     /// Visit regular members depth first, as in Go's `Value.Walk`.
@@ -414,8 +431,8 @@ impl Context {
                 after(self, v);
             } else if descend {
                 stack.push((v, true));
-                let (parent, children) = self.rt.walk_members(v.0);
-                let parent = Value(parent, v.1);
+                let (parent, children) = self.rt.walk_members(v.vertex(self.id));
+                let parent = v.with_vertex(parent);
                 stack.extend(
                     children
                         .into_iter()
@@ -428,29 +445,29 @@ impl Context {
 
     /// The builtin function `v` is, qualified (`strings.MinRunes`, `close`).
     pub fn func_name(&mut self, v: Value) -> Option<String> {
-        self.rt.func_name(v.0)
+        self.rt.func_name(v.vertex(self.id))
     }
 
     /// The conjuncts of `v` as written (Go's `Value.Source`).
     pub fn syntax(&mut self, v: Value) -> Vec<Expr> {
-        self.rt.syntax(v.0)
+        self.rt.syntax(v.vertex(self.id))
     }
 
     /// `v` as `cue def` prints it: literal structs merged, references and other
     /// expressions kept as written (`x: #Def & {5}`).
     pub fn def_syntax(&mut self, v: Value) -> Expr {
-        self.rt.def_syntax(v.0)
+        self.rt.def_syntax(v.vertex(self.id))
     }
 
     /// Whether `v` itself is incomplete (an unresolved comprehension, a non-concrete
     /// operand): `cue eval` then prints its conjuncts as written.
     pub fn is_incomplete(&mut self, v: Value) -> bool {
-        self.rt.is_incomplete(v.0)
+        self.rt.is_incomplete(v.vertex(self.id))
     }
 
     /// The message of the incomplete error of `v`, if [`is_incomplete`](Self::is_incomplete).
     pub fn incomplete_error(&mut self, v: Value) -> Option<String> {
-        self.rt.incomplete_error(v.0)
+        self.rt.incomplete_error(v.vertex(self.id))
     }
 
     /// `v` as the file `cue def` prints (Go's `export.Def`): its declarations, and the `let`s
@@ -458,7 +475,7 @@ impl Context {
     /// (`cue def -e x`, given as the compiled expression) or with `inline_imports`
     /// (`--inline-imports`); a closed struct is wrapped as `_#def; _#def: {...}`.
     pub fn def_file(&mut self, v: Value, inline_imports: bool) -> (Vec<Decl>, Vec<Hoisted>) {
-        self.rt.def_file(v.0, inline_imports)
+        self.rt.def_file(v.vertex(self.id), inline_imports)
     }
 
     /// [`Context::def_file`] for a target language version: aliases print in the postfix
@@ -469,7 +486,8 @@ impl Context {
         inline_imports: bool,
         postfix_aliases: bool,
     ) -> (Vec<Decl>, Vec<Hoisted>) {
-        self.rt.def_file_for(v.0, inline_imports, postfix_aliases)
+        self.rt
+            .def_file_for(v.vertex(self.id), inline_imports, postfix_aliases)
     }
 
     /// [`Context::def_file_for`] with what its references point at (see
@@ -480,7 +498,8 @@ impl Context {
         inline_imports: bool,
         postfix_aliases: bool,
     ) -> (Vec<Decl>, Vec<Hoisted>, Vec<(u32, cuecue_eval::LinkTarget)>) {
-        self.rt.def_file_links(v.0, inline_imports, postfix_aliases)
+        self.rt
+            .def_file_links(v.vertex(self.id), inline_imports, postfix_aliases)
     }
 
     /// An incomplete value as `cue eval` prints it, with the `let`s hoisted for references
@@ -492,25 +511,25 @@ impl Context {
         postfix_aliases: bool,
     ) -> (Vec<Decl>, Vec<Hoisted>, Vec<(u32, cuecue_eval::LinkTarget)>) {
         self.rt
-            .eval_file_links(v.0, inline_imports, postfix_aliases)
+            .eval_file_links(v.vertex(self.id), inline_imports, postfix_aliases)
     }
 
     /// The experiments the files of `v` name, and whether one has a package clause (see
     /// [`cuecue_eval::Runtime::file_experiments`]).
     pub(crate) fn file_experiments(&self, v: Value) -> (Vec<String>, bool) {
-        self.rt.file_experiments(v.0)
+        self.rt.file_experiments(v.vertex(self.id))
     }
 
     /// [`Context::def_syntax`] for a target language version (see
     /// [`Context::def_file_for`]).
     pub fn def_syntax_for(&mut self, v: Value, postfix_aliases: bool) -> Expr {
-        self.rt.def_syntax_for(v.0, postfix_aliases)
+        self.rt.def_syntax_for(v.vertex(self.id), postfix_aliases)
     }
 
     /// An incomplete value as `cue eval` prints it: its leaf conjuncts, ordered as Go's
     /// fallback to expression mode orders them, joined by `&` (`#s & {}`).
     pub fn leaf_syntax_for(&mut self, v: Value, postfix_aliases: bool) -> Expr {
-        self.rt.leaf_syntax_for(v.0, postfix_aliases)
+        self.rt.leaf_syntax_for(v.vertex(self.id), postfix_aliases)
     }
 
     /// Go's `a.Subsume(b)`, with diagnostics on failure.
@@ -526,7 +545,9 @@ impl Context {
         b: Value,
         options: crate::SubsumeOptions,
     ) -> Result<(), crate::SubsumeError> {
-        let (errors, inexact) = self.rt.subsume(a.0, b.0, options);
+        let (errors, inexact) = self
+            .rt
+            .subsume(a.vertex(self.id), b.vertex(self.id), options);
         if errors.is_empty() {
             Ok(())
         } else {
@@ -539,30 +560,33 @@ impl Context {
 
     /// Whether every instance of `b` is an instance of `a` (Go's `a.Subsume(b)`).
     pub fn subsumes(&mut self, a: Value, b: Value) -> bool {
-        self.rt.subsumes(a.0, b.0)
+        self.rt.subsumes(a.vertex(self.id), b.vertex(self.id))
     }
 
     /// Compare values with Go CUE's raw, schema and final options.
     pub fn subsumes_with(&mut self, a: Value, b: Value, options: crate::SubsumeOptions) -> bool {
-        self.rt.subsumes_with(a.0, b.0, options)
+        self.rt
+            .subsumes_with(a.vertex(self.id), b.vertex(self.id), options)
     }
 
     /// [`Context::subsumes`] in schema mode (Go's `a.Subsume(b, cue.Schema())`): closedness
     /// is ignored, so `{}` subsumes `{x: string}` even in a definition.
     pub fn subsumes_schema(&mut self, a: Value, b: Value) -> bool {
-        self.rt.subsumes_schema(a.0, b.0)
+        self.rt
+            .subsumes_schema(a.vertex(self.id), b.vertex(self.id))
     }
 
     /// [`Context::subsumes_schema`], also true when the check failed only inexactly:
     /// pattern constraints could not be compared (Go's `subsume.ErrInexact`).
     pub fn subsumes_schema_inexact(&mut self, a: Value, b: Value) -> bool {
-        self.rt.subsumes_schema_inexact(a.0, b.0)
+        self.rt
+            .subsumes_schema_inexact(a.vertex(self.id), b.vertex(self.id))
     }
 
     /// Whether `a` and `b` are the same value (Go's `Value.Equals`): defaults taken,
     /// optional fields ignored, non-concrete values compared as written (`int`, `>0`).
     pub fn equals(&mut self, a: Value, b: Value) -> bool {
-        self.rt.equals(a.0, b.0)
+        self.rt.equals(a.vertex(self.id), b.vertex(self.id))
     }
 
     /// The values the conjuncts of `v` reference, in order (Go's `dep.Visit` with no
@@ -570,16 +594,16 @@ impl Context {
     /// arguments) nor names local to a literal; `let`s are looked through.
     pub fn dependencies(&mut self, v: Value) -> Vec<Value> {
         self.rt
-            .dependencies(v.0)
+            .dependencies(v.vertex(self.id))
             .into_iter()
-            .map(Value::new)
+            .map(|id| self.id.value(id))
             .collect()
     }
 
     /// Whether `v` is closed through a definition, recursively (Go's
     /// `IsClosedRecursively`), not only by `close()`.
     pub fn is_closed_recursively(&mut self, v: Value) -> bool {
-        self.rt.is_closed_recursively(v.0)
+        self.rt.is_closed_recursively(v.vertex(self.id))
     }
 
     /// Evaluates `v` fully, definitions included. With `concrete`, regular fields must be
@@ -615,7 +639,7 @@ impl Context {
         v: Value,
         options: crate::ValidateOptions,
     ) -> Result<(), Error> {
-        let errs = self.rt.validate_with(v.0, options);
+        let errs = self.rt.validate_with(v.vertex(self.id), options);
         if errs.is_empty() {
             Ok(())
         } else {
@@ -661,7 +685,7 @@ impl Context {
     /// The conjuncts of `v` as declared, in order (Go's `Vertex.LeafConjuncts`).
     pub fn leaf_conjuncts(&mut self, v: Value) -> Vec<ConjunctInfo> {
         self.rt
-            .leaf_conjuncts(v.0)
+            .leaf_conjuncts(v.vertex(self.id))
             .into_iter()
             .map(|c| ConjunctInfo {
                 field: c.field.map(|s| self.src(s)),
@@ -674,7 +698,7 @@ impl Context {
 
     /// The struct literals unified into `v` (Go's `Vertex.Structs`).
     pub fn struct_sources(&mut self, v: Value) -> Vec<Src> {
-        let ss = self.rt.struct_sources(v.0);
+        let ss = self.rt.struct_sources(v.vertex(self.id));
         ss.into_iter().map(|s| self.src(s)).collect()
     }
 
@@ -682,43 +706,48 @@ impl Context {
     /// optional fields included.
     pub fn arcs(&mut self, v: Value) -> Vec<Value> {
         self.rt
-            .evaluated_arcs(v.0)
+            .evaluated_arcs(v.vertex(self.id))
             .into_iter()
-            .map(Value::new)
+            .map(|id| self.id.value(id))
             .collect()
     }
 
     /// The value `v` is a field or element of.
     pub fn parent(&self, v: Value) -> Option<Value> {
-        self.linked_parent(v)
-            .or_else(|| self.rt.parent(v.0).map(Value::new))
+        self.linked_parent(v).or_else(|| {
+            self.rt
+                .parent(v.vertex(self.id))
+                .map(|id| self.id.value(id))
+        })
     }
 
     /// The value `v` takes from another (Go's `BaseValue.(*Vertex)`): the one it shares or
     /// the single disjunct it resolved to.
     pub fn base_vertex(&mut self, v: Value) -> Option<Value> {
-        self.rt.base_vertex(v.0).map(Value::new)
+        self.rt
+            .base_vertex(v.vertex(self.id))
+            .map(|id| self.id.value(id))
     }
 
     /// `v`, or the disjunct it resolved to (Go's `Vertex.DerefDisjunct`); structure sharing
     /// is not followed.
     pub fn deref_disjunct(&mut self, v: Value) -> Value {
-        Value::new(self.rt.deref_disjunct(v.0))
+        self.id.value(self.rt.deref_disjunct(v.vertex(self.id)))
     }
 
     /// Whether `v` evaluated to a disjunction of several values (Go's
     /// `v.BaseValue.(*adt.Disjunction)`), unlike [`Context::disjunction`] not looking at
     /// its expression.
     pub fn is_disjunction(&mut self, v: Value) -> bool {
-        self.rt.is_disjunction(v.0)
+        self.rt.is_disjunction(v.vertex(self.id))
     }
 
     /// Evaluated (filter, constraint) pairs, including list ellipses.
     pub fn patterns(&mut self, v: Value) -> Vec<(Value, Value)> {
         self.rt
-            .patterns(v.0)
+            .patterns(v.vertex(self.id))
             .into_iter()
-            .map(|(filter, constraint)| (Value(filter, v.1), Value(constraint, v.1)))
+            .map(|(filter, constraint)| (v.with_vertex(filter), v.with_vertex(constraint)))
             .collect()
     }
 
@@ -757,9 +786,9 @@ impl Context {
     /// The pattern constraints of `v`, one value per distinct pattern.
     pub fn pattern_constraints(&mut self, v: Value) -> Vec<Value> {
         self.rt
-            .pattern_constraints(v.0)
+            .pattern_constraints(v.vertex(self.id))
             .into_iter()
-            .map(Value::new)
+            .map(|id| self.id.value(id))
             .collect()
     }
 
@@ -767,9 +796,9 @@ impl Context {
     /// disjuncts, then each term of each disjunction conjunct, evaluated in place of `v`.
     pub fn disjunction_branches(&mut self, v: Value) -> Vec<Value> {
         self.rt
-            .disjunction_branches(v.0)
+            .disjunction_branches(v.vertex(self.id))
             .into_iter()
-            .map(Value::new)
+            .map(|id| self.id.value(id))
             .collect()
     }
 
@@ -783,7 +812,7 @@ impl Context {
     pub fn resolved_references(&mut self, c: &Conjunct) -> Vec<(Src, Value)> {
         let rs = self.rt.resolved_references(c);
         rs.into_iter()
-            .map(|(s, v)| (self.src(s), Value::new(v)))
+            .map(|(s, v)| (self.src(s), self.id.value(v)))
             .collect()
     }
 
@@ -793,7 +822,7 @@ impl Context {
         self.rt
             .reference_tokens(c)
             .into_iter()
-            .map(|(s, v)| (self.src(s), Value::new(v)))
+            .map(|(s, v)| (self.src(s), self.id.value(v)))
             .collect()
     }
 
@@ -805,7 +834,7 @@ impl Context {
             .map(|(s, rs)| {
                 let rs = rs
                     .into_iter()
-                    .map(|(r, v)| (self.src(r), Value::new(v)))
+                    .map(|(r, v)| (self.src(r), self.id.value(v)))
                     .collect();
                 (self.src(s), rs)
             })
@@ -816,7 +845,7 @@ impl Context {
     /// `equallySpecific`): references stand for their target's conjuncts, a list `v` closes
     /// must stay closed, and defaults are taken on both sides.
     pub fn equally_specific(&mut self, v: Value, cs: &[Conjunct]) -> bool {
-        self.rt.equally_specific(v.0, cs)
+        self.rt.equally_specific(v.vertex(self.id), cs)
     }
 
     /// The struct literal conjunct of `v` at `src`, evaluated on its own in place of `v`
@@ -830,7 +859,9 @@ impl Context {
             offset: src.offset,
             kind: src.kind,
         };
-        self.rt.struct_conjunct_vertex(v.0, s).map(Value::new)
+        self.rt
+            .struct_conjunct_vertex(v.vertex(self.id), s)
+            .map(|id| self.id.value(id))
     }
 }
 

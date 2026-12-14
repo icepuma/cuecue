@@ -358,11 +358,11 @@ impl Controller {
 
     /// The value at `labels` in the current configuration, if it exists.
     fn lookup(&self, ctx: &mut Context, labels: &[Label]) -> Option<Value> {
-        let mut cur = self.inst.0;
+        let mut cur = self.inst.vertex(ctx.id);
         for &l in labels {
             cur = ctx.rt.lookup_label(cur, l)?;
         }
-        Some(Value::new(cur))
+        Some(ctx.id.value(cur))
     }
 
     /// Go's `updateTaskResults`: adds the results of task `i` to the configuration.
@@ -374,7 +374,7 @@ impl Controller {
     ) -> Result<(), TaskError> {
         let x = data_expr(ctx, d, 0)?;
         let v = ctx.rt.host_fill(&self.tasks[i].labels, x);
-        self.fills.push(Value::new(v));
+        self.fills.push(ctx.id.value(v));
         Ok(())
     }
 
@@ -410,8 +410,8 @@ pub fn fill_task(
     let x = data_expr(ctx, d, 0)?;
     let mut labels = ctx.path_labels(task);
     labels.push(ctx.rt.string_label(field));
-    let root = Value::new(ctx.rt.root_of(task.0));
-    let v = Value::new(ctx.rt.host_fill(&labels, x));
+    let root = ctx.root_of(task);
+    let v = ctx.id.value(ctx.rt.host_fill(&labels, x));
     Ok(ctx.unify(&[root, v]))
 }
 

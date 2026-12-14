@@ -31,8 +31,8 @@ impl crate::ir::StructLit {
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct LegacyScope {
-    groups: Vec<(GroupId, u32)>,
-    literals: Vec<(StructId, EnvId, u32)>,
+    pub(super) groups: Vec<(GroupId, u32)>,
+    pub(super) literals: Vec<(StructId, EnvId, u32)>,
 }
 
 impl NodeCtx {

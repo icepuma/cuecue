@@ -208,6 +208,10 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 - [x] Track closing through aliases and embedded definitions. Compare
       IsClosed, IsClosedRecursively and Allows on 84 values. Use field
       admission for generated Rust structs with an ellipsis.
+- [x] Transfer values between independent contexts with `Context::import_value`
+      and `import_values`. Rust handles carry the context ID. Import before
+      unification, path filling or list construction. The transfer preserves
+      shared references, source files, constraints and host functions.
 - [x] Preserve zero values and the first operand's path in unification.
       Report rejected fields at the accepting schema. Compare chained
       and variadic unification, including closed definitions and defaults.

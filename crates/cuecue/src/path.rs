@@ -22,8 +22,9 @@ impl Context {
         mut v: Value,
         path: &[Selector<'a>],
     ) -> Result<Value, (Value, Selector<'a>)> {
+        let mut id = v.vertex(self.id);
         for &sel in path {
-            let id = self.rt.select(v.0, sel).ok_or((v, sel))?;
+            id = self.rt.select(id, sel).ok_or((v, sel))?;
             v = self.child(v, id);
         }
         Ok(v)
@@ -33,22 +34,22 @@ impl Context {
     /// step. Use [`Self::exists`] to distinguish absence from an invalid value.
     pub fn lookup_path_value(&mut self, v: Value, path: &[Selector<'_>]) -> Value {
         self.follow_path(v, path).unwrap_or_else(|(parent, sel)| {
-            let err = self
-                .rt
-                .selection_error(parent.0, sel, self.path_labels(parent));
-            Value(err, parent.1)
+            let err =
+                self.rt
+                    .selection_error(parent.vertex(self.id), sel, self.path_labels(parent));
+            parent.with_vertex(err)
         })
     }
 
     /// Whether a lookup found a value, even if the value has an error.
     pub fn exists(&mut self, v: Value) -> bool {
-        self.rt.exists(v.0)
+        self.rt.exists(v.vertex(self.id))
     }
 
     /// Look up a CUE path such as `a.b.#c` or `items[1]."a.b"`.
     /// Hidden identifiers use the package scope of the root.
     pub fn lookup(&mut self, v: Value, path: &str) -> Option<Value> {
-        let scope = self.rt.package_scope(self.root_of(v).0);
+        let scope = self.rt.package_scope(self.root_of(v).vertex(self.id));
         let path = parse(path, Some(&scope)).ok()?;
         self.lookup_path(v, &path.selectors())
     }

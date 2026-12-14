@@ -58,7 +58,7 @@ impl Controller {
 
     /// Go's `getTask`: the task `v` is or belongs to, creating it if `v` is a task.
     fn get_task(&mut self, ctx: &mut Context, scope: Slot, v: Value) -> Slot {
-        let w = v.0;
+        let w = v.vertex(ctx.id);
         if let Some(&s) = self.nodes.get(&w) {
             return s;
         }
@@ -141,7 +141,7 @@ impl Controller {
                 return Slot::None;
             }
             if !d.is_root {
-                let s = self.get_task(ctx, Slot::None, Value::new(x));
+                let s = self.get_task(ctx, Slot::None, ctx.id.value(x));
                 if s != Slot::None {
                     return s;
                 }
@@ -153,7 +153,7 @@ impl Controller {
 
     /// Go's `markTaskDependencies`.
     fn mark_task_dependencies(&mut self, ctx: &mut Context, t: usize) {
-        let n = self.tasks[t].v.0;
+        let n = self.tasks[t].v.vertex(ctx.id);
         // The visitor holds the runtime while the controller, which needs the whole
         // context, handles each dependency: lend it back for that.
         let mut rt = std::mem::replace(&mut ctx.rt, Runtime::new(Registry::default()));

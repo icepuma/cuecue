@@ -38,7 +38,7 @@ impl Context {
             rt: &mut self.rt,
             depth: 0,
         })?;
-        Ok(Value::new(self.rt.host_fill(&[], expr)))
+        Ok(self.id.value(self.rt.host_fill(&[], expr)))
     }
 }
 

@@ -43,7 +43,7 @@ impl Default for ValueFormat {
 impl Context {
     /// Format a CUE value as in Go's `fmt.Sprint(v)`.
     pub fn format(&mut self, v: Value) -> String {
-        if self.rt.is_zero(v.0) {
+        if self.rt.is_zero(v.vertex(self.id)) {
             return "<nil>".into();
         }
         self.format_cue(v, ValueFormat::default())
@@ -51,7 +51,7 @@ impl Context {
 
     /// Format a value as in Go's `Value.Format`. The `s` verb can return non-UTF-8 bytes.
     pub fn format_with(&mut self, v: Value, opts: ValueFormat) -> Vec<u8> {
-        if self.rt.is_zero(v.0) {
+        if self.rt.is_zero(v.vertex(self.id)) {
             return b"<nil>".to_vec();
         }
         self.format_scalar(v, opts)

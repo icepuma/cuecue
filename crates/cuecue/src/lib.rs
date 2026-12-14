@@ -47,7 +47,7 @@ mod value_format;
 pub use value_format::ValueFormat;
 
 pub use args::{ArgOptions, Built, Selected};
-pub use context::{CompileOptions, Context, DataOptions, Value, registry, total_stats};
+pub use context::{CompileOptions, Context, ContextId, DataOptions, Value, registry, total_stats};
 /// The builtin interface, for host packages (see [`Context::in_call`]).
 pub use cuecue_eval::builtin;
 pub use cuecue_eval::builtin::Registry;

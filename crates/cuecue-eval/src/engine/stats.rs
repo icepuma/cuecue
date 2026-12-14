@@ -59,7 +59,7 @@ pub(crate) struct Counter {
     /// Local requirement sets before inheritance in Go's getReqSets.
     requirements: crate::hash::FxMap<VertexId, Vec<Requirement>>,
     /// Parent of each typo-check `defID`. Zero denotes the root.
-    def_parents: Vec<u32>,
+    pub(crate) def_parents: Vec<u32>,
     /// Entries in Go's replaceIDs that cannot use a direct parent link.
     redirects: crate::hash::FxMap<VertexId, i64>,
     /// The `conjunctInfo` of vertices within disjuncts, which Go merges when it drops a
@@ -115,6 +115,16 @@ struct Resolver {
 }
 
 impl NodeStats {
+    pub(super) fn remap(&mut self, transfer: &mut crate::runtime::transfer::Transfer<'_>) {
+        for req in &mut self.reqs {
+            req.target = transfer.vertex(req.target);
+            req.id = transfer.stat_id(req.id);
+        }
+        for id in &mut self.infos {
+            *id = transfer.stat_id(*id);
+        }
+    }
+
     pub(crate) fn new(counting: bool) -> NodeStats {
         NodeStats {
             counting,

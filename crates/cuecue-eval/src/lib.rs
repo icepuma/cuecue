@@ -52,6 +52,6 @@ pub use ir::{PkgId, Pos};
 pub use kind::{DefaultMode, Kind};
 pub use label::Label;
 pub use num::{Num, NumKind};
-pub use runtime::{HostExpr, Runtime};
+pub use runtime::{HostExpr, Imported, Runtime};
 pub use stats::Stats;
 pub use store::VertexId;

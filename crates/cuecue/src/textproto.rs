@@ -498,9 +498,10 @@ fn not_struct(ctx: &mut Context, v: Value) -> Option<Diagnostic> {
         return None;
     }
     // Go's error is at the evaluated value: a reference (`-d x`) is the field it names.
-    let v = ctx.rt.dereference(v.0).map_or(v, Value::new);
-    let s = ctx.rt.message_str(v.0);
-    let positions = match ctx.rt.position(v.0) {
+    let v = ctx.dereference(v).unwrap_or(v);
+    let id = v.vertex(ctx.id);
+    let s = ctx.rt.message_str(id);
+    let positions = match ctx.rt.position(id) {
         Some(p) => ctx.positions(&[p]),
         None => Vec::new(),
     };
@@ -671,7 +672,7 @@ fn encode_value(
         }
     } else {
         // Go's `errors.Newf(v.Pos(), ...)`.
-        let positions = match ctx.rt.label_position(val.0) {
+        let positions = match ctx.rt.label_position(val.vertex(ctx.id)) {
             Some(p) => ctx.positions(&[p]),
             None => Vec::new(),
         };
@@ -701,7 +702,7 @@ fn match_by_int(ctx: &mut Context, v: Value, val: i64) -> Option<String> {
             }
         }
     }
-    let d = ctx.rt.dereference(v.0).map_or(v, Value::new);
+    let d = ctx.dereference(v).unwrap_or(v);
     match_int(ctx, d, val)
 }
 

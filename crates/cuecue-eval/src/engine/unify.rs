@@ -1,5 +1,7 @@
 //! Expansion: processing the conjuncts of a vertex (unification).
 
+mod transfer;
+
 use std::collections::BTreeMap;
 use std::sync::Arc;
 

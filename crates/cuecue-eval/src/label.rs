@@ -93,7 +93,7 @@ impl Label {
         Label((s.0 << KIND_BITS) | 1)
     }
 
-    const fn new(s: Sym, k: LabelKind) -> Label {
+    pub(crate) const fn new(s: Sym, k: LabelKind) -> Label {
         let tag = match k {
             LabelKind::Int => 0,
             LabelKind::Regular => 1,

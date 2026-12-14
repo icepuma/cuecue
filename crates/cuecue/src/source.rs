@@ -39,7 +39,7 @@ impl Context {
     /// references. Multiple declarations may resolve to a scalar expression.
     /// Returns `None` if no single syntax node supplied the value.
     pub fn source(&mut self, value: Value) -> Option<Source<'_>> {
-        let origin = match self.rt.value_source(value.0)? {
+        let origin = match self.rt.value_source(value.vertex(self.id))? {
             ValueSource::Syntax(origin) => origin,
             ValueSource::Expression(file, id) => {
                 let (filename, src, ast) = self.syntax_file(file)?;

@@ -2,7 +2,9 @@
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
+use std::num::NonZeroU32;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use cuecue_eval::builtin::Registry;
 use cuecue_eval::{
@@ -13,21 +15,59 @@ use cuecue_syntax::SourceMap;
 
 use crate::error::{Diagnostic, Error};
 
-/// A value in a [`Context`] (a cheap handle).
+/// The identity of one evaluation context. It stays valid when the context moves.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct Value(
-    pub(crate) VertexId,
-    pub(crate) Option<std::num::NonZeroUsize>,
-);
+pub struct ContextId(usize);
 
-impl Value {
-    pub(crate) fn new(id: VertexId) -> Self {
-        Self(id, None)
+impl ContextId {
+    fn new() -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        Self(
+            NEXT.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
+                .expect("context IDs exhausted"),
+        )
     }
 
-    /// The value as a builtin result (see [`Context::in_call`]).
+    pub(crate) fn value(self, vertex: VertexId) -> Value {
+        Value {
+            vertex,
+            context: self,
+            parent: None,
+        }
+    }
+}
+
+/// A handle into one [`Context`]. Use [`Value::context_id`] to check its origin.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Value {
+    vertex: VertexId,
+    context: ContextId,
+    parent: Option<NonZeroU32>,
+}
+
+impl Value {
+    /// The identity of the context that created this value.
+    pub fn context_id(self) -> ContextId {
+        self.context
+    }
+
+    #[track_caller]
+    pub(crate) fn vertex(self, context: ContextId) -> VertexId {
+        assert_eq!(
+            self.context, context,
+            "value belongs to a different CUE context"
+        );
+        self.vertex
+    }
+
+    pub(crate) fn with_vertex(self, vertex: VertexId) -> Self {
+        Self { vertex, ..self }
+    }
+
+    /// Use only for a value from the active [`Context::in_call`] callback.
+    /// A builtin result is bound to the evaluator that invoked the callback.
     pub fn to_builtin(self) -> crate::builtin::Val {
-        crate::builtin::Val::vertex(self.0)
+        crate::builtin::Val::vertex(self.vertex)
     }
 }
 
@@ -48,11 +88,13 @@ enum SourceMode<'a> {
     Cue(CompileOptions<'a>),
 }
 
+#[derive(Clone)]
 enum Syntax {
-    Package(PkgId, usize),
-    Direct(Box<cuecue_syntax::Ast>, String),
+    Package(Arc<Instance>, usize),
+    Direct(Arc<cuecue_syntax::Ast>, Arc<str>),
 }
 
+#[derive(Clone)]
 struct SrcFile {
     syntax: Option<Syntax>,
     display: String,
@@ -130,13 +172,16 @@ struct ImportKey {
 }
 
 /// Holds everything one evaluation needs. Values are handles into it.
+///
+/// Methods that inspect a value panic if it belongs to another context.
 pub struct Context {
+    pub(crate) id: ContextId,
     pub(crate) rt: Runtime,
     files: Vec<SrcFile>,
     // Go's linkParent preserves the path through a shared value. Intern
     // each parent once so repeated walks reuse the same handles.
     parents: Vec<Value>,
-    parent_ids: HashMap<Value, std::num::NonZeroUsize>,
+    parent_ids: HashMap<Value, NonZeroU32>,
     pkgs: HashMap<ImportKey, PkgId>,
     instances: HashMap<PkgId, Arc<Instance>>,
     pub(crate) ranges: HashMap<String, cuecue_syntax::Ast>,
@@ -202,6 +247,11 @@ pub fn registry() -> Registry {
 }
 
 impl Context {
+    /// The identity shared by this context and all its values.
+    pub fn id(&self) -> ContextId {
+        self.id
+    }
+
     /// A context with the predeclared builtins and the standard library.
     pub fn new() -> Context {
         Context::with_registry(registry())
@@ -223,7 +273,7 @@ impl Context {
         call.with_runtime(|rt, args| {
             let mut ctx = Context::with_registry(Registry::default());
             std::mem::swap(&mut ctx.rt, rt);
-            let args: Vec<Value> = args.iter().map(|&v| Value::new(v)).collect();
+            let args: Vec<Value> = args.iter().map(|&v| ctx.id.value(v)).collect();
             let r = f(&mut ctx, &args);
             std::mem::swap(&mut ctx.rt, rt);
             r
@@ -236,40 +286,50 @@ impl Context {
     }
 
     pub(crate) fn child(&mut self, parent: Value, id: VertexId) -> Value {
-        if parent.1.is_none() && self.rt.parent(id) == Some(parent.0) {
-            return Value::new(id);
+        if parent.parent.is_none() && self.rt.parent(id) == Some(parent.vertex(self.id)) {
+            return self.id.value(id);
         }
         let link = *self.parent_ids.entry(parent).or_insert_with(|| {
             self.parents.push(parent);
-            std::num::NonZeroUsize::new(self.parents.len()).expect("just added a parent")
+            NonZeroU32::new(
+                self.parents
+                    .len()
+                    .try_into()
+                    .expect("too many parent links"),
+            )
+            .expect("just added a parent")
         });
-        Value(id, Some(link))
+        Value {
+            parent: Some(link),
+            ..self.id.value(id)
+        }
     }
 
     pub(crate) fn linked_parent(&self, v: Value) -> Option<Value> {
-        v.1.map(|i| self.parents[i.get() - 1])
+        v.vertex(self.id);
+        v.parent.map(|i| self.parents[i.get() as usize - 1])
     }
 
     pub(crate) fn path_labels(&self, mut v: Value) -> Vec<cuecue_eval::Label> {
         let mut tail = Vec::new();
         while let Some(parent) = self.linked_parent(v) {
-            tail.push(self.rt.label(v.0));
+            tail.push(self.rt.label(v.vertex(self.id)));
             v = parent;
         }
-        let mut path = self.rt.path_labels(v.0);
+        let mut path = self.rt.path_labels(v.vertex(self.id));
         path.extend(tail.into_iter().rev());
         path
     }
 
     /// The package or file value `v` is part of, which references within it are relative to.
     pub fn root_of(&self, v: Value) -> Value {
-        Value::new(self.rt.root_of(v.0))
+        self.id.value(self.rt.root_of(v.vertex(self.id)))
     }
 
     /// Go's `Value.BuildInstance`. Only a package root has a build instance.
     /// For an imported reference, use the root from [`Context::reference_path`].
     pub fn build_instance(&mut self, v: Value) -> Option<&Instance> {
-        let (id, builtin) = self.rt.root_package(v.0)?;
+        let (id, builtin) = self.rt.root_package(v.vertex(self.id))?;
         if let Some(path) = builtin {
             self.instances
                 .entry(id)
@@ -284,6 +344,7 @@ impl Context {
         let mut rt = Runtime::new(registry);
         rt.set_sort_fields(crate::DebugFlags::from_env().sort_fields);
         Context {
+            id: ContextId::new(),
             rt,
             files: Vec::new(),
             parents: Vec::new(),
@@ -370,13 +431,13 @@ impl Context {
     /// Like [`Context::build`], placing data documents as `opts` says.
     pub fn build_with(&mut self, inst: &Instance, opts: &DataOptions) -> Result<Value, Error> {
         let id = self.compile_instance(Arc::new(inst.clone()), None, None)?;
-        let root = Value::new(self.rt.root(id));
+        let root = self.id.value(self.rt.root(id));
         if inst.data.is_empty() {
             return Ok(root);
         }
         // The data files are files of the instance (Go's `placeOrphans` adds them to it):
         // hidden labels placed by `-l` are the package's.
-        let scope = self.rt.package_scope(root.0);
+        let scope = self.rt.package_scope(root.vertex(self.id));
         let mut vs = if inst
             .data
             .iter()
@@ -784,8 +845,8 @@ impl Context {
     pub(crate) fn syntax_file(&self, file: u32) -> Option<(&str, &str, &cuecue_syntax::Ast)> {
         let f = self.files.get(file as usize)?;
         match f.syntax.as_ref()? {
-            Syntax::Package(id, i) => {
-                let input = self.instances.get(id)?.files.get(*i)?;
+            Syntax::Package(inst, i) => {
+                let input = inst.files.get(*i)?;
                 Some((&input.path, &input.src, &input.parsed.ast))
             }
             Syntax::Direct(ast, text) => Some((&f.key, text, ast)),
@@ -794,7 +855,7 @@ impl Context {
 
     fn register_instance(&mut self, id: PkgId, base: usize, inst: Arc<Instance>) {
         for i in 0..inst.files.len() {
-            self.files[base + i].syntax = Some(Syntax::Package(id, i));
+            self.files[base + i].syntax = Some(Syntax::Package(inst.clone(), i));
         }
         self.instances.insert(id, inst);
     }
@@ -940,7 +1001,7 @@ impl Context {
     fn scope_chain(&self, mut current: Option<Value>) -> Vec<VertexId> {
         let mut scopes = Vec::new();
         while let Some(v) = current {
-            scopes.push(v.0);
+            scopes.push(v.vertex(self.id));
             current = self.parent(v);
         }
         scopes.reverse();
@@ -1011,7 +1072,7 @@ impl Context {
         let mut direct = None;
         let (ast, scope) = match mode {
             SourceMode::Data(scope) => {
-                let data = direct.insert(Box::new(parsed.ast));
+                let data = direct.insert(Arc::new(parsed.ast));
                 (&**data, scope.unwrap_or(&key))
             }
             SourceMode::Cue(opts) => {
@@ -1057,9 +1118,9 @@ impl Context {
         if let Some(inst) = instance {
             self.register_instance(id, fi, Arc::new(inst));
         } else if let Some(ast) = direct {
-            self.files[fi].syntax = Some(Syntax::Direct(ast, text.to_owned()));
+            self.files[fi].syntax = Some(Syntax::Direct(ast, text.into()));
         }
-        Ok(Value::new(self.rt.root(id)))
+        Ok(self.id.value(self.rt.root(id)))
     }
 
     /// Build a single parsed expression, as returned by [`crate::syntax::parse_expr`].
@@ -1113,8 +1174,8 @@ impl Context {
             .build_expression(&scopes, source, expr, pkg, options.infer_builtins);
         self.rt.set_data_mode(false);
         let value = result.map_err(|errs| self.compile_errors(&errs))?;
-        self.files[fi].syntax = Some(Syntax::Direct(Box::new(ast), src.to_owned()));
-        Ok(Value::new(value))
+        self.files[fi].syntax = Some(Syntax::Direct(Arc::new(ast), src.into()));
+        Ok(self.id.value(value))
     }
 
     /// Compiles CUE expression `expr` in the scope of `scope`: identifiers refer to its
@@ -1187,8 +1248,8 @@ impl Context {
             .rt
             .scoped_expression(&scopes, source, infer_imports)
             .map_err(|errs| self.compile_errors(&errs))?;
-        self.files[fi].syntax = Some(Syntax::Direct(Box::new(p.ast), expr.to_owned()));
-        Ok(Value::new(value))
+        self.files[fi].syntax = Some(Syntax::Direct(Arc::new(p.ast), expr.into()));
+        Ok(self.id.value(value))
     }
 
     /// Compile an expression at the longest existing prefix of the path,
@@ -1225,18 +1286,83 @@ impl Context {
         value: Value,
     ) -> Result<Value, Error> {
         self.rt
-            .fill_path(base.0, path, value.0)
-            .map(Value::new)
+            .fill_path(base.vertex(self.id), path, value.vertex(self.id))
+            .map(|id| self.id.value(id))
             .map_err(Error::msg)
+    }
+
+    /// Bring a value from another context into this one. The result retains
+    /// constraints, references and source locations after the source is dropped.
+    /// Use the result with methods such as [`Context::unify`] and [`Context::fill_path`].
+    ///
+    /// # Panics
+    /// If `value` does not belong to `source`.
+    pub fn import_value(&mut self, source: &Context, value: Value) -> Value {
+        self.import_values(source, &[value])[0]
+    }
+
+    /// Import values together to retain shared references between them.
+    ///
+    /// # Panics
+    /// If any value does not belong to `source` or the file index overflows.
+    pub fn import_values(&mut self, source: &Context, values: &[Value]) -> Vec<Value> {
+        let mut roots = Vec::new();
+        let mut ends = Vec::with_capacity(values.len());
+        for &v in values {
+            let start = roots.len();
+            let mut current = Some(v);
+            while let Some(node) = current {
+                roots.push(node.vertex(source.id));
+                current = source.linked_parent(node);
+            }
+            roots[start..].reverse();
+            ends.push(roots.len());
+        }
+        let imported = self.rt.import_values(
+            &source.rt,
+            &roots,
+            self.files.len().try_into().expect("too many files"),
+        );
+        for (old, new) in imported.packages {
+            if let Some(instance) = source.instances.get(&old) {
+                self.instances.insert(new, instance.clone());
+            }
+        }
+        self.files.extend(
+            imported
+                .files
+                .into_iter()
+                .map(|file| source.files[file as usize].clone()),
+        );
+        let mut start = 0;
+        ends.into_iter()
+            .map(|end| {
+                let chain = &imported.roots[start..end];
+                start = end;
+                chain[1..]
+                    .iter()
+                    .fold(self.id.value(chain[0]), |parent, &child| {
+                        self.child(parent, child)
+                    })
+            })
+            .collect()
     }
 
     /// Unify at the first nonzero value's path. An empty input returns the zero value.
     pub fn unify(&mut self, values: &[Value]) -> Value {
         let parent = values
             .iter()
-            .find(|v| !self.rt.is_zero(v.0))
-            .and_then(|v| v.1);
-        Value(self.rt.unify(values.iter().map(|v| &v.0)), parent)
+            .find(|v| !self.rt.is_zero(v.vertex(self.id)))
+            .and_then(|v| v.parent);
+        let vertex = self.rt.unify(values.iter().map(|v| {
+            v.vertex(self.id);
+            &v.vertex
+        }));
+        Value {
+            vertex,
+            parent,
+            context: self.id,
+        }
     }
 
     /// Unify two open operands and check the resulting fields against `accept`.
@@ -1244,15 +1370,22 @@ impl Context {
     /// # Panics
     /// If both operands are nonzero and `accept` is the zero value.
     pub fn unify_accept(&mut self, v: Value, w: Value, accept: Value) -> Value {
-        let (id, origin) = self.rt.unify_accept_with_origin(v.0, w.0, accept.0);
-        let parent = if origin == v.0 {
-            v.1
-        } else if origin == w.0 {
-            w.1
+        let (id, origin) = self.rt.unify_accept_with_origin(
+            v.vertex(self.id),
+            w.vertex(self.id),
+            accept.vertex(self.id),
+        );
+        let parent = if origin == v.vertex(self.id) {
+            v.parent
+        } else if origin == w.vertex(self.id) {
+            w.parent
         } else {
-            accept.1
+            accept.parent
         };
-        Value(id, parent)
+        Value {
+            parent,
+            ..self.id.value(id)
+        }
     }
 
     /// `v` unified with `w`, keeping the path of `v` (Go's `Value.Unify`).
@@ -1285,7 +1418,8 @@ impl Context {
     /// Construct a list from values in this context, as in Go's `Context.NewList`.
     /// Elements retain their constraints, defaults and references.
     pub fn new_list(&mut self, values: &[Value]) -> Value {
-        Value::new(self.rt.new_list(values.iter().map(|v| v.0)))
+        self.id
+            .value(self.rt.new_list(values.iter().map(|v| v.vertex(self.id))))
     }
 
     /// Loads a single file from memory. Diagnostics use loader-relative paths.
@@ -1308,7 +1442,7 @@ impl Context {
     /// prints positions (`./x.cue:2:9`); for encoders that report errors by path.
     pub fn position(&mut self, v: Value, path: &str) -> Option<String> {
         let x = self.lookup(v, path)?;
-        let p = self.rt.label_position(x.0)?;
+        let p = self.rt.label_position(x.vertex(self.id))?;
         self.positions(&[p]).into_iter().next()
     }
 
@@ -1316,7 +1450,7 @@ impl Context {
     pub fn export_json_data(&mut self, v: Value) -> Result<Exported, Error> {
         self.rt
             .engine()
-            .export_json_data(v.0)
+            .export_json_data(v.vertex(self.id))
             .map_err(|errs| self.error(errs))
     }
 
@@ -1324,7 +1458,7 @@ impl Context {
     pub fn export_yaml_data(&mut self, v: Value) -> Result<Exported, Error> {
         self.rt
             .engine()
-            .export_yaml_data(v.0)
+            .export_yaml_data(v.vertex(self.id))
             .map_err(|errs| self.error(errs))
     }
 
@@ -1332,7 +1466,7 @@ impl Context {
     pub fn export(&mut self, v: Value) -> Result<Exported, Error> {
         self.rt
             .engine()
-            .export(v.0)
+            .export(v.vertex(self.id))
             .map_err(|errs| self.error(errs))
     }
 
@@ -1340,13 +1474,15 @@ impl Context {
     /// `IsConcrete` accepts).
     pub(crate) fn is_error(&mut self, v: Value) -> bool {
         self.rt
-            .own_error(v.0)
+            .own_error(v.vertex(self.id))
             .is_some_and(|(_, incomplete)| !incomplete)
     }
 
     /// The message of the error `v` evaluated to.
     pub(crate) fn error_message(&mut self, v: Value) -> String {
-        self.rt.own_error(v.0).map_or_else(String::new, |(m, _)| m)
+        self.rt
+            .own_error(v.vertex(self.id))
+            .map_or_else(String::new, |(m, _)| m)
     }
 
     /// `v.Syntax(cue.Final())`: `v` as a CUE expression, defaults taken and definitions,
@@ -1436,7 +1572,7 @@ impl Context {
                 let attrs = if list {
                     Vec::new()
                 } else {
-                    self.rt.field_attributes(f.value.0)
+                    self.rt.field_attributes(f.value.vertex(self.id))
                 };
                 if let Some(t) = self.yaml_tag(&attrs)?.or(decl) {
                     out.push((path.clone(), t));
@@ -1444,7 +1580,7 @@ impl Context {
                 path.pop();
             }
         }
-        let attrs = self.rt.decl_attributes(v.0);
+        let attrs = self.rt.decl_attributes(v.vertex(self.id));
         self.yaml_tag(&attrs)
     }
 
@@ -1489,7 +1625,9 @@ impl Context {
 
     /// Exports a value as compact JSON (`cue export --out json`).
     pub fn export_json(&mut self, v: Value) -> Result<String, Error> {
-        self.rt.export_json(v.0).map_err(|errs| self.error(errs))
+        self.rt
+            .export_json(v.vertex(self.id))
+            .map_err(|errs| self.error(errs))
     }
 
     pub(crate) fn error(&self, errs: Vec<ExportError>) -> Error {
@@ -1588,14 +1726,14 @@ impl Context {
     /// not used.
     pub fn build_in(&mut self, inst: &Instance, scope: Value) -> Result<Value, Error> {
         let id = self.compile_instance(Arc::new(inst.clone()), None, Some(scope))?;
-        Ok(Value::new(self.rt.root(id)))
+        Ok(self.id.value(self.rt.root(id)))
     }
 
     /// The unification of the regular fields of `values`, without definitions, hidden
     /// fields or closedness (Go's `cue.Merge` of instances).
     pub fn merge(&mut self, values: &[Value]) -> Value {
-        let ids: Vec<_> = values.iter().map(|v| v.0).collect();
-        Value::new(self.rt.merge(&ids))
+        let ids: Vec<_> = values.iter().map(|v| v.vertex(self.id)).collect();
+        self.id.value(self.rt.merge(&ids))
     }
 
     fn compile_import(&mut self, dep: &Arc<Instance>, path: &str) -> Result<PkgId, Error> {
@@ -1711,7 +1849,7 @@ impl Context {
             .set_language_version(inst.language_version.as_deref().unwrap_or(""));
         let id = self.rt.new_package(&key);
         if let Some(o) = outer {
-            self.rt.set_package_scope(id, o.0);
+            self.rt.set_package_scope(id, o.vertex(self.id));
         }
         let errs =
             self.rt
@@ -1721,7 +1859,8 @@ impl Context {
         }
         self.register_instance(id, base as usize, inst);
         for (_, _, _, file, input, text) in parsed {
-            self.files[file as usize].syntax = Some(Syntax::Direct(Box::new(input.ast), text));
+            self.files[file as usize].syntax =
+                Some(Syntax::Direct(Arc::new(input.ast), text.into()));
         }
         Ok(id)
     }

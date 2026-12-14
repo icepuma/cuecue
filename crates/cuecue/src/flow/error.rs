@@ -233,36 +233,39 @@ impl Context {
     /// Where `v` is written (Go's `Value.Pos`): the label of the field that declares it, or
     /// the value itself.
     pub fn pos(&mut self, v: Value) -> Option<Position> {
+        let id = v.vertex(self.id);
         self.rt
-            .label_position(v.0)
-            .or_else(|| self.rt.position(v.0))
+            .label_position(id)
+            .or_else(|| self.rt.position(id))
             .map(Position)
     }
 
     /// The position of the value `v` evaluated to (Go's `adt.Pos` of the evaluated value):
     /// a value without a type or scalar of its own is its bound or validator (`!=""`).
     fn value_pos(&mut self, v: Value) -> Option<Pos> {
+        let id = v.vertex(self.id);
         self.rt
-            .value_positions(v.0)
+            .value_positions(id)
             .first()
             .copied()
-            .or_else(|| self.rt.constraint_positions(v.0).first().copied())
+            .or_else(|| self.rt.constraint_positions(id).first().copied())
     }
 
     /// Go's `Value.Err`: the error `v` evaluated to, if any.
     pub fn value_err(&mut self, v: Value) -> Option<TaskError> {
-        let (x, b) = self.rt.child_error(v.0)?;
-        Some(self.bottom_error(Value::new(x), &b))
+        let (x, b) = self.rt.child_error(v.vertex(self.id))?;
+        Some(self.bottom_error(self.id.value(x), &b))
     }
 
     /// Go's `Value.checkKind` after `Default`: an error unless `v` is a concrete value of
     /// a kind in `want`.
     pub(crate) fn check_kind(&mut self, v: Value, want: Kind) -> Result<Value, TaskError> {
         let v = self.default(v).unwrap_or(v);
-        if let Some(b) = self.rt.bottom(v.0) {
+        let id = v.vertex(self.id);
+        if let Some(b) = self.rt.bottom(id) {
             return Err(self.bottom_error(v, &b));
         }
-        let concrete = self.rt.kind(v.0);
+        let concrete = self.rt.kind(id);
         let k = if concrete == Kind::BOTTOM {
             self.incomplete_kind(v)
         } else {
@@ -279,8 +282,8 @@ impl Context {
             // a field position. Use its own source in that case.
             self.value_pos(v)
                 .filter(|p| !p.is_none())
-                .or_else(|| self.rt.position(v.0))
-                .or_else(|| self.rt.node_positions(v.0).first().copied())
+                .or_else(|| self.rt.position(id))
+                .or_else(|| self.rt.node_positions(id).first().copied())
         };
         let fail = |this: &Self, msg: String, incomplete: bool| TaskError {
             cue: true,
@@ -294,7 +297,7 @@ impl Context {
             }],
         };
         if !k.overlaps(want) {
-            let s = self.rt.format(v.0);
+            let s = self.rt.format(id);
             return Err(fail(
                 self,
                 format!(
@@ -358,7 +361,7 @@ impl Context {
     /// with `hidden`; name and value.
     pub fn struct_fields(&mut self, v: Value, hidden: bool) -> Vec<(String, Value)> {
         self.rt
-            .fields(v.0)
+            .fields(v.vertex(self.id))
             .into_iter()
             .filter(|f| !f.optional && !f.required && !f.is_definition())
             .filter(|f| f.label.as_index().is_none() && (hidden || !f.is_hidden()))
@@ -391,35 +394,36 @@ impl Context {
             return Vec::new();
         }
         self.rt
-            .fields(v.0)
+            .fields(v.vertex(self.id))
             .into_iter()
             .filter(|f| f.label.as_index().is_some())
-            .map(|f| Value::new(f.value))
+            .map(|f| self.id.value(f.value))
             .collect()
     }
 
     /// The value of member `name` of builtin package `pkg` (`tool/exec`, `Run`).
     pub fn builtin(&mut self, pkg: &str, name: &str) -> Option<Value> {
         let id = self.rt.builtin_package(pkg)?;
-        let root = Value::new(self.rt.root(id));
+        let root = self.id.value(self.rt.root(id));
         self.lookup_field(root, name)
     }
 
     /// The files the conjuncts of `v` are declared in, as positions show them
     /// (`./x_tool.cue`, `tool/exec`).
     pub fn conjunct_files(&mut self, v: Value) -> Vec<String> {
-        let ps = self.rt.conjunct_positions(v.0);
+        let ps = self.rt.conjunct_positions(v.vertex(self.id));
         self.position_files(&ps)
     }
 
     /// The file the value of `v` is written in (Go's `Value.Pos().Filename()`).
     pub fn value_file(&mut self, v: Value) -> Option<String> {
+        let id = v.vertex(self.id);
         let p = self
             .rt
-            .value_positions(v.0)
+            .value_positions(id)
             .first()
             .copied()
-            .or_else(|| self.rt.position(v.0))?;
+            .or_else(|| self.rt.position(id))?;
         self.position_files(&[p]).pop()
     }
 
@@ -523,7 +527,10 @@ impl<'a> TaskContext<'a> {
     fn task_err(&mut self, f: Option<Value>, msg: String, wrap: Option<TaskError>) -> TaskError {
         let pos = self.ctx.pos(self.obj).map(|p| p.0);
         let (path, inputs) = match f {
-            Some(f) => (self.ctx.error_path(f), self.ctx.rt.conjunct_positions(f.0)),
+            Some(f) => (
+                self.ctx.error_path(f),
+                self.ctx.rt.conjunct_positions(f.vertex(self.ctx.id)),
+            ),
             None => (String::new(), Vec::new()),
         };
         let parent = Part {

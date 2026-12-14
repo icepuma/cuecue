@@ -121,8 +121,8 @@ impl Rewriter<'_> {
                 None => self
                     .ctx
                     .rt
-                    .template_field(schema.0, &sel)
-                    .map(|x| (Value::new(x), selector(&sel))),
+                    .template_field(schema.vertex(self.ctx.id), &sel)
+                    .map(|x| (self.ctx.id.value(x), selector(&sel))),
             };
             let Some((x, seg)) = found else { continue };
             let p = join(path, &seg);
@@ -230,8 +230,9 @@ impl Rewriter<'_> {
             match self.string(v) {
                 Ok(s) => node.x = X::Str(s),
                 Err(msg) => {
-                    let mut ps: Vec<_> = self.ctx.rt.position(v.0).into_iter().collect();
-                    ps.extend(self.ctx.rt.value_positions(v.0));
+                    let id = v.vertex(self.ctx.id);
+                    let mut ps: Vec<_> = self.ctx.rt.position(id).into_iter().collect();
+                    ps.extend(self.ctx.rt.value_positions(id));
                     let positions = self.ctx.positions(&ps);
                     self.errs.push(Diagnostic {
                         path: String::new(),
@@ -325,8 +326,8 @@ pub(crate) fn match_by_symbol(ctx: &mut Context, v: Value, name: &str) -> Option
             }
         }
     }
-    let d = ctx.rt.dereference(v.0)?;
-    match_symbol(ctx, Value::new(d), name)
+    let d = ctx.dereference(v)?;
+    match_symbol(ctx, d, name)
 }
 
 fn match_symbol(ctx: &mut Context, v: Value, name: &str) -> Option<i64> {
@@ -519,7 +520,7 @@ mod tests {
             file: 0,
             errs: Vec::new(),
         };
-        let path = r.ctx.rt.path_of(schema.0);
+        let path = r.ctx.rt.path_of(schema.vertex(r.ctx.id));
         r.rewrite_file(schema, &path, &mut node);
         if !r.errs.is_empty() {
             return Err(r.errs.into_iter().map(|d| d.msg).collect());
