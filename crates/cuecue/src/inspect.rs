@@ -976,17 +976,23 @@ impl Context {
     /// The struct literal conjunct of `v` at `src`, evaluated on its own in place of `v`
     /// (Go's trim `findConjunctForStruct`), for the struct literals of a disjunction.
     pub fn struct_conjunct_vertex(&mut self, v: Value, src: &Src) -> Option<Value> {
-        let file = (0..u32::MAX)
-            .take_while(|&i| (i as usize) < self.file_count())
-            .find(|&i| self.file_path(i) == src.file)?;
-        let s = cuecue_eval::Src {
-            file,
-            offset: src.offset,
-            kind: src.kind,
-        };
-        self.rt
-            .struct_conjunct_vertex(v.vertex(self.id), s)
-            .map(|id| self.id.value(id))
+        let id = v.vertex(self.id);
+        // A path can occur in several builds. Match the file number against
+        // the actual conjuncts without forcing a disjunction to evaluate.
+        let files = u32::try_from(self.file_count()).unwrap_or(u32::MAX);
+        (0..files).find_map(|file| {
+            if self.file_path(file) != src.file {
+                return None;
+            }
+            let s = cuecue_eval::Src {
+                file,
+                offset: src.offset,
+                kind: src.kind,
+            };
+            self.rt
+                .struct_conjunct_vertex(id, s)
+                .map(|id| self.id.value(id))
+        })
     }
 }
 
