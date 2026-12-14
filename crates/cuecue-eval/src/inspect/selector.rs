@@ -71,6 +71,34 @@ impl std::fmt::Display for SelectorType {
     }
 }
 
+/// A standalone index has no brackets. Invalid selectors and pattern markers
+/// without an expression have no text.
+impl std::fmt::Display for Selector<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        use cuecue_syntax::literal::{label_needs_quoting, quote};
+
+        match self.unconstrained() {
+            Self::Field(s) if label_needs_quoting(s) => f.write_str(&quote(s))?,
+            Self::Field(s) | Self::Hidden(s, _) => f.write_str(s)?,
+            Self::Definition(s) => {
+                if !s.starts_with('#') && !s.starts_with("_#") {
+                    f.write_str("#")?;
+                }
+                f.write_str(s)?;
+            }
+            Self::Index(i) if i <= Self::MAX_INDEX => write!(f, "{i}")?,
+            Self::AnyString | Self::AnyIndex => f.write_str("[_]")?,
+            Self::Filter(p) => write!(f, "[{}]", p.expression)?,
+            _ => return Ok(()),
+        }
+        match self.arc_type() {
+            ArcType::Optional => f.write_str("?"),
+            ArcType::Required => f.write_str("!"),
+            _ => Ok(()),
+        }
+    }
+}
+
 impl<'a> Selector<'a> {
     /// Largest list index. Go's adt.Feature reserves four tag bits and the wildcard.
     pub const MAX_INDEX: u32 = (1 << 28) - 2;
@@ -148,7 +176,6 @@ impl<'a> Selector<'a> {
     }
 
     pub(crate) fn format_selectors(path: impl IntoIterator<Item = Self>) -> Option<String> {
-        use cuecue_syntax::literal::{append_quote, label_needs_quoting};
         use std::fmt::Write as _;
 
         let mut out = String::new();
@@ -160,33 +187,13 @@ impl<'a> Selector<'a> {
             if !out.is_empty() {
                 out.push('.');
             }
-            match sel.unconstrained() {
-                Self::Field(s) if label_needs_quoting(s) => append_quote(&mut out, s),
-                Self::Field(s) | Self::Hidden(s, _) => out.push_str(s),
-                Self::Definition(s) => {
-                    if !s.starts_with('#') && !s.starts_with("_#") {
-                        out.push('#');
-                    }
-                    out.push_str(s);
-                }
-                Self::Invalid(_) => return Some("_|_".into()),
-                Self::Index(i) if i > Self::MAX_INDEX => return Some("_|_".into()),
-                Self::Index(i) => {
-                    let _ = write!(out, "{i}");
-                }
-                Self::AnyString | Self::AnyIndex => out.push_str("[_]"),
-                Self::Filter(p) => {
-                    out.push('[');
-                    out.push_str(&p.expression);
-                    out.push(']');
-                }
-                _ => return None,
+            if sel.label_type() == SelectorType::INVALID {
+                return Some("_|_".into());
             }
-            match sel.arc_type() {
-                ArcType::Optional => out.push('?'),
-                ArcType::Required => out.push('!'),
-                _ => {}
+            if matches!(sel.unconstrained(), Self::Pattern) {
+                return None;
             }
+            let _ = write!(out, "{sel}");
         }
         Some(out)
     }
@@ -331,6 +338,28 @@ mod tests {
             assert_eq!(plain.arc_type(), ArcType::Member);
             assert_eq!(optional.arc_type(), ArcType::Optional);
             assert_eq!(required.arc_type(), ArcType::Required);
+        }
+    }
+
+    #[test]
+    fn selector_formatting() {
+        let filter = super::super::PatternLabel {
+            expression: ">=2".into(),
+            is_index: true,
+        };
+        for (s, expected) in [
+            (Index(2), "2"),
+            (OptionalIndex(2), "2?"),
+            (Index(u32::MAX), ""),
+            (Field("1"), r#""1""#),
+            (Optional("a b"), r#""a b"?"#),
+            (Required("#D"), r##""#D"!"##),
+            (Definition("D"), "#D"),
+            (Hidden("_#D", "pkg"), "_#D"),
+            (RequiredFilter(&filter), "[>=2]!"),
+            (AnyIndex, "[_]"),
+        ] {
+            assert_eq!(s.to_string(), expected);
         }
     }
 
