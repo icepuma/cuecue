@@ -29,7 +29,7 @@ mod url;
 
 pub use interpret::{convert, embed_decoder, experiment, interpreter};
 
-/// [`cuecue::registry`] with the builtin packages built on this crate (`encoding/openapi`),
+/// [`cuecue::registry()`] with the builtin packages built on this crate (`encoding/openapi`),
 /// for [`cuecue::Context::with_registry`]: the standard library as `cue` has it.
 #[must_use]
 pub fn registry() -> cuecue::Registry {
