@@ -58,6 +58,8 @@ pub enum VersionError {
     },
 }
 
+impl std::error::Error for VersionError {}
+
 impl std::fmt::Display for VersionError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -72,6 +74,34 @@ impl std::fmt::Display for VersionError {
             } => write!(f, "{path}@{version}: invalid version: {reason}"),
         }
     }
+}
+
+/// Go's `module.CheckPathMajor`. Only compare the major components here.
+/// The caller checks the syntax of the complete version.
+pub fn check_path_major(version: &str, path_major: &str) -> Result<(), String> {
+    let major = semver::major(version);
+    if major != path_major {
+        return Err(format!("should be {path_major}, not {major}"));
+    }
+    Ok(())
+}
+
+/// Go's `module.Check`. Check the supplied path and version without adding
+/// a major suffix or requiring a canonical version.
+pub fn check(path: &str, version: &str) -> Result<(), VersionError> {
+    check_path(path).map_err(|reason| VersionError::Path {
+        path: path.to_owned(),
+        reason,
+    })?;
+    let invalid = |reason| VersionError::InvalidVersion {
+        path: path.to_owned(),
+        version: version.to_owned(),
+        reason,
+    };
+    if !semver::is_valid(version) {
+        return Err(invalid("not a semantic version".into()));
+    }
+    check_path_major(version, split_path_version(path).1).map_err(invalid)
 }
 
 /// Go's `module.NewVersion`. Infer the major suffix from a concrete version,
@@ -121,17 +151,12 @@ pub fn version_path(path: &str, version: &str) -> Result<String, VersionError> {
             full.push_str(major);
         }
     }
-    if let Err(reason) = check_path(&full) {
-        return Err(VersionError::Path { path: full, reason });
-    }
-    // "none" requires an explicit path like an empty version, but is still
-    // subject to module.Check after validating that path.
-    if version == "none" {
-        return Err(VersionError::InvalidVersion {
-            path: full,
-            version: version.to_owned(),
-            reason: "not a semantic version".into(),
-        });
+    if version.is_empty() {
+        if let Err(reason) = check_path(&full) {
+            return Err(VersionError::Path { path: full, reason });
+        }
+    } else {
+        check(&full, version)?;
     }
     Ok(full)
 }

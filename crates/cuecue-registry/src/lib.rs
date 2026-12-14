@@ -71,7 +71,7 @@ pub use login::{DeviceAuth, OAuth, OAuthError, Token, store_login};
 pub use mirror::MirrorWrites;
 pub use modfile::{Dep, LANGUAGE_VERSION, Lit, ModFile};
 pub use module::{
-    ImportPath, Version, check_file_path, check_import_path, check_path,
+    ImportPath, Version, check, check_file_path, check_import_path, check_path, check_path_major,
     check_path_without_version, escape_path, escape_version, is_stdlib_package, split_path_version,
 };
 pub use mvs::{Imports, Located, ResolvedModules};

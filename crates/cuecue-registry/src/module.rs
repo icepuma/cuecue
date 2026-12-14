@@ -21,18 +21,7 @@ pub struct Version {
 impl Version {
     /// `NewVersion`: `path` may omit the major version when `version` is concrete.
     pub fn new(path: &str, version: &str) -> Result<Self> {
-        use module_path::VersionError;
-        let path = module_path::version_path(path, version).map_err(|err| match err {
-            VersionError::Resolve(message) => Error::Resolve(message),
-            VersionError::Path { path, reason } => Error::InvalidPath {
-                kind: "module",
-                path,
-                reason,
-            },
-            VersionError::InvalidVersion {
-                version, reason, ..
-            } => Error::InvalidVersion { version, reason },
-        })?;
+        let path = module_path::version_path(path, version)?;
         Ok(Version {
             path,
             version: version.to_owned(),
@@ -199,6 +188,19 @@ fn invalid_version(version: &str, reason: impl Into<String>) -> Error {
     }
 }
 
+/// Go's `module.Check`. Validate a path and version as supplied. The path
+/// must have a matching major suffix. Version shorthands such as `v1` are valid.
+/// Use [`Version::new`] to infer the suffix from a canonical version.
+pub fn check(path: &str, version: &str) -> Result<()> {
+    module_path::check(path, version).map_err(Error::from)
+}
+
+/// Go's `module.CheckPathMajor`. Compare the version's major component with
+/// a suffix such as `v1`. Use [`check`] to validate the full path and version.
+pub fn check_path_major(version: &str, path_major: &str) -> Result<()> {
+    module_path::check_path_major(version, path_major).map_err(|e| invalid_version(version, e))
+}
+
 /// `module.CheckPath`: a module path, optionally with a major version.
 pub fn check_path(mpath: &str) -> Result<()> {
     module_path::check_path(mpath).map_err(|e| invalid_path("module", mpath, e))
@@ -262,6 +264,69 @@ fn escape_string(s: &str) -> String {
 #[allow(clippy::unwrap_used, clippy::panic, clippy::many_single_char_names)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn check_module_path_and_version() {
+        for (path, version, ok) in [
+            ("rsc.io/quote@v0", "0.1.0", false),
+            ("rsc io/quote", "v1.0.0", false),
+            ("github.com/go-yaml/yaml@v0", "v0.8.0", true),
+            ("github.com/go-yaml/yaml@v1", "v1.0.0", true),
+            ("github.com/go-yaml/yaml", "v2.0.0", false),
+            ("github.com/go-yaml/yaml@v1", "v2.1.5", false),
+            ("github.com/go-yaml/yaml@v3.0", "v3.0.0", false),
+            ("github.com/go-yaml/yaml@v2", "v1.0.0", false),
+            ("github.com/go-yaml/yaml@v2", "v2.0.0", true),
+            ("github.com/go-yaml/yaml@v2", "v2.1.5", true),
+            ("github.com/go-yaml/yaml@v2", "v3.0.0", false),
+            ("rsc.io/quote", "v17.0.0", false),
+            ("example.org@v1", "v1", true),
+            ("example.org@v1", "v1.2", true),
+            ("example.org@v1", "v1.2.3-rc.1+build", true),
+        ] {
+            assert_eq!(check(path, version).is_ok(), ok, "{path}, {version}");
+        }
+        for zeros in [126, 127] {
+            let major = format!("v1{}", "0".repeat(zeros));
+            let path = format!("github.com/go-yaml/yaml@{major}");
+            assert_eq!(check(&path, &format!("{major}.0.0")).is_ok(), zeros == 126);
+        }
+    }
+
+    #[test]
+    fn version_errors_keep_the_supplied_path() {
+        let path = "example.org/lib@v1";
+        assert!(check_path_major("v1.2.3", "v1").is_ok());
+        assert_eq!(
+            check_path_major("v2.0.0", "v1").unwrap_err().to_string(),
+            r#"version "v2.0.0" invalid: should be v1, not v2"#
+        );
+        assert_eq!(
+            check(path, "v2.0.0").unwrap_err().to_string(),
+            "example.org/lib@v1@v2.0.0: invalid version: should be v1, not v2"
+        );
+        assert_eq!(
+            check("example.org/lib", "v1.2.3").unwrap_err().to_string(),
+            "example.org/lib@v1.2.3: invalid version: should be , not v1"
+        );
+        assert!(matches!(
+            check("bad", "none"),
+            Err(Error::InvalidPath { .. })
+        ));
+        for e in [
+            check(path, "none").unwrap_err(),
+            Version::new(path, "none").unwrap_err(),
+        ] {
+            assert_eq!(
+                e.to_string(),
+                "example.org/lib@v1@none: invalid version: not a semantic version"
+            );
+            assert!(matches!(
+                e,
+                Error::ModuleVersion(module_path::VersionError::InvalidVersion { .. })
+            ));
+        }
+    }
 
     #[test]
     fn versions() {

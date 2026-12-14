@@ -1,6 +1,7 @@
 //! The crate's error type.
 
 use cuecue_syntax::literal::go_quote;
+use cuecue_syntax::module_path::VersionError;
 use std::fmt;
 use std::io;
 use std::path::PathBuf;
@@ -21,6 +22,8 @@ pub enum Error {
     },
     /// A version is malformed or does not fit its module path.
     InvalidVersion { version: String, reason: String },
+    /// A module path is known and the supplied version is invalid for that path.
+    ModuleVersion(VersionError),
     /// `cue.mod/module.cue` (or a fetched module file) is invalid. `file` is empty for syntax
     /// and schema errors, which Go reports without the file name.
     ModFile { file: String, reason: String },
@@ -71,8 +74,9 @@ impl fmt::Display for Error {
                 write!(f, "malformed {kind} path {}: {reason}", go_quote(path))
             }
             Error::InvalidVersion { version, reason } => {
-                write!(f, "version {version:?} invalid: {reason}")
+                write!(f, "version {} invalid: {reason}", go_quote(version))
             }
+            Error::ModuleVersion(e) => e.fmt(f),
             Error::ModFile { file, reason } if file.is_empty() => f.write_str(reason),
             Error::ModFile { file, reason } => write!(f, "invalid module file {file}: {reason}"),
             Error::Config(m) | Error::Resolve(m) | Error::Publish(m) => f.write_str(m),
@@ -120,10 +124,25 @@ impl fmt::Display for Error {
     }
 }
 
+impl From<VersionError> for Error {
+    fn from(error: VersionError) -> Self {
+        match error {
+            VersionError::Resolve(message) => Self::Resolve(message),
+            VersionError::Path { path, reason } => Self::InvalidPath {
+                kind: "module",
+                path,
+                reason,
+            },
+            e @ VersionError::InvalidVersion { .. } => Self::ModuleVersion(e),
+        }
+    }
+}
+
 impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Error::Io { source, .. } => Some(source),
+            Error::ModuleVersion(e) => Some(e),
             _ => None,
         }
     }

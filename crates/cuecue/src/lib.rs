@@ -47,7 +47,7 @@ pub mod format {
 pub mod registry {
     pub use cuecue_registry::{
         Dep, Env, Error, Imports, Lit, Located, Location, MainModule, ModFile, ModuleCache,
-        Registry, ResolvedModules, Resolver, Version,
+        Registry, ResolvedModules, Resolver, Version, check, check_path_major,
     };
 }
 
