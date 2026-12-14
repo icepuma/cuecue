@@ -123,7 +123,7 @@ pub(in super::super) fn selector_error(base: &Ty<'_>, expr: &Expr) -> Option<Dia
     if !type_expr && let Err(err) = arg.instantiate_without_target(file) {
         return Some(err);
     }
-    if arg.ty.invalid_underlying() {
+    if arg.ty.invalid_underlying() || arg.ty.invalid_type() {
         return None;
     }
     let name = &sel.name;

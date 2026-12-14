@@ -204,7 +204,7 @@ impl Context<'_> {
         }
         let site = self.ty(x);
         if count > 1 {
-            if self.invalid_value(x) {
+            if self.has_invalid_operand(x) {
                 return;
             }
             let Some(vals) = site.assignment_values(x, &mut BTreeSet::new(), count == 2) else {

@@ -57,21 +57,48 @@ mod selector;
 pub(super) use selector::selector_error;
 
 impl<'ctx> Context<'ctx> {
-    // Argument errors do not invalidate the result of a call with a
-    // known, non-generic signature. Inference still needs valid inputs.
-    fn invalid_value(&self, x: &Expr) -> bool {
-        if !self.has_invalid_operand(x) {
+    pub(super) fn has_invalid_operand(&self, x: &Expr) -> bool {
+        if self.invalid.is_empty() {
             return false;
         }
-        let Expr::Call { fun, .. } = x.unparen() else {
-            return true;
-        };
-        self.invalid.contains(&std::ptr::from_ref(x.unparen()))
-            || self.has_invalid_operand(fun)
-            || self
-                .ty(x)
-                .function(fun, &mut BTreeSet::new())
-                .is_none_or(|(_, sig)| sig.type_params.is_some())
+        let mut found = false;
+        crate::go::ast::inspect_exprs(x, &mut |v| {
+            found |= self.invalid.contains(&std::ptr::from_ref(v));
+            // A literal keeps its declared type even if one of its
+            // elements is invalid. The element checks still matter to len.
+            if let Expr::CompositeLit { typ, .. } = v {
+                found |= typ.as_ref().is_some_and(|t| self.has_invalid_operand(t));
+                return false;
+            }
+            // After checking the type and arity, go/types keeps make's
+            // result type even when a length or capacity is invalid.
+            if let Expr::Call { fun, .. } = v
+                && self.pkg.builtin(fun) == Some("make")
+                && !self.bounds.contains_key("make")
+                && self.ty(fun).binding(fun.unparen()).is_none()
+            {
+                return false;
+            }
+            // Argument errors do not change a known result type, even
+            // inside a larger expression. Generic inference needs its inputs.
+            if !found
+                && let Expr::Call { fun, .. } = v
+                && let call = self.ty(v)
+                && let Some((owner, sig)) = call.function(fun, &mut BTreeSet::new())
+                && call.declared_results(owner, sig).is_some()
+            {
+                found = self.has_invalid_operand(fun);
+                return false;
+            }
+            // The result type of a subscript survives errors in its indices.
+            // A bad base already invalidated the subscript itself.
+            !found
+                && !matches!(
+                    v,
+                    Expr::Index { .. } | Expr::IndexList { .. } | Expr::Slice { .. }
+                )
+        });
+        found
     }
 
     fn single_operand<'a>(
@@ -91,7 +118,7 @@ impl<'ctx> Context<'ctx> {
     where
         'ctx: 'a,
     {
-        if self.invalid_value(x) {
+        if self.has_invalid_operand(x) {
             return Ok(None);
         }
         let site = self.ty(x);
@@ -151,7 +178,7 @@ impl<'ctx> Context<'ctx> {
     }
 
     pub(super) fn call_argument_error(&self, x: &Expr, sole: bool) -> Option<String> {
-        if self.invalid_value(x) {
+        if self.has_invalid_operand(x) {
             return None;
         }
         let site = self.ty(x);
@@ -167,7 +194,7 @@ impl<'ctx> Context<'ctx> {
 
     pub(super) fn call(&mut self, expr: &Expr) {
         let Expr::Call { fun, .. } = expr else { return };
-        if self.invalid_value(fun) {
+        if self.has_invalid_operand(fun) {
             return;
         }
         let call = self.ty(expr);
@@ -177,7 +204,7 @@ impl<'ctx> Context<'ctx> {
         };
         let mut errors = Vec::new();
         let result = call.infer(owner, sig, &mut seen, &mut errors, |x| {
-            self.invalid_value(x)
+            self.has_invalid_operand(x)
         });
         self.report(errors);
         if let Err((pos, msg)) = result {
@@ -213,6 +240,37 @@ impl<'a> Ty<'a> {
             .iter()
             .map(|recv| recv.0.clone())
             .chain(components(&sig.params).map(|t| self.at(t)))
+    }
+
+    // Match go/types.callExpr: argument errors leave the result tuple
+    // intact if its types do not require inference.
+    fn declared_results(&self, mut owner: Self, sig: &'a FuncType) -> Option<Self> {
+        let Some(list) = sig.type_params.as_ref().filter(|_| owner.args.is_empty()) else {
+            return Some(owner);
+        };
+        let Expr::Call { fun, .. } = self.x else {
+            return None;
+        };
+        let explicit = application(fun.unparen()).1;
+        if explicit.len() > list.num_fields() {
+            return None;
+        }
+        if explicit.len() == list.num_fields() {
+            owner.args = explicit_arguments(self, list, explicit);
+        } else {
+            // Go defers partial instantiation until inference succeeds.
+            let mut scope = owner.clone();
+            Inference::default().register(&mut scope, list, 0);
+            if sig
+                .results
+                .iter()
+                .flat_map(components)
+                .any(|x| scope.at(x).uses_parameters())
+            {
+                return None;
+            }
+        }
+        Some(owner)
     }
 
     fn infer(

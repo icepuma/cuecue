@@ -409,10 +409,8 @@ impl<'a> Ty<'a> {
                     return Some(vec![typed(ty)]);
                 }
                 if let Some((owner, sig)) = self.function(fun, seen) {
-                    // go/types.callExpr keeps a known signature's results after
-                    // argument diagnostics. Only generic calls need inference.
-                    let decl = if sig.type_params.is_none() {
-                        owner
+                    let decl = if let Some(decl) = self.declared_results(owner.clone(), sig) {
+                        decl
                     } else {
                         self.infer(owner, sig, seen, &mut Vec::new(), |_| false)
                             .ok()??

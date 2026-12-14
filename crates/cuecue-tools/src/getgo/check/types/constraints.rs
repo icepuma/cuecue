@@ -656,7 +656,19 @@ impl<'a> Ty<'a> {
     // A named instance exists before Go checks its argument count. Its
     // underlying type is unavailable if substitution cannot be completed.
     pub(super) fn invalid_underlying(&self) -> bool {
+        // An unresolved name has no underlying type. Its enclosing
+        // container still supports operations such as indexing and len.
+        let x = self.x.unparen();
         self.invalid(true)
+            || (matches!(
+                x,
+                Expr::Ident(_)
+                    | Expr::Selector { .. }
+                    | Expr::Index { .. }
+                    | Expr::IndexList { .. }
+            ) && self
+                .invalid
+                .is_some_and(|set| set.contains(&std::ptr::from_ref(x))))
     }
 
     fn invalid_type(&self) -> bool {
@@ -1324,39 +1336,6 @@ impl<'a> Context<'a> {
     fn bound_constant(&self, bound: Bound, x: &Expr) -> Result<Option<u64>, ConstantError> {
         self.e
             .bound_constant(bound, &self.ty(x), self.iota, self.inherited, x)
-    }
-
-    fn has_invalid_operand(&self, x: &Expr) -> bool {
-        if self.invalid.is_empty() {
-            return false;
-        }
-        let mut found = false;
-        crate::go::ast::inspect_exprs(x, &mut |v| {
-            found |= self.invalid.contains(&std::ptr::from_ref(v));
-            // A literal keeps its declared type even if one of its
-            // elements is invalid. The element checks still matter to len.
-            if let Expr::CompositeLit { typ, .. } = v {
-                found |= typ.as_ref().is_some_and(|t| self.has_invalid_operand(t));
-                return false;
-            }
-            // After checking the type and arity, go/types keeps make's
-            // result type even when a length or capacity is invalid.
-            if let Expr::Call { fun, .. } = v
-                && self.pkg.builtin(fun) == Some("make")
-                && !self.bounds.contains_key("make")
-                && self.ty(fun).binding(fun.unparen()).is_none()
-            {
-                return false;
-            }
-            // The result type of a subscript survives errors in its indices.
-            // A bad base already invalidated the subscript itself.
-            !found
-                && !matches!(
-                    v,
-                    Expr::Index { .. } | Expr::IndexList { .. } | Expr::Slice { .. }
-                )
-        });
-        found
     }
 
     fn error(&mut self, pos: token::Pos, msg: impl std::fmt::Display) {
