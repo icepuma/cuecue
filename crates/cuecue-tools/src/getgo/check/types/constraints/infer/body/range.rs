@@ -110,7 +110,7 @@ impl<'a> Body<'a> {
         else {
             unreachable!()
         };
-        let source = self.control_expr(c, x);
+        let source = self.standalone_expr(c, x);
         let site = c.ty(x);
         let mut types = Vec::new();
         if let Some(arg) = &source {

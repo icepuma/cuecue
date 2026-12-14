@@ -35,8 +35,8 @@ impl Context<'_> {
         };
         let site = self.ty(x);
         let operands = (
-            self.checked_operand(x, "value"),
-            self.checked_operand(y, "value"),
+            self.standalone_operand(x, "value"),
+            self.standalone_operand(y, "value"),
         );
         let (mut a, mut b) = match operands {
             (Ok(Some(a)), Ok(Some(b))) => (a, b),

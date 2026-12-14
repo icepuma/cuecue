@@ -56,33 +56,10 @@ impl Context<'_> {
             }
         }
         owner.signature = Some(sig);
-        let mut state = Inference::default();
         owner.args = super::explicit_arguments(&v, list, explicit);
-        if explicit.len() < list.num_fields() {
-            state.register(&mut owner, list, 0);
-            if let Some((dest, g)) = signature
-                && !state.signatures(&owner, sig, dest, g)
-            {
-                let before = owner.text();
-                let no_match = state.bound.is_empty();
-                owner.args = state.bindings(0);
-                let after = owner.text();
-                let target = format!("type func{} of {name}", methods::signature(dest, g, false));
-                let msg = if no_match {
-                    let all = parameter_names(list);
-                    format!("{target} does not match {before} (cannot infer {all})")
-                } else if before != after {
-                    format!("inferred type {after} for {before} does not match {target}")
-                } else {
-                    format!("{target} does not match {before}")
-                };
-                self.error(v.x.pos(), msg);
-                return;
-            }
-            if let Err((pos, msg)) = owner.finish_assignment(&mut state, list, fun) {
-                self.error(pos, msg);
-                return;
-            }
+        if let Err((pos, msg)) = owner.infer_assignment(fun, signature, name) {
+            self.error(pos, msg);
+            return;
         }
         if let Some(dest) = dest.as_ref()
             && let Some(msg) = mismatch(&owner, dest, &v.text())
@@ -92,12 +69,19 @@ impl Context<'_> {
     }
 }
 
-impl super::Actual<'_> {
-    // Builtin arguments and variables declared without a target signature
-    // use only the explicit arguments and the generic function's constraints.
+impl<'a> super::Actual<'a> {
     pub(super) fn instantiate_without_target(
         &mut self,
         file: &crate::getgo::File,
+    ) -> Result<(), super::Diagnostic> {
+        self.instantiate_for(file, None, "")
+    }
+
+    pub(super) fn instantiate_for(
+        &mut self,
+        file: &crate::getgo::File,
+        target: Option<&Ty<'a>>,
+        name: &str,
     ) -> Result<(), super::Diagnostic> {
         let Some(params) = self.ty.signature.and_then(|sig| sig.type_params.as_ref()) else {
             return Ok(());
@@ -106,7 +90,18 @@ impl super::Actual<'_> {
             return Ok(());
         }
         let x = self.x.unparen();
-        if self.ty.args.is_empty() {
+        let dest = target
+            .filter(|_| !matches!(self.x, Expr::Paren { .. }))
+            .map(Ty::underlying);
+        let signature = dest.as_ref().and_then(|t| {
+            t.signature
+                .or(match t.x {
+                    Expr::FuncType(g) => Some(g.as_ref()),
+                    _ => None,
+                })
+                .map(|g| (t, g))
+        });
+        if signature.is_none() && self.ty.args.is_empty() {
             return Err((
                 x.pos(),
                 format!(
@@ -115,26 +110,54 @@ impl super::Actual<'_> {
                 ),
             ));
         }
-        let mut state = Inference::default();
-        state.register(&mut self.ty, params, 0);
-        self.ty.finish_assignment(&mut state, params, x)
+        self.ty.infer_assignment(x, signature, name)
     }
 }
 
 impl<'a> Ty<'a> {
-    // Reconstruct the same instantiation when a later initializer reads
-    // the variable. Calls through it cannot infer a new set of arguments.
-    pub(super) fn finish_assignment(
+    // Declarations, assignments and sends can all infer a function value's
+    // missing type arguments from the destination signature.
+    fn infer_assignment(
         &mut self,
-        state: &mut Inference<'a>,
-        params: &'a super::FieldList,
-        expr: &Expr,
+        fun: &Expr,
+        signature: Option<(&Ty<'a>, &'a crate::go::ast::FuncType)>,
+        name: &str,
     ) -> Result<(), super::Diagnostic> {
+        let Some(sig) = self.signature else {
+            return Ok(());
+        };
+        let Some(list) = sig
+            .type_params
+            .as_ref()
+            .filter(|l| self.args.len() < l.num_fields())
+        else {
+            return Ok(());
+        };
+        let mut state = Inference::default();
+        state.register(self, list, 0);
+        if let Some((dest, g)) = signature
+            && !state.signatures(self, sig, dest, g)
+        {
+            let before = self.text();
+            let no_match = state.bound.is_empty();
+            self.args = state.bindings(0);
+            let after = self.text();
+            let target = format!("type func{} of {name}", methods::signature(dest, g, false));
+            let msg = if no_match {
+                let all = parameter_names(list);
+                format!("{target} does not match {before} (cannot infer {all})")
+            } else if before != after {
+                format!("inferred type {after} for {before} does not match {target}")
+            } else {
+                format!("{target} does not match {before}")
+            };
+            return Err((fun.pos(), msg));
+        }
         state
-            .constrain(&[(self, params)])
-            .and_then(|()| state.finish(self, params))
-            .map_err(|msg| (expr.pos(), msg))?;
-        self.verify_inferred(params, application(expr).1, expr.pos())
+            .constrain(&[(self, list)])
+            .and_then(|()| state.finish(self, list))
+            .map_err(|msg| (fun.pos(), msg))?;
+        self.verify_inferred(list, application(fun).1, fun.pos())
     }
 }
 

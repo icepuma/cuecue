@@ -72,7 +72,7 @@ impl Context<'_> {
             Expr::Unary { op, x, .. } => (*op, x, "value"),
             _ => unreachable!("expected unary expression"),
         };
-        let arg = match self.checked_operand(x, usage) {
+        let arg = match self.standalone_operand(x, usage) {
             Ok(Some(arg)) => arg,
             Ok(None) => return false,
             Err(msg) => {

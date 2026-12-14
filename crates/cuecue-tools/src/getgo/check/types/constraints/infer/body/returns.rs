@@ -41,8 +41,8 @@ impl<'a> Body<'a> {
                 return;
             };
             if vals.len() == targets.len() {
-                for (arg, t) in vals.iter().zip(targets) {
-                    Self::return_value(c, arg, t);
+                for (i, (arg, t)) in vals.into_iter().zip(targets).enumerate() {
+                    self.return_value(c, arg, t, i);
                 }
             } else {
                 Self::return_count(c, x.pos(), &targets, vals.len(), &arity::summary(&vals));
@@ -51,9 +51,9 @@ impl<'a> Body<'a> {
         }
         if results.len() == targets.len() {
             // Type-check each result independently, even after an error.
-            for (x, t) in results.iter().zip(targets) {
+            for (i, (x, t)) in results.iter().zip(targets).enumerate() {
                 if let Some(v) = self.single_expr(c, x) {
-                    Self::return_value(c, &v, t);
+                    self.return_value(c, v, t, i);
                 }
             }
             return;
@@ -99,8 +99,22 @@ impl<'a> Body<'a> {
             .invalid_argument_type(args.as_deref(), &mut seen)
     }
 
-    fn return_value(c: &mut Context<'a>, arg: &Actual<'_>, t: &Expr) {
-        match assign::check_value(&c.ty(arg.x), arg, &c.ty(t), || "return statement".into()) {
+    fn return_value(&self, c: &mut Context<'a>, mut arg: Actual<'a>, t: &'a Expr, i: usize) {
+        let target = c.ty(t);
+        if arg.ty.signature.is_some_and(|s| s.type_params.is_some()) {
+            let name = self
+                .results
+                .into_iter()
+                .flat_map(|list| &list.list)
+                .flat_map(|field| &field.names)
+                .nth(i)
+                .map_or("result variable", |n| n.name.as_str());
+            if let Err((pos, msg)) = arg.instantiate_for(c.file, Some(&target), name) {
+                c.error(pos, msg);
+                return;
+            }
+        }
+        match assign::check_value(&c.ty(arg.x), &arg, &target, || "return statement".into()) {
             Ok(errors) => c.report(errors),
             Err((pos, msg)) => c.error(pos, msg),
         }

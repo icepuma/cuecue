@@ -176,7 +176,7 @@ impl Context<'_> {
         index: &Expr,
         key: &Ty<'_>,
     ) -> Result<Vec<super::Diagnostic>, String> {
-        let Some(arg) = self.checked_operand(index, "value")? else {
+        let Some(arg) = self.standalone_operand(index, "value")? else {
             return Ok(Vec::new());
         };
         assign::check_value(site, &arg, key, || "map index".into())
@@ -202,7 +202,7 @@ impl Context<'_> {
             (x, indices, "value or type", None)
         };
         let site = self.ty(expr);
-        let base = match self.checked_operand(x, usage) {
+        let base = match self.standalone_operand(x, usage) {
             Ok(Some(base)) => base,
             failed => {
                 if let Err(msg) = failed {

@@ -1,6 +1,6 @@
 //! Explicit conversions follow go/types.convertibleTo. Constant conversions
 //! use the same target widths and rounding as exported Go constants.
-use super::{Actual, BTreeSet, Context, Expr, Ty, assign, token};
+use super::{Actual, Context, Expr, Ty, assign, token};
 use crate::getgo::render::numeric;
 
 impl Context<'_> {
@@ -53,13 +53,18 @@ impl Context<'_> {
                 Ok(false) => {}
             }
         }
-        let Some(values) = self.ty(arg).values(&mut BTreeSet::new()) else {
-            return false;
+        let mut value = match self.single_operand(arg, "value") {
+            Ok(Some(value)) => value,
+            Ok(None) => return false,
+            Err(error) => {
+                self.errors.push(error);
+                return false;
+            }
         };
-        let [value] = values.as_slice() else {
-            self.error(arg.pos(), target.multiple_values(arg, &values));
+        if let Err((pos, msg)) = value.instantiate_for(self.file, Some(&target), "conversion") {
+            self.error(pos, msg);
             return false;
-        };
+        }
         let dest = target.underlying();
         if dest.interface() {
             let set = dest.set();

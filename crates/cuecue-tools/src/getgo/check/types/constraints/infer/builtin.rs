@@ -3,14 +3,7 @@ use super::{Actual, BTreeSet, Context, Diagnostic, Expr, Ty, arity, assign, toke
 
 impl Context<'_> {
     pub(in super::super) fn builtin_argument_error(&self, x: &Expr) -> Option<String> {
-        match self.checked_operand(x, "value") {
-            Err(msg) => Some(msg),
-            Ok(None) => None,
-            Ok(Some(mut arg)) => arg
-                .instantiate_without_target(self.file)
-                .err()
-                .map(|(pos, msg)| self.diagnostic(pos, msg)),
-        }
+        self.standalone_operand(x, "value").err()
     }
 
     // True when the result type remains usable after diagnostics, as with

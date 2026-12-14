@@ -119,7 +119,10 @@ pub(in super::super) fn selector_error(base: &Ty<'_>, expr: &Expr) -> Option<Dia
     };
     let file = base.file;
     let pkg = base.pkg;
-    let (arg, type_expr) = base.receiver(&mut BTreeSet::new())?;
+    let (mut arg, type_expr) = base.receiver(&mut BTreeSet::new())?;
+    if !type_expr && let Err(err) = arg.instantiate_without_target(file) {
+        return Some(err);
+    }
     if arg.ty.invalid_underlying() {
         return None;
     }

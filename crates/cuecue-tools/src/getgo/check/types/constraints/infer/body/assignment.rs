@@ -166,7 +166,18 @@ impl<'a> Body<'a> {
                 } else {
                     tuple.as_ref().and_then(|values| values.get(i)).cloned()
                 };
-                let Some(v) = arg else { continue };
+                let Some(mut v) = arg else { continue };
+                if direct
+                    && v.ty.signature.is_some_and(|s| s.type_params.is_some())
+                    && let Err((at, msg)) = v.instantiate_for(
+                        c.file,
+                        dest.as_ref().map(|d| &d.ty),
+                        &c.file.operand_text(x),
+                    )
+                {
+                    c.error(at, msg);
+                    continue;
+                }
                 let context = if !define && blank && lhs.len() == 1 {
                     "assignment to _ identifier"
                 } else {

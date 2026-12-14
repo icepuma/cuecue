@@ -156,12 +156,20 @@ impl<'a> Body<'a> {
                 }
             }
         } else {
-            for i in 0..names.len() {
+            for (i, name) in names.iter().enumerate() {
                 let valid = typ.as_ref().is_none_or(|t| self.operand(c, t, "type"));
                 if let Some(v) = values.get(i)
-                    && self.single_expr(c, v).is_some()
+                    && let Some(arg) = self.single_expr(c, v)
                     && valid
                 {
+                    if arg.mode != Mode::Variable
+                        && arg
+                            .ty
+                            .signature
+                            .is_some_and(|sig| sig.type_params.is_some())
+                    {
+                        c.assignment(&name.name, typ.as_ref(), v);
+                    }
                     c.init(v, typ.as_ref(), Token::Var, 1);
                 }
             }
@@ -444,9 +452,9 @@ impl<'a> Body<'a> {
         }
     }
 
-    // Control expressions have no assignment target that could supply
+    // Standalone expressions have no assignment target that could supply
     // missing type arguments for a generic function.
-    fn control_expr(&mut self, c: &mut Context<'a>, x: &'a Expr) -> Option<Actual<'a>> {
+    fn standalone_expr(&mut self, c: &mut Context<'a>, x: &'a Expr) -> Option<Actual<'a>> {
         let mut arg = self.single_expr(c, x)?;
         if let Err((pos, msg)) = arg.instantiate_without_target(c.file) {
             c.error(pos, msg);
@@ -456,7 +464,7 @@ impl<'a> Body<'a> {
     }
 
     fn condition(&mut self, c: &mut Context<'a>, x: &'a Expr, kind: &str) {
-        if let Some(v) = self.control_expr(c, x)
+        if let Some(v) = self.standalone_expr(c, x)
             && !v.ty.all_basic(|s| s == "bool")
         {
             c.error(
@@ -590,9 +598,7 @@ impl<'a> Body<'a> {
             }
             Stmt::Return { ret, results } => self.returns(c, *ret, results),
             Stmt::IncDec { x, tok, .. } => {
-                if self.expr(c, x)
-                    && let Some(v) = Self::value(c, x)
-                {
+                if let Some(v) = self.standalone_expr(c, x) {
                     if v.ty.all_basic(binary::number) {
                         Self::writable(c, &v);
                     } else {
@@ -609,19 +615,29 @@ impl<'a> Body<'a> {
                 }
             }
             Stmt::Send { chan, value, arrow } => {
-                let channel_ok = self.expr(c, chan);
-                if self.expr(c, value)
-                    && channel_ok
-                    && let Some(ch) = Self::value(c, chan)
-                    && let Some(arg) = Self::value(c, value)
-                {
+                let channel = self.standalone_expr(c, chan);
+                // go/types.genericExpr permits a bare function to use the
+                // channel's element type. A partial instantiation is checked
+                // first, even if the channel expression was invalid.
+                let sent = if matches!(value.as_ref(), Expr::Ident(_) | Expr::Selector { .. }) {
+                    self.single_expr(c, value)
+                } else {
+                    self.standalone_expr(c, value)
+                };
+                if let (Some(ch), Some(mut arg)) = (channel, sent) {
                     let site = c.ty(chan);
                     match ch.channel_element(&site, ast::SEND) {
                         Err(msg) => c.error(*arrow, format!("invalid operation: {msg}")),
-                        Ok(ty) => match assign::check_value(&site, &arg, &ty, || "send".into()) {
-                            Ok(errors) => c.report(errors),
-                            Err((pos, msg)) => c.error(pos, msg),
-                        },
+                        Ok(ty) => {
+                            match arg
+                                .instantiate_for(c.file, Some(&ty), "send")
+                                .and_then(|()| {
+                                    assign::check_value(&site, &arg, &ty, || "send".into())
+                                }) {
+                                Ok(errors) => c.report(errors),
+                                Err((pos, msg)) => c.error(pos, msg),
+                            }
+                        }
                     }
                 }
             }

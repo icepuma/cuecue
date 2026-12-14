@@ -263,7 +263,11 @@ impl<'a> Ty<'a> {
                 typed(self.at(t))
             } else {
                 match local.init.as_ref()? {
-                    Initializer::Expression(expr) => self.at(expr).single(seen)?,
+                    Initializer::Expression(expr) => {
+                        let mut v = self.at(expr).single(seen)?;
+                        v.instantiate_without_target(self.file).ok()?;
+                        v
+                    }
                     Initializer::Inferred(t) => {
                         let mut ty = t.as_ref().clone();
                         ty.bindings.clone_from(&self.bindings);

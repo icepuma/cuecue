@@ -661,6 +661,10 @@ impl<'a> Checker<'a, '_> {
                 }
             }
             Expr::FuncType(sig) => self.signature(sig),
+            // The parser already diagnosed the malformed type.
+            Expr::Bad { .. } => {
+                self.checks.invalid.insert(std::ptr::from_ref(t));
+            }
             _ => self.error(
                 t.pos(),
                 format!("expected type, found {}", self.file.text(t)),
@@ -891,7 +895,13 @@ impl<'a> Checker<'a, '_> {
         for arg in args {
             self.var_type(arg);
         }
-        if before == self.errors.len() {
+        if before == self.errors.len()
+            && !args.iter().any(|arg| {
+                self.checks
+                    .invalid
+                    .contains(&std::ptr::from_ref(arg.unparen()))
+            })
+        {
             self.defer(constraints::Check::TypeArguments(pkg, owner, list, t));
         }
     }
@@ -939,9 +949,13 @@ impl<'a> Checker<'a, '_> {
             self.require_version(pos, 18, "function instantiation");
         }
         let before = self.errors.len();
+        // The initializer pass treats a type application as one node.
+        // Resolve names inside invalid type arguments here as well.
+        let outer = std::mem::replace(&mut self.in_argument, true);
         for arg in args {
-            self.var_type(arg);
+            self.type_argument(arg);
         }
+        self.in_argument = outer;
         let got = args.len();
         let want = params.num_fields();
         // go/types checks a call at the first excess type argument, and
@@ -1122,7 +1136,13 @@ impl<'a> Checker<'a, '_> {
                 Expr::Binary { x, y, .. } => {
                     self.initializer(x);
                     self.initializer(y);
-                    self.defer(constraints::Check::Expression(expr));
+                    let mut check = self.pending(constraints::Check::Expression(expr));
+                    // Package-level name resolution visits the left operand
+                    // before emitting diagnostics for the right operand.
+                    if !self.in_argument && self.unresolved_root(x).is_some() {
+                        check.argument = Some(y);
+                    }
+                    self.delayed.push(check);
                 }
                 Expr::TypeAssert { x, typ, .. } => {
                     self.initializer(x);

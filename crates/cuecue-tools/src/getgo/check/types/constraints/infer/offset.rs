@@ -13,7 +13,7 @@ impl Context<'_> {
             );
             return false;
         };
-        let mut base = match self.checked_operand(x, "value") {
+        let mut base = match self.standalone_operand(x, "value") {
             Ok(Some(base)) => base,
             Ok(None) => return false,
             Err(msg) => {

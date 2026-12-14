@@ -88,7 +88,7 @@ impl<'a> Body<'a> {
                     _ => return,
                 };
                 if let Expr::TypeAssert { x, .. } = rhs
-                    && let Some(base) = self.control_expr(c, x)
+                    && let Some(base) = self.standalone_expr(c, x)
                 {
                     if base.ty.bound().is_some() {
                         c.error(
@@ -123,7 +123,7 @@ impl<'a> Body<'a> {
             for x in list {
                 if type_case {
                     typ = self.case_type(c, x, guard.as_ref(), &mut seen);
-                } else if let Some(arg) = self.control_expr(c, x)
+                } else if let Some(arg) = self.standalone_expr(c, x)
                     && let Some((ty, name)) = &tag
                 {
                     Self::case_value(c, arg, ty, name, &mut seen);
@@ -210,7 +210,7 @@ impl<'a> Body<'a> {
     // go/types assigns the switch expression to an implicit variable.
     // If it fails, still check each case expression on its own.
     fn switch_tag(&mut self, c: &mut Context<'a>, x: &'a Expr) -> Option<Ty<'a>> {
-        let arg = self.control_expr(c, x)?;
+        let arg = self.standalone_expr(c, x)?;
         if arg.untyped == Some("nil") {
             c.error(x.pos(), "use of untyped nil in switch expression");
             return None;

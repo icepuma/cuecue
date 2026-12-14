@@ -6,7 +6,7 @@ impl Context<'_> {
         let Expr::TypeAssert { x, typ, .. } = expr else {
             unreachable!("expected a type assertion")
         };
-        let base = match self.checked_operand(x, "value") {
+        let base = match self.standalone_operand(x, "value") {
             Ok(Some(base)) => base,
             Ok(None) => return false,
             Err(msg) => {

@@ -129,6 +129,21 @@ impl<'ctx> Context<'ctx> {
         Ok(arg)
     }
 
+    // Operators have no target signature for reverse inference. A generic
+    // function can only use its explicit arguments and constraints here.
+    fn standalone_operand<'a>(
+        &'a self,
+        x: &'a Expr,
+        usage: &str,
+    ) -> Result<Option<Actual<'a>>, String> {
+        let Some(mut arg) = self.checked_operand(x, usage)? else {
+            return Ok(None);
+        };
+        arg.instantiate_without_target(self.file)
+            .map_err(|(pos, msg)| self.diagnostic(pos, msg))?;
+        Ok(Some(arg))
+    }
+
     fn report(&mut self, errors: Vec<Diagnostic>) {
         for (pos, msg) in errors {
             self.error(pos, msg);
