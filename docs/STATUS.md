@@ -268,6 +268,10 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 - [x] Convert syntax labels into typed paths. Preserve hidden package names,
       required and optional fields, and errors at each selector. Check
       `Allows` for explicit ellipses and scalar conflicts.
+- [x] Format individual selectors and paths. Print a plain index as `2`
+      on its own and `[2]` in a path.
+- [x] Preserve error paths for explicit errors and nested conflicts.
+      Resolve shared values before typed access, including lists without defaults.
 - [x] Read exact decimal values and byte streams from a host. Apply the
       current limits to cached values and values transferred between contexts.
 - [x] Preserve each source position in grouped loader errors. See
@@ -666,6 +670,9 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       Check shifts in local assignments and report the underlying integer type.
 - [x] Preserve initializer scope for nested functions in conditions, switch
       expressions and cases. Compare 115 inputs with Go CUE.
+- [x] Keep the first binding for duplicate names in function signatures.
+      Identify parameters and named results in type errors. Compare 93 inputs
+      with Go CUE, including deferred calls to built-in functions.
 - [ ] Complete Go type checking and constant evaluation in `get go`, including
       builtin calls and diagnostics for invalid expressions.
 - [x] Compare 57 import commands with Go CUE. Check mode selection,
@@ -815,6 +822,12 @@ within the ten-second limit per input. Exit status, stdout and stderr
 matched for 2,359 inputs.
 Go timed out on `4603`, `4603-helm`, `4603-list` and
 `4540-inline-union.large`. The four timeouts still count as failures.
+
+At `fefab800`, 2,358 of 2,363 inputs matched within ten seconds. Go timed
+out on the same four inputs. Rust timed out on `4531.large`. All five count
+as failures. With a separate 25-second limit, both programs returned the
+same exit status, 2,257,823 output bytes and no errors for `4531.large`
+(Rust 11.70 s, Go 3.22 s).
 
 ### Remaining work
 
