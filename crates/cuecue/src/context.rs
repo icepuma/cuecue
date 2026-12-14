@@ -1979,7 +1979,7 @@ impl Context {
                     p
                 } else if let Some(dep) = inst.import(imp) {
                     self.compile_import(dep, options, hashes)?
-                } else if !imp.contains('.') {
+                } else if cuecue_load::is_builtin(imp) {
                     // An undefined builtin package, which compiling reports.
                     continue;
                 } else {

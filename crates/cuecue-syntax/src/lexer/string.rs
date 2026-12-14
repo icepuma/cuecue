@@ -1,6 +1,6 @@
 //! String, bytes and interpolation literals.
 
-use super::{Scanner, TokenKind, digit_val, sp};
+use super::{Scanner, TokenKind, digit_val, illegal_character, sp};
 use crate::Span;
 
 #[derive(Clone, Copy, Debug)]
@@ -89,10 +89,7 @@ impl Scanner<'_> {
                     None => self.errf(self.offset, "escape sequence not terminated"),
                     Some(c) => self.errf(
                         self.offset,
-                        format!(
-                            "illegal character U+{:04X} '{c}' in escape sequence",
-                            c as u32
-                        ),
+                        format!("{} in escape sequence", illegal_character(c)),
                     ),
                 }
                 return (false, false);

@@ -155,12 +155,7 @@ impl Attribute {
 
     /// An unquoted positional argument, or the full original `key=value` argument.
     pub fn string(&self, pos: usize) -> Result<&str, String> {
-        let field = self.field(pos)?;
-        Ok(if field.key.is_some() {
-            &field.text
-        } else {
-            &field.value
-        })
+        Ok(self.field(pos)?.string())
     }
 
     /// Parse the original argument as a CUE number and require an exact signed integer.

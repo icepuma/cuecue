@@ -16,6 +16,18 @@ pub struct AttrField {
     pub text: String,
 }
 
+impl AttrField {
+    /// Go's Attr.String returns the full argument for a key-value pair.
+    #[must_use]
+    pub fn string(&self) -> &str {
+        if self.key.is_some() {
+            &self.text
+        } else {
+            &self.value
+        }
+    }
+}
+
 /// A parsed attribute body (Go's `internal.ParseAttr`): its fields, and the error if the body
 /// does not scan.
 #[derive(Clone, Debug, PartialEq, Eq)]

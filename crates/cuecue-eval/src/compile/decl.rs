@@ -449,17 +449,17 @@ impl Compiler<'_> {
     fn field(&mut self, f: &Field) -> Option<Decl> {
         let pos = self.pos(f.span);
         let arc = arc_type(f.constraint);
-        if let AstLabel::Ident(id) = f.label
-            && self.ast.name(id.name) == "_"
-        {
-            return Some(Decl::Embed(self.err(pos, "cannot use _ as label")));
-        }
         match f.label {
             AstLabel::Ident(_) | AstLabel::String(_) => {
                 if let Some(label) = self.static_label(f.label) {
                     self.path.push(label.selector(self.int));
                     let value = self.field_value(f);
                     self.path.pop();
+                    if let AstLabel::Ident(id) = f.label
+                        && self.ast.name(id.name) == "_"
+                    {
+                        return Some(Decl::Embed(self.err(pos, "cannot use _ as label")));
+                    }
                     self.prog.label_pos.insert(value, pos);
                     let alias = f
                         .alias

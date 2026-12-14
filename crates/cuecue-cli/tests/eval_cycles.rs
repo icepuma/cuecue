@@ -827,3 +827,21 @@ fn mixed_guard_failures_do_not_start_unrelated_producers() -> io::Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn export_reports_file_experiments_labels_tags_and_imports() -> io::Result<()> {
+    for source in [
+        "a: 1\nx: (a?)\n",
+        "@experiment(try)\na: 1\nx: (a?)\n",
+        "@experiment(unknown)\nx: 1\n",
+        "a: _: b\n",
+        "x: 1 @tag(key=foo)\n",
+        "x: 1 @tag( key=foo )\n",
+        "x: 1 @tag(a b)\n",
+        "x: 1 @tag(a\nb=c)\n",
+        "package foo\nimport \"mod/esd.tpkg:bar\"\nbar\nz:3\n",
+    ] {
+        compare(source, &["export", "-"])?;
+    }
+    Ok(())
+}

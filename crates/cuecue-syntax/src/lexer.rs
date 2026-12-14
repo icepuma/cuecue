@@ -23,6 +23,16 @@ use crate::{Diagnostic, FileId, Span};
 
 const BOM: char = '\u{FEFF}';
 
+// Go's %#U includes the quoted rune only when it is printable.
+fn illegal_character(c: char) -> String {
+    let code = u32::from(c);
+    if crate::literal::is_print(c) {
+        format!("illegal character U+{code:04X} '{c}'")
+    } else {
+        format!("illegal character U+{code:04X}")
+    }
+}
+
 /// The CUE scanner. Cloning is cheap enough for the parser's rare lookaheads.
 #[derive(Clone, Debug)]
 pub struct Scanner<'a> {
@@ -464,10 +474,7 @@ impl<'a> Scanner<'a> {
                             format!("curly quotation mark '{c}' (use neutral '\\'')"),
                         );
                     }
-                    _ => self.errf(
-                        offset,
-                        format!("illegal character U+{:04X} '{c}'", c as u32),
-                    ),
+                    _ => self.errf(offset, illegal_character(c)),
                 }
                 insert_eol = self.insert_eol;
                 tok = T::Illegal;
@@ -721,11 +728,29 @@ mod tests {
     }
 
     #[test]
+    fn illegal_runes_in_source_and_escapes() {
+        for (c, code) in [
+            ('\u{3}', "U+0003"),
+            ('\u{a0}', "U+00A0"),
+            ('\u{d3791}', "U+D3791"),
+            ('%', "U+0025 '%'"),
+            ('😀', "U+1F600 '😀'"),
+        ] {
+            let message = format!("illegal character {code}");
+            assert_eq!(errors(&c.to_string()), [message.as_str()]);
+            assert_eq!(
+                errors(&format!(r#""\u0{c}""#)),
+                [format!("{message} in escape sequence")]
+            );
+        }
+    }
+
+    #[test]
     fn illegal_chars() {
         assert_eq!(errors("%"), vec!["illegal character U+0025 '%'"]);
         assert_eq!(
             errors("a\0"),
-            vec!["illegal character NUL", "illegal character U+0000 '\0'"]
+            vec!["illegal character NUL", "illegal character U+0000"]
         );
         assert_eq!(errors("\u{FEFF}a"), Vec::<String>::new());
     }

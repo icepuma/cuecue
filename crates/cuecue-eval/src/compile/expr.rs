@@ -156,7 +156,9 @@ impl Compiler<'_> {
             ExprKind::Binary { op, x, y } => return self.binary(op, x, y, pos),
             ExprKind::Open(x) => Ir::Open(self.expr(x)),
             ExprKind::Optional(inner) => {
-                if self.try_owner.is_none() {
+                if !self.ast.experiments().try_ {
+                    self.err(pos, "optional marker (?) requires the try experiment (language version v0.16.0 or later)");
+                } else if self.try_owner.is_none() {
                     self.err(pos, "optional marker (?) is only valid within a try clause");
                 }
                 let x = self.expr(inner);

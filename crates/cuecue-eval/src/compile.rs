@@ -441,30 +441,22 @@ impl<'a> Compiler<'a> {
                     .names
                     .insert(name.into(), Binding::Import(pkg, path, alias));
             }
-            // Go's `Runtime.buildSpec`: a path without a dot names a builtin package. Its name
-            // still resolves to the import (Go's `ImportReference` without an instance), which
-            // is checked for use.
-            None if !path.contains('.') => {
-                let msg = format!("builtin package {path:?} undefined");
-                self.errors.push(CompileError {
-                    path: String::new(),
-                    prev: None,
-                    msg: msg.clone(),
-                    pos,
-                });
-                let bottom = self.add(Ir::Bottom(Some(msg.into())), pos);
-                frame
-                    .names
-                    .insert(name.into(), Binding::UndefinedBuiltin(bottom));
-            }
             None => {
-                self.err_at(
-                    spec.span.start,
-                    format!("package {path:?} imported but not defined in "),
-                );
-                frame
-                    .names
-                    .insert(name.into(), Binding::MissingImport(self.int.intern(&path)));
+                // Runtime.buildSpec checks the entire path for a dot.
+                let msg = if path.contains('.') {
+                    format!("package {path:?} imported but not defined in ")
+                } else {
+                    format!("builtin package {path:?} undefined")
+                };
+                self.err_at(spec.span.start, msg.clone());
+                // compile.resolve only checks the first element. A missing
+                // external instance also produces an error at each use.
+                let binding = if path.split('/').next().is_some_and(|s| s.contains('.')) {
+                    Binding::MissingImport(self.int.intern(&path))
+                } else {
+                    Binding::UndefinedBuiltin(self.add(Ir::Bottom(Some(msg.into())), pos))
+                };
+                frame.names.insert(name.into(), binding);
             }
         }
     }

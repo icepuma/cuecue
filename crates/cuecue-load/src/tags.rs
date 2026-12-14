@@ -6,9 +6,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use cuecue_syntax::literal::go_quote;
 use cuecue_syntax::{Ast, Attribute, Field, Span};
 
-use crate::attr::{is_ident, lookup, parse_body};
+use crate::attr::{is_ident, lookup, parse_attr};
 use crate::config::TagVar;
 use crate::error::LoadError;
 use crate::instance::{File, Injected, Injection, Instance};
@@ -52,14 +53,17 @@ impl Finder<'_> {
             self.errs.push((why.to_owned(), a.span.start));
             return;
         }
-        let fields = parse_body(a.body(self.src));
+        let attr = parse_attr(a.body(self.src));
+        let fields = attr.fields;
         let key = fields
             .first()
-            .filter(|f| f.key.is_none())
-            .map_or("", |f| f.value.as_str());
+            .filter(|_| attr.err.is_none())
+            .map_or("", crate::AttrField::string);
         if !is_ident(key) {
-            self.errs
-                .push((format!("invalid identifier {key:?}"), a.span.start));
+            self.errs.push((
+                format!("invalid identifier {}", go_quote(key)),
+                a.span.start,
+            ));
             return;
         }
         let kind = match lookup(&fields, 1, "type") {

@@ -144,7 +144,11 @@ impl Parser<'_> {
                 self.ast.alias_v2 = e.alias_v2;
             }
             Err(e) => {
-                let v = self.version.clone();
+                let v = if self.version.is_empty() {
+                    version::LATEST
+                } else {
+                    &self.version
+                };
                 self.diags.push(Diagnostic {
                     file: self.file,
                     span: Span::new(self.pos(), self.pos()),
