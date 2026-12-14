@@ -72,10 +72,6 @@ impl Context<'_> {
                 self.error(call.pos(), format!("cannot use interface {} in conversion (contains specific type constraints or is comparable)",target.text()));
                 return false;
             }
-            if let Some(msg) = value.default_overflow(&target) {
-                self.error(arg.pos(), msg);
-                return false;
-            }
         }
         let actual = &value.ty;
         let mut cause = String::new();
@@ -86,8 +82,8 @@ impl Context<'_> {
             // when its argument is a constant. Go reports both modes.
             match value.constant_conversion(&target, &text) {
                 Ok(()) => {
-                    if let Some(msg) = value.default_overflow(&target) {
-                        self.error(arg.pos(), msg);
+                    if value.untyped.is_some() {
+                        self.report(target.finalize_expr_type(arg, actual));
                     }
                     return true;
                 }
@@ -117,8 +113,13 @@ impl Context<'_> {
             };
             if valid {
                 if untyped_number {
-                    let final_type = if dest.interface() { actual } else { &target };
-                    self.report(target.update_expr_type(arg, final_type));
+                    // Go checks convertibility first. Overflow of the default
+                    // type does not invalidate the interface result.
+                    if dest.interface() {
+                        self.report(target.finalize_expr_type(arg, actual));
+                    } else {
+                        self.report(target.update_expr_type(arg, &target));
+                    }
                 }
                 return true;
             }
@@ -133,23 +134,6 @@ impl Context<'_> {
 }
 
 impl Actual<'_> {
-    // When the result cannot be a constant, go/types.updateExprType
-    // checks the untyped argument against its own default type.
-    fn default_overflow(&self, target: &Ty<'_>) -> Option<String> {
-        let kind = self.untyped?;
-        let (text, _) = target
-            .e
-            .argument_constant(target, self.x, Some(&self.ty.key()))
-            .filter(|(_, err)| err.is_some())?;
-        let desc = assign::constant(
-            &target.file.operand_text(self.x),
-            &text,
-            Some(kind),
-            &self.ty,
-        );
-        Some(format!("{desc} overflows {}", self.ty.text()))
-    }
-
     fn constant_conversion(&self, target: &Ty<'_>, text: &str) -> Result<(), String> {
         let src = self.ty.underlying().key();
         for u in target.underlying_types() {

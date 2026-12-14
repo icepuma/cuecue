@@ -279,10 +279,16 @@ impl Ty<'_> {
     // arithmetic. A folded subexpression is converted as a whole; the
     // right operand of a shift already has its own type.
     pub(super) fn update_expr_type(&self, x: &Expr, target: &Ty<'_>) -> Vec<Diagnostic> {
-        let mut errors = Vec::new();
         if !matches!(self.e.is_constant(self, None, x), Ok(false)) {
-            return errors;
+            return Vec::new();
         }
+        self.finalize_expr_type(x, target)
+    }
+
+    // Conversions to nonconstant types also finalize a constant root.
+    // Go checks each enclosing pair of parentheses after its operand.
+    pub(super) fn finalize_expr_type(&self, x: &Expr, target: &Ty<'_>) -> Vec<Diagnostic> {
+        let mut errors = Vec::new();
         let mut pending = vec![(x, false, false)];
         while let Some((expr, lhs, finalize)) = pending.pop() {
             if finalize {
