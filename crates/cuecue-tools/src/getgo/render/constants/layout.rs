@@ -254,11 +254,23 @@ impl<'a> Measure<'_, 'a> {
                 return self.shape(&elem);
             }
             Expr::Index { x, .. } | Expr::Slice { x, .. } if !o.is_type => {
-                let mut base = self.shape(&o.at(x))?;
+                let slice = matches!(o.expr, Expr::Slice { .. });
+                let Some(mut base) = self.shape(&o.at(x)) else {
+                    if o.bounds.is_empty() {
+                        return None;
+                    }
+                    // A parameter has variable size. An indexed element
+                    // or a slice of a constrained array can have fixed size.
+                    let elem = self.checked_element(o)?;
+                    return if slice {
+                        Some(self.slice(elem))
+                    } else {
+                        self.shape(&elem)
+                    };
+                };
                 if let Kind::Pointer(t) = base.kind {
                     base = self.shape(&t)?;
                 }
-                let slice = matches!(o.expr, Expr::Slice { .. });
                 match base.kind {
                     Kind::Slice(t) | Kind::Array(t, _) if slice => {
                         return Some(self.slice(t));

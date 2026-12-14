@@ -9,7 +9,16 @@ impl<'a> Ty<'a> {
         if let Expr::Call { fun, args, .. } = self.x {
             return self.unsafe_element(self.file.unsafe_builtin(fun)?, args, &mut seen);
         }
-        Some(self.single(&mut seen)?.ty)
+        let result = self.single(&mut seen)?.ty;
+        if matches!(self.x, Expr::Slice { .. }) {
+            // Slicing an array produces a new []E. Slicing a type
+            // parameter with a slice or string constraint retains T.
+            let Expr::ArrayType { len: None, elt, .. } = result.x else {
+                return None;
+            };
+            return Some(result.at(elt));
+        }
+        Some(result)
     }
 
     fn unsafe_element(

@@ -451,6 +451,11 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       the result type of generic complex, real and imag calls after Go's
       diagnostic. Resolve slice element types for constant layout checks
       in both declaration checking and schema generation. Add 33 cases.
+- [x] Check generic indexing and slicing across Go constraint terms.
+      Compare map keys, element types, addressability and array bounds.
+      Preserve variable-size results for slice and string parameters.
+      All 449 direct comparisons matched Go. The declaration suite includes
+      90 combinations of constraints and subscripts.
 - [ ] Complete Go type checking and constant evaluation in `get go`, including
       builtin calls and diagnostics for invalid expressions.
 - [x] Compare 57 import commands with Go CUE. Check mode selection,

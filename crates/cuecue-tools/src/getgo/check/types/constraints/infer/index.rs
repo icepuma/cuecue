@@ -9,8 +9,111 @@ impl<'a> Ty<'a> {
         &self,
         base: &Actual<'a>,
     ) -> Result<(Actual<'a>, Self), Diagnostic> {
+        self.check_subscript(base, &mut Vec::new())
+    }
+
+    fn check_subscript(
+        &self,
+        base: &Actual<'a>,
+        errors: &mut Vec<Diagnostic>,
+    ) -> Result<(Actual<'a>, Self), Diagnostic> {
+        if matches!(self.x, Expr::Slice { .. }) {
+            let u = self.slice_underlying(base, errors)?;
+            return self.subscript_term(base, u);
+        }
+        // Indexing permits different container types when all element
+        // types agree. Maps also require identical keys and cannot mix
+        // with any non-map. The least addressable term determines mode.
+        let mut terms = base.ty.underlying_types();
+        let first = terms.next().expect("at least one underlying type");
+        let (mut value, mut container) = self.subscript_term(base, first)?;
+        let key = |t: &Self| match t.x {
+            Expr::MapType { key, .. } => Some(t.at(key).key()),
+            _ => None,
+        };
+        let length = |t: &Self| match t.x {
+            Expr::ArrayType { len: Some(n), .. } => t.array_bound(n),
+            _ => None,
+        };
+        for u in terms {
+            let (next, other) = self.subscript_term(base, u)?;
+            if value.ty.key() != next.ty.key() || key(&container) != key(&other) {
+                return Err((base.x.pos(), format!("cannot index {}", base.operand(self))));
+            }
+            if next.mode == Mode::Value {
+                value.mode = Mode::Value;
+            }
+            // Go starts with the first term's length (-1 if unknown)
+            // and only replaces it with a smaller, known array length.
+            if let (Some(a), Some(b)) = (length(&container), length(&other))
+                && b < a
+            {
+                container = other;
+            }
+        }
+        Ok((value, container))
+    }
+
+    fn byte(&self) -> Self {
+        self.rebind(
+            self.pkg,
+            self.file,
+            values::basic("byte").expect("predeclared byte"),
+        )
+    }
+
+    // Slicing requires a common underlying type. Strings compare as
+    // []byte, but any string term rules out a three-index slice.
+    fn slice_underlying(
+        &self,
+        base: &Actual<'a>,
+        errors: &mut Vec<Diagnostic>,
+    ) -> Result<Self, Diagnostic> {
+        let Some(bound) = base.ty.bound() else {
+            return Ok(base.ty.underlying());
+        };
+        let error = |why: String| {
+            (
+                base.x.pos(),
+                format!("cannot slice {}: {why}", base.operand(self)),
+            )
+        };
+        let mut terms = bound.set().terms.into_iter().flatten().map(|t| t.ty);
+        let Some(first) = terms.next() else {
+            return Err(error(format!("no specific type in {}", base.ty.text())));
+        };
+        let mut string = None;
+        let mut normalize = |u: Self| {
+            if matches!(u.x, Expr::Ident(n) if n.name == "string") {
+                string = Some(u);
+                self.byte().slice()
+            } else {
+                u
+            }
+        };
+        let common = normalize(first.underlying());
+        for t in terms {
+            if common.key() != normalize(t.underlying()).key() {
+                let err = error(format!(
+                    "{} and {} have different underlying types",
+                    first.text(),
+                    t.text()
+                ));
+                // After a string term Go still checks the slice bounds.
+                let Some(u) = string else { return Err(err) };
+                errors.push(err);
+                return Ok(u);
+            }
+        }
+        Ok(string.unwrap_or(common))
+    }
+
+    fn subscript_term(
+        &self,
+        base: &Actual<'a>,
+        mut u: Self,
+    ) -> Result<(Actual<'a>, Self), Diagnostic> {
         let slice = matches!(self.x, Expr::Slice { .. });
-        let mut u = base.ty.underlying();
         let pointer = matches!(u.x, Expr::Star { .. });
         if let Expr::Star { x, .. } = u.x {
             u = u.at(x).underlying();
@@ -46,11 +149,7 @@ impl<'a> Ty<'a> {
                         "invalid operation: 3-index slice of string".into(),
                     ));
                 }
-                let ty = if slice {
-                    base.ty.clone()
-                } else {
-                    self.at(values::basic("byte").expect("predeclared byte"))
-                };
+                let ty = if slice { base.ty.clone() } else { self.byte() };
                 (ty, Mode::Value)
             }
             _ => {
@@ -119,9 +218,11 @@ impl Context<'_> {
                 return false;
             }
         };
-        let container = match site.subscript_type(&base) {
+        let mut errors = Vec::new();
+        let container = match site.check_subscript(&base, &mut errors) {
             Ok((_, u)) => u,
             Err((pos, msg)) => {
+                self.report(errors);
                 self.error(pos, msg);
                 // A valid but unsliceable operand ends the slice check
                 // before Go evaluates the bounds.
@@ -145,6 +246,7 @@ impl Context<'_> {
             }
             _ => None,
         };
+        self.report(errors);
         if let Some(extra) = indices.get(1) {
             self.error(extra.pos(), "invalid operation: more than one index");
         }

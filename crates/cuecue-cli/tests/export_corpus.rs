@@ -1320,6 +1320,36 @@ fn check_builtin_arguments(
     Ok(())
 }
 
+// Indexing returns an element of known size. Slicing an array returns
+// []E, while slicing a slice or string parameter retains variable size.
+fn check_generic_indices(check: impl Fn(&str, bool) -> std::io::Result<()>) -> std::io::Result<()> {
+    for (bound, valid) in [
+        ("~[]int", &["[0]", "[3]"][..]),
+        ("~string", &["[0]", "[3]"]),
+        ("~[]byte|~string", &["[0]", "[3]"]),
+        ("~[2]int", &["[0]", "[:]", "[0:1:2]"]),
+        ("~*[2]int", &["[0]", "[:]", "[0:1:2]"]),
+        ("~[2]int|~[4]int", &["[0]"]),
+        ("~[]int|~[4]int", &["[0]", "[3]"]),
+        ("~string|~[]int", &[]),
+        ("~map[string]int", &[r#"["x"]"#]),
+        ("~map[int]string", &["[0]", "[3]"]),
+        ("~map[int]int|~map[uint]int", &[]),
+        ("~map[int]int|~[]int", &[]),
+        ("~int", &[]),
+        ("any", &[]),
+        ("~[]int|~[]string", &[]),
+    ] {
+        for index in ["[0]", "[3]", r#"["x"]"#, "[:]", "[0:3]", "[0:1:2]"] {
+            let src = format!(
+                r#"import "unsafe"; type A[T {bound}] [unsafe.Sizeof([]T{{}}[0]{index})]byte"#
+            );
+            check(&src, valid.contains(&index))?;
+        }
+    }
+    Ok(())
+}
+
 #[test]
 fn get_go_declarations() -> std::io::Result<()> {
     let dir = std::env::temp_dir().join(format!("cuecue-decls-{}", std::process::id()));
@@ -1356,6 +1386,7 @@ fn get_go_declarations() -> std::io::Result<()> {
         }
     }
     check_builtin_arguments(check)?;
+    check_generic_indices(check)?;
     // go/types assigns defaults by iterating a map. A and B share one
     // inferred type, so either of the two assignments can fail first.
     let path = dir.join("p.go");
