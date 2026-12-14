@@ -618,3 +618,35 @@ fn scope_errors() {
     );
     assert_eq!(errors("let f = 1\ng: f"), Vec::<String>::new());
 }
+
+#[test]
+fn byte_input_preserves_utf8_and_bom_rules() {
+    let parse =
+        |src: &'static [u8]| super::parse_file_bytes_with(src, FileId(7), &ParseOptions::default());
+    let (_, file) = parse("\u{feff}a: \"�\"".as_bytes()).expect("well-formed UTF-8");
+    assert!(file.is_ok());
+    assert_eq!(file.ast.file_start(), 3);
+    let (_, misplaced) = parse("//\u{feff}".as_bytes()).expect("well-formed UTF-8");
+    assert_eq!(misplaced.diagnostics[0].span.start, 2);
+    assert_eq!(misplaced.diagnostics[0].message, "illegal byte order mark");
+    for src in [b"\xff\xfea\0", b"\xfe\xff\0a"] {
+        let errors = parse(src).expect_err("malformed UTF-8");
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].span, crate::Span::default());
+        assert_eq!(errors[0].message, "illegal UTF-8 encoding (got UTF-16)");
+    }
+}
+
+#[test]
+fn malformed_utf8_in_strings_and_comments_keeps_byte_offsets() {
+    let src = b"a: \"\xc3\xa9\xff\"\nb: \"\x80\"\n// \xef\xbf\xbd\xf0\x90\x90\n// \xff";
+    let errors = super::parse_file_bytes_with(src, FileId(7), &ParseOptions::default())
+        .expect_err("malformed UTF-8");
+    let map = crate::SourceMap::from_bytes(src);
+    assert_eq!(errors.len(), 4);
+    for (d, (line, col)) in errors.iter().zip([(1, 7), (2, 5), (3, 7), (4, 4)]) {
+        assert_eq!(d.file, FileId(7));
+        assert_eq!(d.message, "illegal UTF-8 encoding");
+        assert_eq!(map.line_col(d.span.start), crate::LineCol { line, col });
+    }
+}

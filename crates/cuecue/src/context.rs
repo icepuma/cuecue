@@ -825,13 +825,18 @@ impl Context {
     }
 
     /// Registers a source file for positions; returns its index.
-    fn add_file(&mut self, display: String, src: &str, remap: Vec<(u32, u32)>) -> usize {
+    fn add_file(
+        &mut self,
+        display: String,
+        src: impl AsRef<[u8]>,
+        remap: Vec<(u32, u32)>,
+    ) -> usize {
         self.push_file(SrcFile {
             syntax: None,
             key: display.clone(),
             loaded: false,
             display,
-            map: SourceMap::new(src),
+            map: SourceMap::from_bytes(src.as_ref()),
             remap,
         });
         self.files.len() - 1
@@ -913,6 +918,25 @@ impl Context {
         self.compile_file(fi, src, SourceMode::Cue(options))
     }
 
+    /// Compile raw CUE source bytes. Diagnostics use byte offsets in the
+    /// original input, including malformed UTF-8 and byte order marks.
+    pub fn compile_bytes(
+        &mut self,
+        name: &str,
+        src: &[u8],
+        options: CompileOptions<'_>,
+    ) -> Result<Value, Error> {
+        let fi = self.add_file(name.to_owned(), src, vec![(0, 0)]);
+        let file = u32::try_from(fi).unwrap_or(u32::MAX);
+        let (text, parsed) = cuecue_syntax::parse_file_bytes_with(
+            src,
+            cuecue_syntax::FileId(file),
+            &cuecue_syntax::ParseOptions::default().with_node_comments(),
+        )
+        .map_err(|ds| self.parse_errors(file, &ds))?;
+        self.build_parsed_file(fi, text, parsed, SourceMode::Cue(options))
+    }
+
     fn scope_chain(&self, mut current: Option<Value>) -> Vec<VertexId> {
         let mut scopes = Vec::new();
         while let Some(v) = current {
@@ -935,9 +959,27 @@ impl Context {
             cuecue_syntax::FileId(file),
             &cuecue_syntax::ParseOptions::default().with_node_comments(),
         );
-        if let Some(d) = parsed.diagnostics.first() {
-            return Err(Error {
-                diagnostics: vec![Diagnostic {
+        self.build_parsed_file(fi, text, parsed, mode)
+    }
+
+    /// Build a parsed CUE file without parsing its source again. Supply the
+    /// original source so that literal spans and diagnostics retain their offsets.
+    pub fn build_file(
+        &mut self,
+        name: &str,
+        src: &str,
+        parsed: cuecue_syntax::ParseResult,
+        options: CompileOptions<'_>,
+    ) -> Result<Value, Error> {
+        let fi = self.add_file(name.to_owned(), src, vec![(0, 0)]);
+        self.build_parsed_file(fi, src, parsed, SourceMode::Cue(options))
+    }
+
+    fn parse_errors(&self, file: u32, diagnostics: &[cuecue_syntax::Diagnostic]) -> Error {
+        Error {
+            diagnostics: diagnostics
+                .iter()
+                .map(|d| Diagnostic {
                     path: String::new(),
                     msg: d.message.clone(),
                     positions: self.positions(&[Pos {
@@ -946,8 +988,21 @@ impl Context {
                     }]),
                     incomplete: false,
                     primary: true,
-                }],
-            });
+                })
+                .collect(),
+        }
+    }
+
+    fn build_parsed_file(
+        &mut self,
+        fi: usize,
+        text: &str,
+        parsed: cuecue_syntax::ParseResult,
+        mode: SourceMode<'_>,
+    ) -> Result<Value, Error> {
+        let file = u32::try_from(fi).unwrap_or(u32::MAX);
+        if !parsed.is_ok() {
+            return Err(self.parse_errors(file, &parsed.diagnostics));
         }
         self.anon += 1;
         let key = format!("data:{}", self.anon);
@@ -989,11 +1044,14 @@ impl Context {
         // Standalone files use the current language version, independently
         // of any module loaded earlier in this context.
         self.rt.set_data_mode(true);
-        let errs = self
+        let mut errs = self
             .rt
             .compile_package(id, scope, &srcs, &|p| map.get(p).copied());
         self.rt.set_data_mode(false);
         if !errs.is_empty() {
+            errs.sort_by(|a, b| {
+                (a.pos.offset, &a.path, &a.msg).cmp(&(b.pos.offset, &b.path, &b.msg))
+            });
             return Err(self.compile_errors(&errs));
         }
         if let Some(inst) = instance {
@@ -1002,6 +1060,61 @@ impl Context {
             self.files[fi].syntax = Some(Syntax::Direct(ast, text.to_owned()));
         }
         Ok(Value::new(self.rt.root(id)))
+    }
+
+    /// Build a single parsed expression, as returned by [`crate::syntax::parse_expr`].
+    /// Unlike a file, an expression does not create a package instance.
+    pub fn build_expr(
+        &mut self,
+        name: &str,
+        src: &str,
+        parsed: cuecue_syntax::ParseResult,
+        options: CompileOptions<'_>,
+    ) -> Result<Value, Error> {
+        if !parsed.is_ok() {
+            let fi = self.add_file(name.to_owned(), src, vec![(0, 0)]);
+            return Err(
+                self.parse_errors(u32::try_from(fi).unwrap_or(u32::MAX), &parsed.diagnostics)
+            );
+        }
+        let [cuecue_syntax::Decl::Embed(expr)] = &parsed.ast[parsed.ast.file.decls] else {
+            return Err(Error::msg("not an expression"));
+        };
+        let expr = *expr;
+        self.build_expr_node(name, src, parsed.ast, expr, options)
+    }
+
+    /// Compile an expression selected from a larger syntax tree. The enclosing
+    /// declarations do not supply a scope. Use [`CompileOptions::scope`] for that.
+    pub fn build_expr_node(
+        &mut self,
+        name: &str,
+        src: &str,
+        ast: cuecue_syntax::Ast,
+        expr: cuecue_syntax::ExprId,
+        options: CompileOptions<'_>,
+    ) -> Result<Value, Error> {
+        let fi = self.add_file(name.to_owned(), src, vec![(0, 0)]);
+        let file = u32::try_from(fi).unwrap_or(u32::MAX);
+        let scopes = self.scope_chain(options.scope);
+        let pkg = if options.import_path.is_empty() {
+            "_"
+        } else {
+            options.import_path
+        };
+        let source = SourceFile {
+            file,
+            ast: &ast,
+            src,
+        };
+        self.rt.set_data_mode(true);
+        let result = self
+            .rt
+            .build_expression(&scopes, source, expr, pkg, options.infer_builtins);
+        self.rt.set_data_mode(false);
+        let value = result.map_err(|errs| self.compile_errors(&errs))?;
+        self.files[fi].syntax = Some(Syntax::Direct(Box::new(ast), src.to_owned()));
+        Ok(Value::new(value))
     }
 
     /// Compiles CUE expression `expr` in the scope of `scope`: identifiers refer to its

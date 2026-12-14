@@ -28,6 +28,8 @@ const BOM: char = '\u{FEFF}';
 pub struct Scanner<'a> {
     src: &'a str,
     file: FileId,
+    /// Byte positions of U+FFFD runes inserted while decoding malformed input.
+    invalid_utf8: &'a [usize],
     ch: Option<char>,
     offset: usize,
     rd_offset: usize,
@@ -62,9 +64,14 @@ fn sp(a: usize, b: usize) -> Span {
 impl<'a> Scanner<'a> {
     /// Creates a scanner. `src` must be shorter than 4 GiB.
     pub fn new(src: &'a str, file: FileId) -> Self {
+        Self::with_invalid_utf8(src, file, &[])
+    }
+
+    pub(crate) fn with_invalid_utf8(src: &'a str, file: FileId, invalid_utf8: &'a [usize]) -> Self {
         let mut s = Self {
             src,
             file,
+            invalid_utf8,
             ch: Some(' '),
             offset: 0,
             rd_offset: 0,
@@ -128,7 +135,11 @@ impl<'a> Scanner<'a> {
                 self.ch = Some(b as char);
             } else {
                 let c = self.src[self.rd_offset..].chars().next().unwrap_or(' ');
-                if c == BOM && self.offset > 0 {
+                if c == char::REPLACEMENT_CHARACTER
+                    && self.invalid_utf8.binary_search(&self.offset).is_ok()
+                {
+                    self.errf(self.offset, "illegal UTF-8 encoding");
+                } else if c == BOM && self.offset > 0 {
                     self.errf(self.offset, "illegal byte order mark");
                 }
                 self.rd_offset += c.len_utf8();

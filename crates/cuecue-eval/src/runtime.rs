@@ -359,14 +359,38 @@ impl Runtime {
                 },
             }]);
         };
+        let pkg = scopes
+            .first()
+            .map_or_else(String::new, |&root| self.package_scope(root));
+        self.build_expression(scopes, source, *expr, &pkg, infer_imports)
+    }
+
+    /// Compile one expression node in its original tree and source coordinates.
+    /// The package path determines the identity of hidden labels.
+    pub fn build_expression(
+        &mut self,
+        scopes: &[VertexId],
+        source: SourceFile<'_>,
+        expr: cuecue_syntax::ExprId,
+        pkg: &str,
+        infer_imports: bool,
+    ) -> Result<VertexId, Vec<CompileError>> {
+        if expr.0 as usize >= source.ast.expr_count() {
+            return Err(vec![CompileError {
+                path: String::new(),
+                prev: None,
+                msg: "expression is outside the syntax tree".into(),
+                pos: Pos {
+                    file: source.file,
+                    offset: 0,
+                },
+            }]);
+        }
         let registry = self.eng.registry.clone();
         let inferred = self.infer_imports(std::slice::from_ref(&source), infer_imports);
         if let Some(&root) = scopes.first() {
             self.eng.finalize(root);
         }
-        let pkg = scopes
-            .first()
-            .map_or_else(String::new, |&root| self.package_scope(root));
         let env = self
             .scope_env(scopes)
             .unwrap_or_else(|| self.eng.root_env());
@@ -375,7 +399,7 @@ impl Runtime {
                 &mut self.eng.prog,
                 &mut self.eng.int,
                 &registry,
-                &pkg,
+                pkg,
                 &|_| None,
                 source.ast,
             );
@@ -392,7 +416,7 @@ impl Runtime {
                         .map(|&a| self.eng.store.v(a).label),
                 );
             }
-            let e = c.expression(source, *expr);
+            let e = c.expression(source, expr);
             if !c.errors.is_empty() {
                 return Err(c.errors);
             }

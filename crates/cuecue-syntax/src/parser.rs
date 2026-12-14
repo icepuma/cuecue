@@ -141,13 +141,68 @@ pub fn parse_file(src: &str, file: FileId) -> ParseResult {
 
 /// Parses a CUE file.
 pub fn parse_file_with(src: &str, file: FileId, opts: &ParseOptions) -> ParseResult {
-    parse(src, file, opts, Parser::parse_file)
+    parse(src, file, opts, &[], Parser::parse_file)
+}
+
+/// Parse source bytes. Valid UTF-8 returns the source text and the same tree and diagnostics as
+/// [`parse_file_with`], including when the file contains syntax errors.
+///
+/// # Errors
+/// Malformed UTF-8 returns diagnostics with offsets in the original byte stream.
+/// A tree for the decoded text would have spans that do not index the input.
+pub fn parse_file_bytes_with<'a>(
+    src: &'a [u8],
+    file: FileId,
+    opts: &ParseOptions,
+) -> Result<(&'a str, ParseResult), Vec<Diagnostic>> {
+    let invalid_start = match std::str::from_utf8(src) {
+        Ok(text) => return Ok((text, parse_file_with(text, file, opts))),
+        Err(err) => err.valid_up_to(),
+    };
+    if matches!(src, [0xff, 0xfe, ..] | [0xfe, 0xff, ..]) {
+        return Err(vec![Diagnostic {
+            file,
+            span: Span::default(),
+            message: "illegal UTF-8 encoding (got UTF-16)".into(),
+        }]);
+    }
+    // Like Go's utf8.DecodeRune, advance one byte on error. Report each
+    // invalid byte when the scanner reads it so syntax errors on the same
+    // line and errors in strings or comments retain their usual priority.
+    let mut text = String::with_capacity(src.len());
+    let mut invalid = Vec::new();
+    for chunk in src.utf8_chunks() {
+        text.push_str(chunk.valid());
+        for _ in chunk.invalid() {
+            invalid.push(text.len());
+            text.push(char::REPLACEMENT_CHARACTER);
+        }
+    }
+    let mut errors = parse(&text, file, opts, &invalid, Parser::parse_file).diagnostics;
+    if errors.is_empty() {
+        // A partial parse may stop before the first malformed byte.
+        let pos = u32::try_from(invalid_start).unwrap_or(u32::MAX);
+        errors.push(Diagnostic {
+            file,
+            span: Span::new(pos, pos),
+            message: "illegal UTF-8 encoding".into(),
+        });
+    }
+    let original = |offset: u32| {
+        let count = invalid.partition_point(|&i| i + 3 <= offset as usize);
+        // Each replacement encodes one byte in three bytes.
+        offset - u32::try_from(2 * count).unwrap_or(u32::MAX)
+    };
+    for d in &mut errors {
+        d.span = Span::new(original(d.span.start), original(d.span.end));
+    }
+    Err(errors)
 }
 
 /// Parse one expression, as in Go's `parser.ParseExpr`. The file contains
 /// a single [`Decl::Embed`] on success. Explicit trailing commas are errors.
 pub fn parse_expr(src: &str, file: FileId) -> ParseResult {
-    parse(src, file, &ParseOptions::default(), |p| {
+    parse(src, file, &ParseOptions::default(), &[], |p| {
         if !p.set_experiments() {
             return;
         }
@@ -164,6 +219,7 @@ fn parse<'a>(
     src: &'a str,
     file: FileId,
     opts: &ParseOptions,
+    invalid_utf8: &'a [usize],
     run: impl FnOnce(&mut Parser<'a>),
 ) -> ParseResult {
     if u32::try_from(src.len()).is_err() {
@@ -178,7 +234,7 @@ fn parse<'a>(
             aborted: false,
         };
     }
-    let mut p = Parser::new(src, file, opts);
+    let mut p = Parser::new(src, file, opts, invalid_utf8);
     if p.tok.kind != T::Eof && p.diags.is_empty() {
         p.ast.file_start = p.pos();
     }
@@ -320,12 +376,12 @@ mod func;
 mod tests;
 
 impl<'a> Parser<'a> {
-    fn new(src: &'a str, file: FileId, opts: &ParseOptions) -> Self {
+    fn new(src: &'a str, file: FileId, opts: &ParseOptions, invalid_utf8: &'a [usize]) -> Self {
         let cfg_version = opts.version.clone().unwrap_or_default();
         let mut p = Self {
             src,
             file,
-            scanner: Scanner::new(src, file),
+            scanner: Scanner::with_invalid_utf8(src, file, invalid_utf8),
             tok: Token {
                 kind: T::Illegal,
                 span: Span::default(),

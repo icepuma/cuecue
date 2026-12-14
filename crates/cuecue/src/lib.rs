@@ -23,6 +23,7 @@
 const MAX_NESTING_DEPTH: usize = 10_000;
 
 mod args;
+mod build_instances;
 mod context;
 mod data;
 mod debug;
@@ -60,6 +61,7 @@ pub use cuecue_load::{
     Loader, MemFs, ModuleResolver, OsFs, ParseCache, SchemaTags,
 };
 pub use cuecue_pkg::builtin_source;
+pub use cuecue_syntax as syntax;
 pub use debug::DebugFlags;
 #[cfg(feature = "serde")]
 pub use encode::EncodeOptions;

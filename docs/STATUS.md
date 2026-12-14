@@ -152,6 +152,10 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       Keep its lexical scope, declaration order and value in diagnostics.
 - [x] Compile in-memory files with enclosing scopes, import paths and optional
       builtin inference. Test shadowing, hidden names and escaped imports.
+- [x] Build parsed files and expression nodes with the original source offsets.
+      Build batches with one result per input and combined build diagnostics.
+      Compare raw byte input with Go on 104 cases including malformed UTF-8,
+      byte order marks, NUL and syntax errors on separate lines.
 - [x] Parse paths independently of lookup with `parse_path`. Keep quoted
       labels distinct from definitions and hidden fields. Report invalid
       expressions separately from missing fields.

@@ -84,6 +84,8 @@ enum Binding {
     /// An import of a builtin package that does not exist (reported where it is imported):
     /// the bottom its references evaluate to.
     UndefinedBuiltin(ExprId),
+    /// An external import without a supplied instance. Each use reports its own path.
+    MissingImport(Sym),
     /// The value of a field with a dynamic or interpolated label (`(k)~X`): the field's
     /// label expression, evaluated in the field's scope ([`Ir::Outer`]).
     Dynamic(AstExpr),
@@ -431,9 +433,9 @@ impl<'a> Compiler<'a> {
             Some(_) => format!("\"{path}\" as {name}"),
             None => format!("\"{path}\""),
         };
+        frame.imports.push((name.as_str().into(), what, pos));
         match (self.imports)(&path) {
             Some(pkg) => {
-                frame.imports.push((name.as_str().into(), what, pos));
                 let path = self.int.intern(&path);
                 frame
                     .names
@@ -450,13 +452,20 @@ impl<'a> Compiler<'a> {
                     msg: msg.clone(),
                     pos,
                 });
-                frame.imports.push((name.as_str().into(), what, pos));
                 let bottom = self.add(Ir::Bottom(Some(msg.into())), pos);
                 frame
                     .names
                     .insert(name.into(), Binding::UndefinedBuiltin(bottom));
             }
-            None => self.err_at(spec.path.start, format!("import failed: {path}")),
+            None => {
+                self.err_at(
+                    spec.span.start,
+                    format!("package {path:?} imported but not defined in "),
+                );
+                frame
+                    .names
+                    .insert(name.into(), Binding::MissingImport(self.int.intern(&path)));
+            }
         }
     }
 
@@ -688,6 +697,10 @@ impl<'a> Compiler<'a> {
                     .import_specs
                     .insert(id, (path, alias.then(|| Arc::from(name))));
                 return id;
+            }
+            Some(Binding::MissingImport(path)) => {
+                self.used_imports.insert(name.into());
+                return self.err(pos, format!("import {:?} not found", self.int.str(path)));
             }
             Some(Binding::UndefinedBuiltin(bottom)) => {
                 self.used_imports.insert(name.into());

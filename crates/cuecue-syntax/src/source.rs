@@ -48,12 +48,18 @@ pub struct SourceMap {
 
 impl SourceMap {
     pub fn new(src: &str) -> Self {
+        Self::from_bytes(src.as_bytes())
+    }
+
+    /// Map byte offsets to positions even when the file contains invalid UTF-8.
+    pub fn from_bytes(src: &[u8]) -> Self {
         let mut line_starts = vec![0];
         // Go's token.File does not add a line starting at EOF.
         line_starts.extend(
-            src.strip_suffix('\n')
+            src.strip_suffix(b"\n")
                 .unwrap_or(src)
-                .bytes()
+                .iter()
+                .copied()
                 .enumerate()
                 .filter(|&(_, b)| b == b'\n')
                 .map(|(i, _)| u32::try_from(i + 1).unwrap_or(u32::MAX)),
