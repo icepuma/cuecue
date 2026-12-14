@@ -249,7 +249,13 @@ impl Engine {
     pub(super) fn wrapped_disjunction(&self, mut w: VertexId) -> Option<VertexId> {
         while let Some(source) = self.store.v(w).extra.as_ref().and_then(|x| x.wrapped) {
             let node = self.store.v(source);
-            if node.is_disjunction {
+            // A wrapped source expression retains its own sharing and path.
+            // Computed alternatives instead get their kinds and positions
+            // from the original list elements returned by or.
+            if node.is_disjunction
+                && (!node.conjuncts.is_empty()
+                    || node.extra.as_ref().is_none_or(|x| x.wrapped.is_none()))
+            {
                 return Some(source);
             }
             w = source;
@@ -286,7 +292,10 @@ impl Engine {
             match term {
                 ConjExpr::Value(Value::Vertex(a), _) => {
                     let element = self.store.v(a);
-                    if wrapped.is_some() && (element.is_struct || element.is_list) {
+                    if wrapped.is_some()
+                        && element.status != Status::Unprocessed
+                        && (element.is_struct || element.is_list)
+                    {
                         s.push_str(&self.fmt_wrapped(a, a));
                     } else {
                         self.write_arc(&mut s, a, 1, wrapped.is_some());

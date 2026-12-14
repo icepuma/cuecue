@@ -1530,6 +1530,32 @@ impl Engine {
         let Value::Vertex(w) = v else {
             return v.clone();
         };
+        // Go calls close once per alternative. A computed disjunction has
+        // no source conjuncts to replay. Keep the choice on the call itself
+        // so that rebuilding an embedding does not create another choice.
+        let node = self.store.v(*w);
+        if node.is_disjunction && node.conjuncts.is_empty() {
+            let terms = node.disjuncts().to_vec();
+            let closed = terms
+                .into_iter()
+                .map(|d| {
+                    let kind = self.term_kind(&d.value);
+                    if kind != Kind::BOTTOM && !kind.overlaps(Kind::STRUCT | Kind::LIST) {
+                        return (d.value, d.mode == DefaultMode::Is);
+                    }
+                    // Go's share initializes detached elements to record
+                    // their prospective parent. Rooted elements remain lazy.
+                    if let Value::Vertex(a) = d.value
+                        && self.store.v(a).in_temp
+                    {
+                        self.schedule_arc(a);
+                    }
+                    let v = crate::engine::grow_stack(|| self.close_value(&d.value, recursive));
+                    (v, d.mode == DefaultMode::Is)
+                })
+                .collect();
+            return self.make_marked_disjunction(closed);
+        }
         let g = self.groups.fresh(recursive);
         let t = self.store.new_vertex(Label::index(0), None);
         let env = self.root_env();

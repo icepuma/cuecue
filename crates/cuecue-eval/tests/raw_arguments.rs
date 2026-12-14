@@ -158,3 +158,29 @@ fn incomplete_defaults_report_the_selected_expression() {
         }
     }
 }
+
+#[test]
+fn closing_a_computed_disjunction_preserves_each_alternative() {
+    for (src, expected) in [
+        ("close(or([1,2])) & 2", "2"),
+        ("{close(or([1,2]))} & 1", "1"),
+        ("{if true {close(or([1,2]))}} & 2", "2"),
+        ("{for i in [1] {close(or([i,2]))}} & 1", "1"),
+        ("close(or([{a:1},{b:2}])) & {b:2}", r#"{"b":2}"#),
+        ("close(or([[1],[2]])) & [2]", "[2]"),
+    ] {
+        let (mut rt, root) = compile(src);
+        rt.set_limits(cuecue_eval::Limits {
+            max_vertices: 1024,
+            ..Default::default()
+        });
+        assert_eq!(
+            rt.export_json(root).expect("selected alternative"),
+            expected,
+            "{src}"
+        );
+        assert_eq!(rt.stop_reason(), None);
+    }
+    let err = diagnostic("close(or([{a:1},{b:2}])) & {c:2}");
+    assert_eq!(err.msg, "field not allowed");
+}

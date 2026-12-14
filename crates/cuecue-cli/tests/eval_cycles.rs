@@ -581,6 +581,22 @@ fn selectors_report_the_source_operand_and_selected_kind() -> io::Result<()> {
 }
 
 #[test]
+fn close_uses_the_current_state_of_each_list_alternative() -> io::Result<()> {
+    for source in [
+        "out: close(or([1,2])) & {z:1}",
+        "out: close(or(_l)) & {z:1}\n_l: [1,2]",
+        "_l: [1+1,2]\nout: close(or(_l)) & string",
+        "_l: [1|2,3]\nout: close(or(_l)) & string",
+        r#"out: error("\(close(or([{x:1},{}])))")"#,
+        r#"_l: [1,2]
+out: error("\(close(close(or(_l))))")"#,
+    ] {
+        compare(source, &["export", "-"])?;
+    }
+    Ok(())
+}
+
+#[test]
 fn diagnostic_reads_distinguish_reserved_fields_and_pending_values() -> io::Result<()> {
     for source in [
         "out: error(\"\\(a)\")\na: {if bool {x:1}}",
