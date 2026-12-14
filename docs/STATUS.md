@@ -728,6 +728,12 @@ The same four Go timeouts from the run at `179d608a` remain failures.
 
 ### Remaining work
 
+- [x] Resolve names from multiple Go dot imports in expressions, type
+      checks, constant arithmetic and layout calculations.
+- [x] Make the types for custom file systems, tag variables, decoded data,
+      linked syntax trees and registry settings available through `cuecue`.
+      Test host integrations with and without optional features.
+
 - [x] Keep source locations when a host callback freezes an argument.
       Check both inputs to a conflict after another context imports the value.
 - [x] Stop batch imports on cancellation, vertex limits or arena limits.

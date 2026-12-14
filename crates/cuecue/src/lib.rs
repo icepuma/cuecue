@@ -24,6 +24,32 @@
 //! `ModuleCache::from_env()` for registry access or `ModuleCache::offline(dir)`
 //! to use only modules that are already in the cache.
 
+/// Decoded documents used by [`DataFile::decode`], [`Schema`] and [`exported_data`].
+pub mod encoding {
+    pub use cuecue_encoding::{
+        Builder, Children, Comment, CommentPos, Data, DateTimeKind, Error, FileId, Kind, LineCol,
+        Location, Node, NodeId, NodeRef, Span, line_col,
+    };
+}
+
+/// Syntax trees returned by [`DefOutput::tree`] and their formatter.
+pub mod format {
+    pub use cuecue_format::{
+        Comment, Constraint, FieldData, FormatError, FormatOptions, Node, NodeId, Pos, RelPos, Str,
+        Tree, print,
+    };
+}
+
+/// Module registry configuration and versions used by [`ModuleCache`].
+/// The [`registry()`] function creates the separate registry of builtin packages.
+#[cfg(feature = "registry")]
+pub mod registry {
+    pub use cuecue_registry::{
+        Dep, Env, Error, Imports, Lit, Located, Location, MainModule, ModFile, ModuleCache,
+        Registry, ResolvedModules, Resolver, Version,
+    };
+}
+
 /// Go's `convert.maxNestingDepth` for host values and task results.
 const MAX_NESTING_DEPTH: usize = 10_000;
 
@@ -63,14 +89,17 @@ pub use cuecue_eval::builtin;
 pub use cuecue_eval::builtin::Registry;
 pub use cuecue_eval::{
     Attr, CancelToken, Clause, Conjunct, Constraint, Decl, Elem, Exported, Expr, Hoisted, Int,
-    Kind, Limits, Literal, Num, NumKind, Op, Reference, Selector, SizeLimits, SrcKind, Stats,
-    SubsumeOptions, ValidateOptions,
+    Kind, Limits, LinkTarget, Literal, Num, NumKind, Op, PatternLabel, Pos, Reference, Selector,
+    SizeLimits, SrcKind, Stats, SubsumeOptions, ValidateOptions,
 };
 #[cfg(feature = "registry")]
 pub use cuecue_load::RegistryResolver;
 pub use cuecue_load::{
-    AbsolutePackage, Dependencies, EmbedDecoder, FileSystem, Instance, Interpretation, LoadConfig,
-    LoadError, Loader, MemFs, ModuleResolver, OsFs, ParseCache, ResolvedPackage, SchemaTags,
+    AbsolutePackage, Content, DataFile, Dependencies, DirEntry, Embed, EmbedDecoder, EmbedPattern,
+    EmbedValue, ErrorKind, ErrorPos, File, FileKind, FileSystem, ImportCause, ImportFailure,
+    ImportFingerprints, Injected, Injection, Instance, Interpretation, LoadConfig, LoadError,
+    Loader, MemFs, Module, ModuleResolver, OsFs, ParseCache, ResolvedPackage, SchemaTags,
+    SkipReason, SkippedDir, TagVar,
 };
 pub use cuecue_pkg::builtin_source;
 pub use cuecue_pkg::encoding::yaml::{YamlMetadata, exported_data};
