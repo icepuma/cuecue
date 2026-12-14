@@ -5,6 +5,7 @@
 mod ident_tables;
 mod print_tables;
 mod quote;
+pub(crate) use quote::go_quote_rune;
 pub use quote::{
     Form, append_escaped, append_quote, go_quote, quote, quote_bytes, quote_indented, quote_with,
 };

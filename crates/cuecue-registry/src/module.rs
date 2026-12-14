@@ -391,6 +391,10 @@ mod tests {
         ] {
             assert!(check_path(bad).is_err(), "{bad}");
         }
+        assert_eq!(
+            check_path("foo.com/a\0b@v1").unwrap_err().to_string(),
+            r#"malformed module path "foo.com/a\x00b@v1": invalid char '\x00'"#
+        );
         check_import_path("foo.com/Bar+x@v1:pkg").unwrap();
         assert!(check_import_path("foo.com/bar@v1.0.0").is_err());
         assert!(check_file_path("a/b c.cue").is_ok());

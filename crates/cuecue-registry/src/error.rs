@@ -1,5 +1,6 @@
 //! The crate's error type.
 
+use cuecue_syntax::literal::go_quote;
 use std::fmt;
 use std::io;
 use std::path::PathBuf;
@@ -67,7 +68,7 @@ impl fmt::Display for Error {
         match self {
             Error::Io { path, source } => write!(f, "{}: {source}", path.display()),
             Error::InvalidPath { kind, path, reason } => {
-                write!(f, "malformed {kind} path {path:?}: {reason}")
+                write!(f, "malformed {kind} path {}: {reason}", go_quote(path))
             }
             Error::InvalidVersion { version, reason } => {
                 write!(f, "version {version:?} invalid: {reason}")

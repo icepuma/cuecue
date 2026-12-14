@@ -1,5 +1,6 @@
 //! CUE module paths and the path rules shared with imports and module files.
 
+use crate::literal::{go_quote, go_quote_rune};
 use crate::semver;
 
 /// Splits `path@version`; `ok` is false if there is no `@` or the version is empty.
@@ -25,7 +26,7 @@ pub fn split_main_path(module: &str) -> Result<(&str, &str), String> {
         ("", _, _) => Err("empty module path".into()),
         (path, _, _) => {
             check_path_without_version(path)
-                .map_err(|e| format!("module path {path:?} is not valid: {e}"))?;
+                .map_err(|e| format!("module path {} is not valid: {e}", go_quote(path)))?;
             Ok((path, "v0"))
         }
     }
@@ -38,7 +39,8 @@ pub fn check_main_version(path: &str, major: &str) -> Result<(), String> {
         return Err("module 'local' cannot have version".into());
     }
     let qualified = format!("{path}@{major}");
-    check_path(&qualified).map_err(|e| format!("malformed module path {qualified:?}: {e}"))
+    check_path(&qualified)
+        .map_err(|e| format!("malformed module path {}: {e}", go_quote(&qualified)))
 }
 
 /// `module.CheckPath`: a module path, optionally with a major version.
@@ -81,7 +83,10 @@ pub fn check_path_without_version(base: &str) -> Result<(), String> {
         .chars()
         .find(|&c| !(c == '-' || c == '.' || c.is_ascii_digit() || c.is_ascii_lowercase()))
     {
-        return Err(format!("invalid char {c:?} in first path element"));
+        return Err(format!(
+            "invalid char {} in first path element",
+            go_quote_rune(c)
+        ));
     }
     if !is_oci_repository(base) {
         return Err("path does not conform to OCI repository name restrictions; see https://github.com/opencontainers/distribution-spec/blob/HEAD/spec.md#pulling-manifests".into());
@@ -193,7 +198,7 @@ fn check_elem(elem: &str, kind: Kind) -> Result<(), String> {
             }
         };
         if !ok {
-            return Err(format!("invalid char {r:?}"));
+            return Err(format!("invalid char {}", go_quote_rune(r)));
         }
     }
     let short = elem.split('.').next().unwrap_or(elem);
@@ -244,6 +249,34 @@ mod tests {
         assert!(is_oci_repository("example.org/a__b--c.d"));
         assert!(!is_oci_repository("example.org/a___b"));
         assert!(!is_oci_repository("example..org/a"));
+    }
+
+    #[test]
+    fn invalid_characters_use_go_quoting() {
+        for (c, escaped, rune) in [
+            ('\0', r"\x00", r"'\x00'"),
+            ('\x07', r"\a", r"'\a'"),
+            ('\x7f', r"\x7f", r"'\x7f'"),
+            ('\u{a0}', r"\u00a0", r"'\u00a0'"),
+            ('\u{e0001}', r"\U000e0001", r"'\U000e0001'"),
+            ('\'', "'", r"'\''"),
+            ('"', r#"\""#, r#"'"'"#),
+            ('\\', r"\\", r"'\\'"),
+        ] {
+            let path = format!("example.org/a{c}");
+            assert_eq!(
+                split_main_path(&path),
+                Err(format!(
+                    r#"module path "example.org/a{escaped}" is not valid: invalid char {rune}"#
+                ))
+            );
+            assert_eq!(
+                check_main_version(&path, "v1"),
+                Err(format!(
+                    r#"malformed module path "example.org/a{escaped}@v1": invalid char {rune}"#
+                ))
+            );
+        }
     }
 
     #[test]

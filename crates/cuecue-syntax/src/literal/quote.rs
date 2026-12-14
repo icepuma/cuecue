@@ -156,11 +156,20 @@ fn single_line_hash_count(s: &str) -> usize {
 
 /// Go's `strconv.Quote` (`%q`).
 pub fn go_quote(s: &str) -> String {
+    go_quoted(s, '"')
+}
+
+/// Go's `strconv.QuoteRune`.
+pub(crate) fn go_quote_rune(c: char) -> String {
+    go_quoted(c.encode_utf8(&mut [0; 4]), '\'')
+}
+
+fn go_quoted(s: &str, delimiter: char) -> String {
     let mut out = String::with_capacity(s.len() + 2);
-    out.push('"');
+    out.push(delimiter);
     for c in s.chars() {
         match c {
-            '"' | '\\' => {
+            c if c == delimiter || c == '\\' => {
                 out.push('\\');
                 out.push(c);
             }
@@ -183,7 +192,7 @@ pub fn go_quote(s: &str) -> String {
             }
         }
     }
-    out.push('"');
+    out.push(delimiter);
     out
 }
 
