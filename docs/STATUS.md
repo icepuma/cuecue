@@ -2,7 +2,8 @@
 
 Snapshot: 2026-12-14. Branch `claude/repo-cleanup-2ecc97`, PR
 [icepuma/cuecue#1](https://github.com/icepuma/cuecue/pull/1) into an empty `main`.
-Tick items off here as they land; keep this file current when you hand over.
+Use [the open parity checklist](PARITY-GAPS.md) for active failures,
+reproduction steps and closure checks. The checklist below records past work.
 
 ## Goal and rules
 

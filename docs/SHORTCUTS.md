@@ -56,6 +56,10 @@ index exceeds the identifier table. Rust keeps the reference in that case.
 
 ## Open differences from Go CUE v0.18.0
 
+See [the parity checklist](PARITY-GAPS.md) for the active evaluator,
+Go extraction and diagnostic failures. The replay script covers the
+cases marked E1, E2, G1, G2 and D1.
+
 - With a trailing `@` in the main module path, both tools reject
   `cue export .`. Go panics for a subdirectory. Rust reports an error.
 
