@@ -515,3 +515,38 @@ fn eval_keeps_members_before_a_guard_propagates_a_child_error() -> io::Result<()
     }
     Ok(())
 }
+
+#[test]
+fn slice_diagnostics_keep_conversion_range_and_selector_errors() -> io::Result<()> {
+    for source in [
+        "_n: {}.missing, out: [1,2][:[_n][0]]",
+        "_n: {}.missing, out: [1,2][:{x:_n}.x]",
+        "_n: {}.missing, out: [1,2][:_n & _]",
+        "_n: {}.missing, out: [1,2][:_n]",
+        "_n: {}.missing, _i:_n, out: [1,2][:_i]",
+        "_n: {}.missing, out: [1,2][:_i], _i:_n",
+        "_n: 1&2, out: [1,2][:[_n][0]]",
+        "out: [1,2][:[{}.missing][0]]",
+        "out: [1,2][1:-1]",
+        "out: [1,2][1:0.5]",
+        "out: 'ab'[1:1.0]",
+        "out: [1,2][-1:1/0]",
+        "out: [1,2][1:(1|2)]",
+        "out: [1,2][1:{}.missing]",
+        "out: [1,2][:_.missing]",
+        "out: [1,2][_[0]:]",
+        "out: [1,2][:int.n]",
+        "n: _, out: [1,2][:(n).missing]",
+        "n: {}.missing, i: n, out: [1,2][i:]",
+        "n: int, x: n+1, i: x, out: [1,2][:i]",
+    ] {
+        for args in [
+            &["export", "-"][..],
+            &["eval", "-i", "-"],
+            &["eval", "-i", "-c", "-"],
+        ] {
+            compare(source, args)?;
+        }
+    }
+    Ok(())
+}

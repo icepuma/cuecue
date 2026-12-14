@@ -689,6 +689,20 @@ impl Engine {
                             .primary()
                     }
                 }
+                // evalStateCI records a bottom returned directly, but leaves
+                // an incomplete vertex intact. If Unwrap first reveals its
+                // bottom in uint64, the conversion returns zero without
+                // adding a second error to the enclosing slice.
+                Value::Bottom(b)
+                    if b.code == ErrCode::Incomplete
+                        && source.is_some_and(|w| {
+                            let node = this.store.v(w);
+                            (node.shared && node.status < Status::Final)
+                                || node.extra.as_ref().is_some_and(|x| x.temp_of == Some(e))
+                        }) =>
+                {
+                    return 0;
+                }
                 Value::Bottom(b) => (*b).clone(),
                 Value::Vertex(w) if this.store.v(this.store.deref(w)).is_disjunction => {
                     this.unresolved_disjunction(&Value::Vertex(w), pos)

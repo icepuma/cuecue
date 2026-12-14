@@ -364,15 +364,7 @@ impl Engine {
             return Err(b);
         }
         if scalar && !k.overlaps(Kind::STRUCT.join(Kind::LIST)) {
-            return Err(Bottom::eval(format!(
-                "invalid operand {} (found {}, want list or struct)",
-                self.fmt_expr(x),
-                k.name()
-            ))
-            .at(self.prog.pos(x))
-            // Go's `addErrf(0, Pos(x), …)`.
-            .primary()
-            .arc());
+            return Err(self.invalid_selector_operand(x, k).arc());
         }
         if k.overlaps(Kind::STRUCT) && k != Kind::STRUCT && k != Kind::LIST {
             return Err(Bottom::incomplete(format!(
@@ -384,9 +376,20 @@ impl Engine {
             .at(self.prog.pos(x))
             // Go's `addErrf(IncompleteError, Pos(x), …)`.
             .primary()
+            .at(self.prog.pos(orig))
             .arc());
         }
         Ok(())
+    }
+
+    fn invalid_selector_operand(&mut self, x: ExprId, kind: Kind) -> Bottom {
+        Bottom::eval(format!(
+            "invalid operand {} (found {}, want list or struct)",
+            self.fmt_expr(x),
+            kind.name()
+        ))
+        .at(self.prog.pos(x))
+        .primary()
     }
 
     /// Go's doDisjunct forwards the original vertex to the current overlay
@@ -454,21 +457,14 @@ impl Engine {
             Value::Vertex(w) => Ok(w),
             Value::Bottom(b) => Err(b),
             other => {
-                let s = self.fmt_value(&other);
-                let pos = self.prog.pos(x);
-                let k = self.kind_of(&other);
-                let b = if self.is_concrete_deep(&other) {
-                    // Go's `addErrf(0, Pos(x), …)`.
-                    Bottom::eval(format!(
-                        "invalid operand {s} (found {}, want list or struct)",
-                        k.name()
-                    ))
-                    .at(pos)
-                    .primary()
+                let kind = self.kind_of(&other);
+                if kind.overlaps(Kind::STRUCT) {
+                    // OpContext.node leaves a possible struct incomplete. Pass
+                    // it to operand_node for the full selector or index error.
+                    Ok(self.value_vertex(other))
                 } else {
-                    Bottom::incomplete(format!("{s} is not a struct or list"))
-                };
-                Err(b.at(pos).arc())
+                    Err(self.invalid_selector_operand(x, kind).arc())
+                }
             }
         }
     }

@@ -713,13 +713,13 @@ impl<'a> Printer<'a> {
         if self.opts.schema || !self.ctx.is_incomplete(v) || self.alternatives(v).is_some() {
             return None;
         }
+        // Go prints the conjuncts of the shared incomplete value.
+        let v = self.ctx.rt.resolved(v.vertex(self.ctx.id));
         let e = if let Some(s) = &mut self.pivot {
-            self.ctx.rt.leaf_syntax_in(s, v.vertex(self.ctx.id))
+            self.ctx.rt.leaf_syntax_in(s, v)
         } else {
             let postfix = self.postfix;
-            self.ctx
-                .rt
-                .leaf_syntax_with(v.vertex(self.ctx.id), postfix, self.raw)
+            self.ctx.rt.leaf_syntax_with(v, postfix, self.raw)
         };
         Some(self.expr(&e, depth, 0))
     }
@@ -771,33 +771,34 @@ impl<'a> Printer<'a> {
                 .next()
         {
             let made = required || e.made;
-            let d = self.ctx.error(vec![e]).diagnostics.into_iter().next()?;
+            let error = self.ctx.error(vec![e]);
+            let d = error.diagnostics.first()?;
             let path = if made && let Some(path) = &self.concrete_path {
                 self.ctx.rt.path_string(path)
             } else if self.scope.is_some() && d.incomplete {
                 self.ctx.rt.path_string(&self.ctx.path_labels(v))
             } else {
-                d.path
+                d.path.clone()
             };
-            return Some(if path.is_empty() {
-                d.msg
-            } else {
-                format!("{}: {}", path, d.msg)
-            });
+            return Some(Self::error_summary(&path, &error));
         }
         if self.ctx.incomplete_kind(v) != Kind::BOTTOM {
             return None;
         }
-        let e = self
+        let mut e = self
             .ctx
             .validate_node(v, crate::ValidateOptions::default())
             .err()?;
-        let d = e.diagnostics.into_iter().find(|d| !d.incomplete)?;
-        Some(if d.path.is_empty() {
-            d.msg
+        e.diagnostics.retain(|d| !d.incomplete);
+        Some(Self::error_summary(&e.diagnostics.first()?.path, &e))
+    }
+
+    fn error_summary(path: &str, error: &crate::Error) -> String {
+        if path.is_empty() {
+            error.summary()
         } else {
-            format!("{}: {}", d.path, d.msg)
-        })
+            format!("{path}: {}", error.summary())
+        }
     }
 
     /// The error of a value that refers to a required field that has no value
