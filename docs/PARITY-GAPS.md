@@ -52,7 +52,7 @@ from known differences. R1 overlaps F1i. R3 overlaps G4b and G4c.
 | 1 | G4b, G4c | Go panicked on 13 integer conversions and four calls to `complex`. | Retain all 17 under R3. Check all results on the final revision. |
 | 1 | D2 | Include runtime fields in both invalid format diagnostics. | Check the runtime index, loaded instances, injections, version and eight debug flags. Check vertex and builtin fields separately. |
 | 2 | F1i | Complete five resource checks, including issue 4531 large. | Record the result and resource limits for each input. |
-| 2 | F1 | Resolve two export test failures and repeat all four fuzz tests. | Record run times, counts and any new failures. |
+| 2 | F1 | Repeat the long runs of all four fuzz targets. | Record run times, counts and any new failures. |
 | 3 | R1–R5 | Obtain reference results for all five groups of timeouts and crashes. | Keep unverified inputs open. Record each reference result separately. |
 | 3 | V1 | Verify the final revision. | Publish a clean report with zero failures and zero skipped tests. |
 
@@ -226,12 +226,23 @@ empty objects. The latest focused run passed 39 cycle tests, 17 diagnostic tests
 
 ### Export checks
 
-The export test first exhausted the second evaluation budget on
-`2854-laughs.large`. Both CLIs produced the same 2,374,891 bytes on
-both exports. The next run reached the 1 GiB limit on `4512-fanin.large`.
-A local change to the second evaluation let `2854-laughs.large` pass.
-With the same change, `4512-fanin.large` exceeded the 40-second limit.
-The change is uncommitted. Both cases still need verification.
+The [round-trip tests](../crates/cuecue/tests/json_roundtrip.rs) compare
+every byte of the compact JSON after a second compile and export. Both
+contexts have the same limits of 100,000 steps, 100,000 vertices and
+1,000 levels. The second compile uses `Context::compile_json` to share
+identical containers without retaining source positions.
+
+| Former failure | Compact JSON bytes | Optimized fuzz replay |
+|---|---:|---:|
+| `2854-laughs.large` exceeded the step limit | 415,201 | 64 ms |
+| `4512-fanin.large` exceeded memory or time limits | 8,650,167 | 2,401 ms |
+
+The optimized export target completed 2,363 seed runs in six seconds.
+Peak resident memory was 332 MiB. The run used one worker, a 10-second
+timeout per input, a 1 GiB memory limit and no sanitizer. The output
+sizes above exclude the indentation that the CLI adds. The development
+build also passed both original inputs under the 40-second limit. The
+large fan-in input took 29.8 seconds.
 
 ## A2. Public API feature combinations
 

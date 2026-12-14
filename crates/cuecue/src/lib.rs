@@ -70,6 +70,7 @@ mod frozen;
 mod head;
 mod inspect;
 mod interpret;
+mod json;
 mod jsonpb;
 mod length;
 mod number;

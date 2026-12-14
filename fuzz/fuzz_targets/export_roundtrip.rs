@@ -14,9 +14,8 @@ fuzz_target!(|data: &[u8]| {
     else {
         return;
     };
+    drop(ctx);
     let mut reader = cuecue_fuzz::context();
-    let value = reader
-        .compile_str("out.json", &first)
-        .expect("read exported JSON");
+    let value = reader.compile_json(&first).expect("read exported JSON");
     assert_eq!(reader.export_json(value).expect("export JSON again"), first);
 });

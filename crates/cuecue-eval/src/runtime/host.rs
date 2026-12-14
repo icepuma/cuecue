@@ -18,6 +18,13 @@ impl Runtime {
         HostExpr(self.eng.prog.add(ir, Pos::NONE))
     }
 
+    /// Give a reusable host expression its own evaluation vertex.
+    pub fn host_shared(&mut self, expr: HostExpr) -> HostExpr {
+        let v = self.host_fill(&[], expr);
+        self.eng.store.vm(v).extra().host_root = true;
+        self.host(Ir::Vertex(v))
+    }
+
     /// The unconstrained CUE value `_`.
     pub fn host_top(&mut self) -> HostExpr {
         self.host(Ir::Top)

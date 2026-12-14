@@ -383,6 +383,8 @@ pub(crate) struct Comprehensions {
 /// Additional state for expanded vertices.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Extra {
+    /// A host expression with an independent, stable evaluation environment.
+    pub host_root: bool,
     /// Value.Eval treats this vertex, but not its children, as data.
     pub evaluated_data: bool,
     pub checks: Option<Box<Validation>>,
