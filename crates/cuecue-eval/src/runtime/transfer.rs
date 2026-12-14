@@ -120,7 +120,7 @@ impl Transfer<'_> {
     }
 
     fn sym(&mut self, s: Sym) -> Sym {
-        self.dst.int.intern(self.src.int.str(s))
+        self.dst.int.import(&self.src.int, s)
     }
 
     pub(crate) fn label(&mut self, l: Label) -> Label {

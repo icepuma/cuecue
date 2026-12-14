@@ -434,10 +434,10 @@ fn adapt(delta: i32, num_points: i32, first: bool) -> i32 {
     k + (BASE - TMIN + 1) * delta / (delta + SKEW)
 }
 
-/// Go's `norm.NFC.IsNormalString`, over runes rather than UTF-8 bytes (equivalent for valid
-/// UTF-8, which is all `decode` produces).
-mod norm {
+/// Go's NFC normalization, shared by IDNA and CUE literal labels.
+pub(crate) mod norm {
     use super::tables::{NFC, NFC_DECOMP, RECOMP};
+    use std::borrow::Cow;
 
     const MAX_NON_STARTERS: u8 = 30;
 
@@ -542,28 +542,18 @@ mod norm {
         }
     }
 
-    /// Go's `reorderBuffer` with the `IsNormalString` flusher, which compares the composed
-    /// runes with the source from `bp` on.
+    /// Go's `reorderBuffer` with a growable output string.
     struct Rb<'a> {
         src: &'a [char],
         runes: Vec<(char, Props)>,
         ss: u8,
-        bp: usize,
+        output: String,
     }
 
     impl Rb<'_> {
-        fn do_flush(&mut self) -> bool {
+        fn do_flush(&mut self) {
             self.compose();
-            let mut ok = true;
-            for &(c, _) in &self.runes {
-                if self.src.get(self.bp) != Some(&c) {
-                    ok = false;
-                    break;
-                }
-                self.bp += 1;
-            }
-            self.runes.clear();
-            ok
+            self.output.extend(self.runes.drain(..).map(|(c, _)| c));
         }
 
         fn insert_ordered(&mut self, c: char, info: Props) {
@@ -576,28 +566,20 @@ mod norm {
             self.runes.insert(n, (c, info));
         }
 
-        /// `insertFlush`; `false` for `iShortDst`.
-        fn insert_flush(&mut self, c: char, info: Props) -> bool {
+        fn insert_flush(&mut self, c: char, info: Props) {
             if is_hangul(c) {
                 self.decompose_hangul(c);
-                return true;
-            }
-            if info.has_decomposition() {
-                return self.insert_decomposed(info.decomp.unwrap_or(""));
-            }
-            self.insert_ordered(c, info);
-            true
-        }
-
-        fn insert_decomposed(&mut self, d: &str) -> bool {
-            for c in d.chars() {
-                let info = Props::of(c);
-                if info.boundary_before() && !self.runes.is_empty() && !self.do_flush() {
-                    return false;
+            } else if info.has_decomposition() {
+                for part in info.decomp.unwrap_or("").chars() {
+                    let props = Props::of(part);
+                    if props.boundary_before() && !self.runes.is_empty() {
+                        self.do_flush();
+                    }
+                    self.insert_ordered(part, props);
                 }
+            } else {
                 self.insert_ordered(c, info);
             }
-            true
         }
 
         fn insert_cgj(&mut self) {
@@ -710,8 +692,8 @@ mod norm {
         }
     }
 
-    /// Go's `decomposeSegment` at EOF; `None` for a negative (error) result.
-    fn decompose_segment(rb: &mut Rb<'_>, mut sp: usize) -> Option<usize> {
+    /// Go's `decomposeSegment` at EOF.
+    fn decompose_segment(rb: &mut Rb<'_>, mut sp: usize) -> usize {
         let mut info = Props::of(rb.src[sp]);
         let flush = match ss_next(&mut rb.ss, info) {
             Ss::Starter => !rb.runes.is_empty(),
@@ -722,9 +704,7 @@ mod norm {
             Ss::Success => false,
         };
         if !flush {
-            if !rb.insert_flush(rb.src[sp], info) {
-                return None;
-            }
+            rb.insert_flush(rb.src[sp], info);
             loop {
                 sp += 1;
                 if sp >= rb.src.len() {
@@ -739,36 +719,40 @@ mod norm {
                     }
                     Ss::Success => {}
                 }
-                if !rb.insert_flush(rb.src[sp], info) {
-                    return None;
-                }
+                rb.insert_flush(rb.src[sp], info);
             }
         }
-        rb.do_flush().then_some(sp)
+        rb.do_flush();
+        sp
     }
 
-    /// Go's `Form.IsNormalString` for NFC.
-    pub(super) fn is_nfc(s: &str) -> bool {
+    /// Go's `norm.NFC.String`, including stream-safe combining sequences.
+    pub fn nfc(s: &str) -> Cow<'_, str> {
+        if s.is_ascii() {
+            return Cow::Borrowed(s);
+        }
         let src: Vec<char> = s.chars().collect();
-        let (bp, ok) = quick_span(&src, 0);
+        let (mut bp, ok) = quick_span(&src, 0);
         if ok {
-            return true;
+            return Cow::Borrowed(s);
         }
         let mut rb = Rb {
             src: &src,
             runes: Vec::new(),
             ss: 0,
-            bp,
+            output: String::with_capacity(s.len()),
         };
-        let mut bp = bp;
+        rb.output.extend(&src[..bp]);
         while bp < src.len() {
-            rb.bp = bp;
-            let Some(next) = decompose_segment(&mut rb, bp) else {
-                return false;
-            };
+            let next = decompose_segment(&mut rb, bp);
             bp = quick_span(&src, next).0;
+            rb.output.extend(&src[next..bp]);
         }
-        true
+        Cow::Owned(rb.output)
+    }
+
+    pub(super) fn is_nfc(s: &str) -> bool {
+        nfc(s) == s
     }
 
     fn combine(a: u32, b: u32) -> Option<u32> {

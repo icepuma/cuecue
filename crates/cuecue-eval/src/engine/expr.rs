@@ -935,7 +935,12 @@ impl Engine {
             }
         }
         let value = self.expanded_value(w);
-        if mode == ReadMode::BottomCheck && matches!(value, Value::Top) {
+        // A second resolution of an inline selector or index creates
+        // a fresh, unevaluated vertex without the first read's source.
+        if (mode == ReadMode::BottomCheck && matches!(value, Value::Top))
+            || (mode == ReadMode::ErrorArgument
+                && matches!(value, Value::Basic(_) | Value::Top | Value::Null))
+        {
             return Value::Vertex(self.store.deref(w));
         }
         value
@@ -1476,6 +1481,65 @@ impl Engine {
         Value::Bottom(user(String::from_utf8_lossy(&out).into_owned()))
     }
 
+    fn error_argument(
+        &mut self,
+        x: ExprId,
+        env: EnvId,
+        v: Value,
+        inputs: &mut Vec<crate::ir::Pos>,
+    ) -> MessageArg {
+        let (c, origin) = if let Value::Vertex(w) = v {
+            self.expand(w);
+            let w = self.store.deref(w);
+            (self.current_value(w), Some(w))
+        } else {
+            (v, None)
+        };
+        let mut scalar = Vec::new();
+        if append_scalar(&mut scalar, &c, false) {
+            return MessageArg::Scalar(scalar);
+        }
+        match c {
+            Value::Bottom(_) => {
+                inputs.push(self.prog.pos(x));
+                MessageArg::Node(self.fmt_expr(x))
+            }
+            Value::Vertex(w) => {
+                // A close call distributes over alternatives. The resulting
+                // disjunction itself has no source conjuncts.
+                if self.closing_call(x).is_some()
+                    && let Some(source) = self.store.v(w).extra.as_ref().and_then(|e| e.wrapped)
+                {
+                    if !self.store.v(w).is_disjunction {
+                        inputs.extend(self.node_positions(w));
+                    }
+                    MessageArg::Node(self.fmt_wrapped(w, source))
+                } else {
+                    inputs.extend(self.node_positions(w));
+                    MessageArg::Vertex(self.message_value(w))
+                }
+            }
+            _ => {
+                // Builtins have no source. Closing a non-composite returns
+                // the original node, including its position.
+                if !matches!(c, Value::Func(..)) {
+                    let mut arg = x;
+                    while let Some(("close", inner)) = self.closing_call(arg) {
+                        arg = inner;
+                    }
+                    if let Some(w) = origin {
+                        // NewPosf keeps a reference's conjuncts even when its
+                        // value has no source of its own, as for top.
+                        inputs.extend(self.node_positions(w));
+                    } else {
+                        inputs.extend(self.arg_pos(&c, Some((arg, env))));
+                    }
+                }
+                MessageArg::Node(self.fmt_value(&c))
+            }
+        }
+    }
+
     pub(super) fn interpolate(
         &mut self,
         e: ExprId,
@@ -1517,27 +1581,15 @@ impl Engine {
                 ),
                 _ => (self.eval_scalar(x, env), None),
             };
-            let c = self.concrete(&v);
-            if err.is_some() && !matches!(c, Value::Bottom(_)) {
+            if error_site.is_some() {
+                // errorBuiltin uses EvaluateKeepState, not the default that
+                // ordinary string interpolation selects from a disjunction.
+                out.extend_from_slice(b"%v");
+                args.push(self.error_argument(x, env, v, &mut inputs));
                 continue;
             }
-            if error_site.is_some() {
-                // Go's errorBuiltin passes each scalar as a string and each
-                // other operand as a node to Errf. Keep literal % directives.
-                out.extend_from_slice(b"%v");
-                let mut scalar = Vec::new();
-                args.push(if append_scalar(&mut scalar, &c, false) {
-                    MessageArg::Scalar(scalar)
-                } else if matches!(c, Value::Bottom(_)) {
-                    inputs.push(self.prog.pos(x));
-                    MessageArg::Node(self.fmt_expr(x))
-                } else if let Value::Vertex(w) = c {
-                    inputs.extend(self.node_positions(w));
-                    MessageArg::Vertex(self.message_value(w))
-                } else {
-                    inputs.extend(self.arg_pos(&v, Some((x, env))));
-                    MessageArg::Node(self.fmt_value(&c))
-                });
+            let c = self.concrete(&v);
+            if err.is_some() && !matches!(c, Value::Bottom(_)) {
                 continue;
             }
             if append_scalar(&mut out, &c, bytes) {

@@ -10,6 +10,8 @@ pub mod strconv;
 pub mod strings;
 mod unicode;
 
+pub use crate::net::idna::norm::nfc;
+
 /// Go's `strings.EqualFold` (simple Unicode case folding).
 pub fn equal_fold(a: &str, b: &str) -> bool {
     if a.is_ascii() && b.is_ascii() {

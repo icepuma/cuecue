@@ -10,13 +10,7 @@ use crate::kind::{DefaultMode, Kind};
 use crate::label::quote;
 use crate::store::{ConjExpr, Status, VertexId};
 use crate::value::Value;
-
-/// A bytes literal: `'a\'b'`.
-fn bytes_lit(b: &[u8]) -> String {
-    let q = quote(&String::from_utf8_lossy(b));
-    let body = q[1..q.len() - 1].replace("\\\"", "\"").replace('\'', "\\'");
-    format!("'{body}'")
-}
+use cuecue_syntax::literal::quote_bytes;
 
 fn write_import(s: &mut String, path: &str) {
     if crate::label::is_identifier(path) {
@@ -79,7 +73,7 @@ impl Engine {
             Value::Bool(b) => s.push_str(if *b { "true" } else { "false" }),
             Value::Num(n) => s.push_str(&num_string(n)),
             Value::Str(x) => s.push_str(&quote(x)),
-            Value::Bytes(b) => s.push_str(&bytes_lit(b)),
+            Value::Bytes(b) => s.push_str(&quote_bytes(b, None)),
             Value::Basic(k) => s.push_str(&k.name()),
             Value::Bound(op, x) => {
                 s.push_str(op.token());
@@ -185,6 +179,37 @@ impl Engine {
             copy.extra().let_arcs = x.let_arcs().to_vec();
         }
         self.store.push_vertex(copy)
+    }
+
+    /// Go's Wrap shares its argument. Only named, nonempty shared
+    /// values are printed with a tilde.
+    pub(super) fn fmt_wrapped(&mut self, w: VertexId, source: VertexId) -> String {
+        let target = self.store.deref(source);
+        let mut s = String::new();
+        if self.store.v(w).is_disjunction {
+            self.write_alternatives(&mut s, w, 0, Some(target));
+        } else if !self.anonymous_target(target) && !self.store.v(target).arcs.is_empty() {
+            s.push_str("~(");
+            self.write_debug_path(&mut s, target);
+            s.push(')');
+        } else {
+            self.write_wrapped_path(&mut s, target);
+        }
+        s
+    }
+
+    fn anonymous_target(&self, target: VertexId) -> bool {
+        let v = self.store.v(target);
+        v.parent.is_none() || v.extra.as_ref().is_some_and(|e| e.temp_of.is_some())
+    }
+
+    fn write_wrapped_path(&self, s: &mut String, target: VertexId) {
+        if self.anonymous_target(target) {
+            // Inline vertices carry the anonymous label in Go.
+            s.push_str("value at path '_'");
+        } else {
+            self.write_path_reference(s, target);
+        }
     }
 
     pub(super) fn format_message(&mut self, msg: &Message) -> String {
@@ -362,6 +387,35 @@ impl Engine {
         self.printing.pop();
     }
 
+    fn write_alternatives(
+        &mut self,
+        s: &mut String,
+        w: VertexId,
+        depth: u32,
+        wrapped: Option<VertexId>,
+    ) {
+        for (i, d) in self.store.v(w).disjunction_values().iter().enumerate() {
+            if i > 0 {
+                s.push_str(" | ");
+            }
+            if d.mode == DefaultMode::Is {
+                s.push('*');
+            }
+            if let Some(target) = wrapped
+                && let Value::Vertex(a) = d.value
+                && (self.store.v(a).is_struct || self.store.v(a).is_list)
+            {
+                self.write_wrapped_path(s, target);
+            } else if let Value::Vertex(a) = d.value
+                && self.store.v(a).shared
+            {
+                self.write_arc(s, a, depth + 1, false);
+            } else {
+                self.write_value(s, &d.value, depth + 1);
+            }
+        }
+    }
+
     fn write_vertex_body(&mut self, s: &mut String, w: crate::store::VertexId, depth: u32) {
         let x = self.store.v(w).clone();
         if let Some(b) = &x.err {
@@ -378,21 +432,7 @@ impl Engine {
             return;
         }
         if x.is_disjunction {
-            for (i, d) in x.disjunction_values().iter().enumerate() {
-                if i > 0 {
-                    s.push_str(" | ");
-                }
-                if d.mode == DefaultMode::Is {
-                    s.push('*');
-                }
-                if let Value::Vertex(a) = d.value
-                    && self.store.v(a).shared
-                {
-                    self.write_arc(s, a, depth + 1, false);
-                } else {
-                    self.write_value(s, &d.value, depth + 1);
-                }
-            }
+            self.write_alternatives(s, w, depth, None);
             return;
         }
         if x.is_list {
@@ -531,7 +571,7 @@ impl Engine {
             Ir::Bool(b) => s.push_str(if *b { "true" } else { "false" }),
             Ir::Num(n) => s.push_str(&num_string(n)),
             Ir::Str(x) => s.push_str(&quote(x)),
-            Ir::Bytes(b) => s.push_str(&bytes_lit(b)),
+            Ir::Bytes(b) => s.push_str(&quote_bytes(b, None)),
             Ir::Basic(k) => s.push_str(&k.name()),
             Ir::Interpolation {
                 parts,

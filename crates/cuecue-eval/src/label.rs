@@ -18,6 +18,10 @@ pub struct Sym(pub u32);
 pub struct Interner {
     map: FxMap<Arc<str>, Sym>,
     strs: Vec<Arc<str>>,
+    // A byte literal can name a field even if it is not valid UTF-8.
+    // Those fields have an exact byte identity and a separate display name.
+    byte_ids: FxMap<Arc<[u8]>, Sym>,
+    byte_names: FxMap<Sym, Arc<[u8]>>,
 }
 
 impl Interner {
@@ -30,6 +34,32 @@ impl Interner {
         self.strs.push(a.clone());
         self.map.insert(a, id);
         id
+    }
+
+    fn intern_invalid_utf8(&mut self, bytes: &[u8]) -> Sym {
+        if let Some(&id) = self.byte_ids.get(bytes) {
+            return id;
+        }
+        // Go's range over a string produces one replacement rune per
+        // malformed byte, including each byte of a truncated sequence.
+        let mut display = String::new();
+        for chunk in bytes.utf8_chunks() {
+            display.push_str(chunk.valid());
+            display.extend(chunk.invalid().iter().map(|_| char::REPLACEMENT_CHARACTER));
+        }
+        let id = Sym(u32::try_from(self.strs.len()).unwrap_or(u32::MAX));
+        self.strs.push(Arc::from(display));
+        let raw: Arc<[u8]> = Arc::from(bytes);
+        self.byte_ids.insert(raw.clone(), id);
+        self.byte_names.insert(id, raw);
+        id
+    }
+
+    pub(crate) fn import(&mut self, source: &Self, id: Sym) -> Sym {
+        match source.byte_names.get(&id) {
+            Some(bytes) => self.intern_invalid_utf8(bytes),
+            None => self.intern(source.str(id)),
+        }
     }
 
     pub fn get(&self, s: &str) -> Option<Sym> {
@@ -125,6 +155,21 @@ impl Label {
     /// The label for a string label (`"a-b": 1`) or a dynamic field: always regular.
     pub fn string(int: &mut Interner, s: &str) -> Label {
         Label::regular(int.intern(s))
+    }
+
+    /// Go's compile.label applies NFC only to literal labels and quoted
+    /// selectors. Invalid UTF-8 bytes separate runs of Unicode text.
+    pub(crate) fn literal(int: &mut Interner, bytes: &[u8]) -> Label {
+        use cuecue_stdlib::text::nfc;
+        if let Ok(text) = std::str::from_utf8(bytes) {
+            return Self::string(int, &nfc(text));
+        }
+        let mut raw = Vec::with_capacity(bytes.len());
+        for chunk in bytes.utf8_chunks() {
+            raw.extend_from_slice(nfc(chunk.valid()).as_bytes());
+            raw.extend_from_slice(chunk.invalid());
+        }
+        Self::regular(int.intern_invalid_utf8(&raw))
     }
 
     pub fn kind(self) -> LabelKind {

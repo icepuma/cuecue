@@ -1,0 +1,170 @@
+//! Check errorBuiltin messages and input positions against CUE v0.18.
+#![allow(clippy::unwrap_used)]
+
+use cuecue_eval::builtin::Registry;
+use cuecue_eval::{Runtime, SourceFile};
+use cuecue_syntax::{FileId, parse_file};
+
+fn compile(src: &str) -> (Runtime, cuecue_eval::VertexId) {
+    let parsed = parse_file(src, FileId(0));
+    assert!(parsed.diagnostics.is_empty(), "{src}");
+    let mut rt = Runtime::new(Registry::with_core());
+    let id = rt.declare_package("main");
+    let file = SourceFile {
+        file: 0,
+        ast: &parsed.ast,
+        src,
+    };
+    let errors = rt.compile_package(id, "main", &[file], &|_| None);
+    assert!(errors.is_empty(), "{errors:?}");
+    let root = rt.root(id);
+    (rt, root)
+}
+
+#[track_caller]
+fn message(src: &str, want: &str, input: Option<&str>) {
+    let (mut rt, root) = compile(src);
+    let errors = rt.export_json(root).unwrap_err();
+    assert_eq!(errors.len(), 1, "{src}");
+    let err = &errors[0].err;
+    assert_eq!(err.msg, want, "{src}");
+    let positions: Vec<_> = err.pos.iter().map(|pos| pos.offset as usize).collect();
+    let mut expected = vec![src.find("error(").unwrap()];
+    if let Some(arg) = input {
+        expected.push(src.find(arg).unwrap());
+    }
+    assert_eq!(positions, expected, "{src}");
+}
+
+#[test]
+fn error_keeps_disjunctions_and_their_source() {
+    for (arg, want) in [
+        ("*1|2", "*1 | 2"),
+        ("*int|string", "*int | string"),
+        ("*[1]|[2]", "*[1] | [2]"),
+        ("*{a:1}|{a:2}", "*{a:1} | {a:2}"),
+        ("*null|bool", "*null | bool"),
+    ] {
+        message(&format!(r#"a: error("\({arg})")"#), want, Some(arg));
+        message(&format!("_x: {arg}\na: error(\"\\(_x)\")"), want, Some(arg));
+    }
+    message(r#"a: error("\((*1|2)+1)")"#, "2", None);
+}
+
+#[test]
+fn error_uses_the_source_of_the_returned_node() {
+    for name in ["len", "close", "error", "or", "and", "div", "matchN"] {
+        message(&format!(r#"a: error("\({name})")"#), name, None);
+    }
+    message(r#"a: error("\(close(close(int)))")"#, "int", Some("int"));
+}
+
+#[test]
+fn close_shares_composites_in_messages() {
+    for arg in ["{a:1}", "{}", "[]", "[1,...int]"] {
+        message(
+            &format!(r#"a: error("\(close({arg}))")"#),
+            "value at path '_'",
+            Some(arg),
+        );
+        message(
+            &format!("x: {arg}\na: error(\"\\(close(x))\")"),
+            if matches!(arg, "{}" | "[]") {
+                "value at path 'x'"
+            } else {
+                "~(x)"
+            },
+            Some(arg),
+        );
+    }
+    message(
+        r#"a: error("\(close(*{a:1}|{a:2}))")"#,
+        "*value at path '_' | value at path '_'",
+        None,
+    );
+    message(r#"a: error("\(close(*1 | 2))")"#, "*1 | 2", None);
+}
+
+#[test]
+fn debug_verbs_use_the_node_type_and_its_compact_text() {
+    message(
+        r#"a: error("%[1]T %[1]q %[1]x \({n:1})")"#,
+        r#"adt.Formatter "{n:1}" 7b6e3a317d %!v(MISSING)"#,
+        Some("{n:1}"),
+    );
+}
+
+#[test]
+fn nested_bytes_keep_invalid_octets() {
+    message(
+        r#"a: error("\(['\x01\x80\xfe😀'])")"#,
+        r"['\x01\x80\xfe😀']",
+        Some("["),
+    );
+}
+
+#[test]
+fn literal_byte_labels_are_static_fields() {
+    let (mut rt, root) = compile(r#"a: {'a': 'b', 'x-y':3}, b: a.a, c: a["x-y"]"#);
+    assert_eq!(
+        rt.export_json(root).unwrap(),
+        r#"{"a":{"a":"Yg==","x-y":3},"b":"Yg==","c":3}"#
+    );
+    let (mut rt, root) = compile(r"('a'): 1");
+    let errors = rt.export_json(root).unwrap_err();
+    assert_eq!(errors[0].err.msg, "invalid index 'a' (invalid type bytes)");
+}
+
+#[test]
+fn malformed_byte_labels_keep_distinct_identities_across_arenas() {
+    let (mut rt, root) =
+        compile(r#"'\xff':1, '\xfe':2, "�":3, '\xe2\x82':4, "��":5, '\xff':int, 'a':6, "a":int"#);
+    let want = r#"{"�":1,"�":2,"�":3,"��":4,"��":5,"a":6}"#;
+    assert_eq!(rt.export_json(root).unwrap(), want);
+    let mut dst = Runtime::new(Registry::with_core());
+    let imported = dst.import_values(&rt, &[root], 0);
+    assert_eq!(dst.export_json(imported.roots[0]).unwrap(), want);
+    let (mut rt, root) = compile(r"'\xff':1, '\xff':2");
+    let errors = rt.export_json(root).unwrap_err();
+    assert_eq!(errors[0].err.msg, "conflicting values 2 and 1");
+}
+
+#[test]
+fn literal_labels_and_quoted_selectors_use_nfc() {
+    for (src, want) in [
+        (
+            r#"c: {"e\u0301":1, "é":int}, d:c."e\u0301""#,
+            r#"{"c":{"é":1},"d":1}"#,
+        ),
+        (r"'é':1, 'e\u0301':int", r#"{"é":1}"#),
+        (r#""\u1100\u1161\u11a8":1,"각":int"#, r#"{"각":1}"#),
+        (r"'e\u0301\xffe\u0301':1,'é\xffé':int", r#"{"é�é":1}"#),
+        (r#"("e\u0301"):1, "é":2"#, "{\"e\u{301}\":1,\"é\":2}"),
+    ] {
+        let (mut rt, root) = compile(src);
+        assert_eq!(rt.export_json(root).unwrap(), want, "{src}");
+    }
+}
+
+#[test]
+fn stream_safe_labels_separate_long_combining_sequences() {
+    let source = format!("\"q{}\":1", "\u{301}".repeat(31));
+    let want = format!("{{\"q{}\u{34f}\u{301}\":1}}", "\u{301}".repeat(30));
+    let (mut rt, root) = compile(&source);
+    assert_eq!(rt.export_json(root).unwrap(), want);
+}
+
+#[test]
+fn inline_selections_keep_the_selected_values_position() {
+    for (expr, value) in [
+        ("{a:int}.a", "int"),
+        ("[int][0]", "int"),
+        ("{a:null}.a", "null"),
+        ("close({a:int}).a", "int"),
+        ("close({a:_}).a", "_"),
+        ("{a:_}.a", "_"),
+        ("[_][0]", "_"),
+    ] {
+        message(&format!(r#"a: error("\({expr})")"#), value, Some(value));
+    }
+}

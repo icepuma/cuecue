@@ -401,8 +401,9 @@ impl Compiler<'_> {
             AstLabel::String(e) if matches!(self.ast[e].kind, ExprKind::String) => {
                 let text = self.ast[e].span.text(self.src);
                 match literal::unquote(text) {
-                    Ok(literal::Unquoted::Str(s)) => Some(Label::string(self.int, &s)),
-                    _ => None,
+                    Ok(literal::Unquoted::Str(s)) => Some(Label::literal(self.int, s.as_bytes())),
+                    Ok(literal::Unquoted::Bytes(b)) => Some(Label::literal(self.int, &b)),
+                    Err(_) => None,
                 }
             }
             _ => None,

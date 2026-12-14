@@ -130,7 +130,7 @@ impl Compiler<'_> {
                 let label = if quoted {
                     match literal::unquote(&name).map(cuecue_syntax::literal::Unquoted::into_string)
                     {
-                        Ok(Ok(s)) => Label::string(self.int, &s),
+                        Ok(Ok(s)) => Label::literal(self.int, s.as_bytes()),
                         _ => return self.err(pos, format!("invalid selector {name}")),
                     }
                 } else {
