@@ -728,6 +728,13 @@ The same four Go timeouts from the run at `179d608a` remain failures.
 
 ### Remaining work
 
+- [x] Preserve the package and generic arguments of each result in Go tuple
+      assignments. Check layout of map lookups, assertions and receives.
+- [x] Provide independent package arenas with `Context::build_frozen`.
+      Verify source release after the last snapshot owner drops and check
+      that repeated builds leave the host arena unchanged. Ordinary
+      `Context::build` values still belong to their original context.
+
 - [x] Resolve names from multiple Go dot imports in expressions, type
       checks, constant arithmetic and layout calculations.
 - [x] Make the types for custom file systems, tag variables, decoded data,

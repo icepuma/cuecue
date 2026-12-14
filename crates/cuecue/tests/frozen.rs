@@ -78,3 +78,61 @@ fn frozen_conflicts_keep_both_source_positions() -> Result<(), Error> {
     assert_eq!(dst.export_json(local), Err(expected));
     Ok(())
 }
+
+#[test]
+fn separate_package_arenas_live_until_the_last_snapshot_is_dropped()
+-> Result<(), Box<dyn std::error::Error>> {
+    use cuecue::{Loader, MemFs};
+    use std::sync::Arc;
+
+    let mut host = Context::new();
+    let main = host.compile_str("main.cue", "answer: 42")?;
+    let before = host.arena_bytes();
+    for n in 0..16 {
+        let mut fs = MemFs::new();
+        fs.insert("input.cue", format!("x: {n}\ny: x+1"));
+        let instance = Loader::new(&fs, "").load(&["input.cue".into()])?.remove(0);
+        let source = Arc::downgrade(&instance.files[0].parsed);
+        let frozen = host.build_frozen(&instance)?;
+        let second = frozen.clone();
+        drop(instance);
+        drop(frozen);
+        assert!(source.upgrade().is_some());
+        {
+            let mut worker = host.fresh();
+            let local = second.thaw(&mut worker);
+            assert_eq!(
+                worker.export_json(local)?,
+                format!(r#"{{"x":{n},"y":{}}}"#, n + 1)
+            );
+        }
+        drop(second);
+        assert!(source.upgrade().is_none());
+        assert_eq!(host.arena_bytes(), before);
+    }
+    assert_eq!(host.export_json(main)?, r#"{"answer":42}"#);
+    Ok(())
+}
+
+#[test]
+fn isolated_package_inherits_the_host_budget() -> Result<(), Box<dyn std::error::Error>> {
+    let mut fs = cuecue::MemFs::new();
+    fs.insert("input.cue", "x: 6*7");
+    let instance = cuecue::Loader::new(&fs, "")
+        .load(&["input.cue".into()])?
+        .remove(0);
+    let mut host = Context::new();
+    host.set_limits(cuecue::Limits {
+        max_steps: 0,
+        ..Default::default()
+    });
+    let error = host.build_frozen(&instance).expect_err("no steps allowed");
+    assert!(
+        error
+            .to_string()
+            .contains("evaluation step budget exhausted"),
+        "{error}"
+    );
+    assert_eq!(host.stop_reason(), None);
+    Ok(())
+}

@@ -29,6 +29,11 @@ storage for vertices and environments. A buffer can grow past the limit
 before the next check. This measure excludes source text, compiled programs,
 and separate heap allocations. It cannot bound process memory.
 
+For independent packages, `Context::build_frozen(&instance)` builds each
+package in its own arena. The last copy of the frozen value owns that arena.
+Dropping a loader input alone does not release values built by `Context::build`.
+Those handles stay valid for the life of their context.
+
 Use `Context::stop_reason` to check why evaluation stopped. Replace the
 context with `ctx = ctx.fresh()` to release its arenas and caches. This keeps
 the host settings and starts a new cancellation token. To keep a value,

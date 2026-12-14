@@ -40,6 +40,31 @@ impl Context {
         self.rt.finalize(value.vertex(self.id));
         let mut context = self.fresh();
         let value = context.import_value(self, value);
+        FrozenValue::new(context, value)
+    }
+
+    /// Build a loaded package in its own arena. The last snapshot owner
+    /// releases the arena. The calling context retains no files or values
+    /// from this build. As with [`Context::fresh`], each job inherits the
+    /// host settings and starts with an independent cancellation token.
+    ///
+    /// # Errors
+    /// Returns compilation diagnostics or a host budget error. The snapshot
+    /// retains CUE evaluation errors and incomplete constraints.
+    pub fn build_frozen(&self, instance: &crate::Instance) -> Result<FrozenValue, crate::Error> {
+        let mut job = self.fresh();
+        let value = job.build(instance)?;
+        job.rt.finalize(value.vertex(job.id));
+        let frozen = FrozenValue::new(job, value);
+        if let Some(reason) = frozen.0.context.stop_reason() {
+            return Err(crate::Error::msg(reason));
+        }
+        Ok(frozen)
+    }
+}
+
+impl FrozenValue {
+    fn new(mut context: Context, value: Value) -> Self {
         // Select a default for scalar inspection once, before publishing the graph.
         let kind = context.kind(value);
         let literal = context.literal(value);
@@ -50,9 +75,7 @@ impl Context {
             literal,
         }))
     }
-}
 
-impl FrozenValue {
     /// The concrete kind before default selection, as in [`Context::kind`].
     pub fn kind(&self) -> Kind {
         self.0.kind
