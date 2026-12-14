@@ -111,20 +111,10 @@ impl Context<'_> {
     }
 }
 
-impl crate::getgo::Extractor<'_> {
-    pub(in crate::getgo) fn layout_operand(
-        &self,
-        pkg: &crate::getgo::Package,
-        file: &crate::getgo::File,
-        x: &Expr,
-        iota: usize,
-    ) -> String {
-        let site = Ty {
-            iota,
-            ..Ty::new(self, pkg, file, x, None)
-        };
-        let text = file.operand_text(x);
-        match site.single(&mut BTreeSet::new()) {
+impl Ty<'_> {
+    pub(in crate::getgo) fn layout_operand(&self, x: &Expr) -> String {
+        let text = self.file.operand_text(x);
+        match self.single(&mut BTreeSet::new()) {
             Some(arg) => format!("{text} ({})", arg.description()),
             None => text,
         }

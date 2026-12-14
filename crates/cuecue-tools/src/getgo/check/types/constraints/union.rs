@@ -48,7 +48,7 @@ impl<'a> Checker<'a, '_> {
                         x.pos(),
                         format!(
                             "type in term {} cannot be a type parameter",
-                            self.file.expression(term)
+                            self.file.operand_text(term)
                         ),
                     );
                 } else {

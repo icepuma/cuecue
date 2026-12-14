@@ -291,7 +291,12 @@ impl<'a> Body<'a> {
                     .map(|l| (l.id.name.as_str(), c.file.positions.position(l.id.pos()))),
             )
             .collect();
-        let mut checks = Checks::default();
+        // Function bodies run after all package declarations have been checked.
+        let mut checks = Checks {
+            package_complete: true,
+            invalid: c.invalid.clone(),
+            ..Checks::default()
+        };
         let mut delayed = Vec::new();
         let before = c.errors.len();
         let mut checker = Checker {

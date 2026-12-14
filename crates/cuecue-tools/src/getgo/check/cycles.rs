@@ -419,7 +419,7 @@ impl<'a> Checker<'a> {
                 let d = &self.defs[frame.id];
                 if let (Some(caller), Some(x)) = (frame.parent, frame.site) {
                     let file = self.defs[self.path[caller].id].file;
-                    (file.positions.position(x.pos()), file.expression(x))
+                    (file.positions.position(x.pos()), file.operand_text(x))
                 } else {
                     (d.file.positions.position(d.name.pos()), d.name.name.clone())
                 }

@@ -136,7 +136,12 @@ impl Actual<'_> {
             .e
             .argument_constant(target, self.x, Some(&self.ty.key()))
             .filter(|(_, err)| err.is_some())?;
-        let desc = assign::constant(&target.file.expression(self.x), &text, Some(kind), &self.ty);
+        let desc = assign::constant(
+            &target.file.operand_text(self.x),
+            &text,
+            Some(kind),
+            &self.ty,
+        );
         Some(format!("{desc} overflows {}", self.ty.text()))
     }
 

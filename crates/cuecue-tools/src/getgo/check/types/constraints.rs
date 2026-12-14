@@ -318,7 +318,7 @@ impl<'a> Ty<'a> {
         })
     }
 
-    fn is_type_operand(&self) -> bool {
+    pub(in crate::getgo) fn is_type_operand(&self) -> bool {
         let base = super::operand::type_base(self.x);
         if let Some(binding) = self.binding(base) {
             return binding.type_spec.is_some();
@@ -431,7 +431,7 @@ impl<'a> Ty<'a> {
 
     fn array_length(&self, n: &Expr) -> String {
         self.array_bound(n)
-            .map_or_else(|| self.file.expression(n), |v| v.to_string())
+            .map_or_else(|| self.file.operand_text(n), |v| v.to_string())
     }
 
     fn array_bound(&self, n: &Expr) -> Option<u64> {
@@ -1162,7 +1162,16 @@ impl<'a> Pending<'a> {
                     c.call(t);
                 }
             }
-            Check::Init(t, target, tok, count) => c.init(t, target, tok, count),
+            Check::Init(t, target, tok, count) => {
+                c.init(t, target, tok, count);
+                // Only an explicit constant type survives a failed initializer.
+                if tok == token::Token::Const
+                    && target.is_none()
+                    && (c.errors.len() > before || c.has_invalid_operand(t))
+                {
+                    invalid.insert(std::ptr::from_ref(t));
+                }
+            }
             Check::BuiltinArgument(x) => {
                 if let Some(msg) = c.builtin_argument_error(x) {
                     errors.push(msg);
@@ -1194,6 +1203,7 @@ impl<'a> Pending<'a> {
                             true
                         }
                     }
+                    Expr::BasicLit(_) => true,
                     Expr::Binary { .. } => c.binary(t),
                     Expr::Unary { .. } | Expr::Star { .. } => c.unary(t),
                     Expr::Call { args, .. } => {
@@ -1205,6 +1215,17 @@ impl<'a> Pending<'a> {
                     }
                     _ => c.subscript(t, None),
                 };
+                if valid
+                    && matches!(
+                        t,
+                        Expr::Binary { .. } | Expr::Unary { .. } | Expr::BasicLit(_)
+                    )
+                    && let Err(err) = c.e.is_constant(&c.ty(t), c.inherited, t)
+                    && let Some((origin, msg)) = err.overflow
+                    && std::ptr::eq(origin, t)
+                {
+                    c.errors.push(msg);
+                }
                 if !valid {
                     invalid.insert(std::ptr::from_ref(t));
                 }

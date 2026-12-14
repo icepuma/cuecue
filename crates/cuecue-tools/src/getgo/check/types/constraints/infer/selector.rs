@@ -134,7 +134,7 @@ pub(in super::super) fn selector_error(base: &Ty<'_>, expr: &Expr) -> Option<Dia
         Some(Selection::Pointer) => {
             format!("cannot call pointer method {name} on {}", arg.ty.text())
         }
-        Some(Selection::Ambiguous) => format!("ambiguous selector {}.{name}", file.expression(x)),
+        Some(Selection::Ambiguous) => format!("ambiguous selector {}.{name}", file.operand_text(x)),
         Some(Selection::Field(..)) if type_expr => {
             return Some((
                 x.pos(),
@@ -147,7 +147,7 @@ pub(in super::super) fn selector_error(base: &Ty<'_>, expr: &Expr) -> Option<Dia
         Some(_) if name != "_" => return None,
         _ => format!(
             "{}.{name} undefined ({})",
-            file.expression(x),
+            file.operand_text(x),
             arg.missing(name, &pkg.import_path)
         ),
     };

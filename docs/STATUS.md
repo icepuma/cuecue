@@ -23,6 +23,21 @@ Standing rules:
 - Commit in logical units; push to the PR after each verified unit. Never
   rebase or force-push the PR branch; changing `main` needs the user's OK.
 
+## What must pass before we close the work
+
+Keep these checks separate. One test can run thousands of Go comparisons.
+Report the revision, new failures, remaining differences and the next check
+for each area. A larger case count alone does not close an area.
+
+| Area | Work to finish | Evidence needed |
+|---|---|---|
+| CUE language, CLI and schemas | Preserve the current baselines and audit the public API against v0.18.0. | Full workspace run with zero skips, exact output and diagnostics, and a test for each uncovered API. |
+| Go extraction | Check named assignments, built-ins, constants and layout against Go. Record the first difference for each rule. | Standard library and declaration comparison counts in PARITY.md. List panics and nondeterministic diagnostics separately. |
+| Reference limits | Keep the four standalone timeouts and debug output differences visible. | Run every input. Record exact matches, timeouts, crashes and process-dependent output separately. Never count an unavailable result as a match. |
+| Incremental evaluation | Track field reads, invalidate dependent fields and reuse unaffected fields. | Compare edited results and diagnostics with a fresh build over the corpus and generated edits. Verify actual reuse. |
+| Rust host features | Audit the v1 entries in FEATURES.md, including memory limits, retained data, frozen values, registry access and diagnostics. | Public API tests, feature combinations, repeated loads and measurements of retained memory. |
+| Release checks | Run sustained differential fuzz tests. After correctness checks pass, compare speed and peak memory with Go. | Reproducible inputs for every failure, clean reruns and benchmark results in PERFORMANCE.md. |
+
 ## Where we are
 
 Measured against `cue` v0.18.0. Latest full runs, per suite.
@@ -487,6 +502,9 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 - [x] Compare 254 cases for generic types, type arguments, recursive
       declarations and conversions. Preserve the scope of captured variables
       when checking function literals inside composite values.
+- [x] Check operand text, literal precision, inherited constants and pointer
+      types in local declarations. Count exact comparisons separately from
+      reference crashes and diagnostics that can occur in either order.
 - [x] Compare 168 cases for generic constants, array lengths, invalid
       declarations and arguments to `new`. Check array lengths before
       storage cycles. Test three Go crashes separately (see SHORTCUTS.md).

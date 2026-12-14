@@ -34,7 +34,7 @@ pub(super) fn check(
                 *ellipsis,
                 format!(
                     "cannot use ... with {count}-valued {}",
-                    call.file.expression(&args[0])
+                    call.file.operand_text(&args[0])
                 ),
             ));
         }

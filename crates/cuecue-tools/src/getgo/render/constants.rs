@@ -7,6 +7,7 @@ mod large;
 mod layout;
 use super::{BTreeSet, Decl, Expr, Scope, Spec, Writer, basic, def, exported, quote, token::Token};
 use crate::go::{strconv, token};
+use cuecue_num::binary::BigFloat;
 use dashu_int::{
     IBig,
     ops::{BitTest, Gcd, UnsignedAbs},
@@ -20,7 +21,7 @@ fn go_float(x: f64, precision: i64) -> String {
 
 // go/constant.floatVal.String outside the float64 range. The 512-bit
 // significand is normalized before scaling to the decimal exponent.
-fn extreme_float(f: &cuecue_num::binary::BigFloat, negative: bool) -> String {
+fn extreme_float(f: &BigFloat, negative: bool) -> String {
     let exp = i32::try_from(f.e + 512).expect("Go float exponent");
     let decimal = f64::from(exp) * std::f64::consts::LOG10_2;
     let mut e = decimal.trunc();
@@ -35,6 +36,14 @@ fn extreme_float(f: &cuecue_num::binary::BigFloat, negative: bool) -> String {
     format!("{}e{e:+.0}", go_float(if negative { -m } else { m }, 6))
 }
 
+pub(in crate::getgo) fn malformed_float(raw: &str) -> bool {
+    let digits = raw.strip_suffix('i').unwrap_or(raw);
+    let text = digits.replace('_', "").to_ascii_lowercase();
+    // Only an explicit exponent can exceed the range within 10,000 characters.
+    text.contains(if text.starts_with("0x") { 'p' } else { 'e' })
+        && Number::float_parts(&text).is_none()
+}
+
 #[derive(Clone)]
 struct Number {
     n: IBig,
@@ -46,6 +55,10 @@ struct Number {
 }
 
 impl Number {
+    fn exceeds_precision(&self) -> bool {
+        !self.float && (&self.n).unsigned_abs().bit_len() > 512
+    }
+
     fn int(n: impl Into<IBig>) -> Self {
         Self {
             n: n.into(),
@@ -63,9 +76,7 @@ impl Number {
         }))
     }
 
-    fn float_parts(
-        text: &str,
-    ) -> Option<(dashu_int::UBig, i32, bool, cuecue_num::binary::BigFloat)> {
+    fn float_parts(text: &str) -> Option<(dashu_int::UBig, i64, bool, BigFloat)> {
         let hex = text.starts_with("0x");
         let text = text.strip_prefix("0x").unwrap_or(text);
         let (mantissa, exp) = text
@@ -75,13 +86,38 @@ impl Number {
         let coefficient =
             dashu_int::UBig::from_str_radix(&mantissa.replace('.', ""), if hex { 16 } else { 10 })
                 .ok()?;
-        let scale = exp
-            .parse::<i32>()
-            .ok()?
-            .checked_sub(i32::try_from(places).ok()? * if hex { 4 } else { 1 })?;
+        // math/big parses a signed 64-bit exponent. For nonzero values
+        // it checks the normalized binary exponent before applying 5^scale.
+        let exponent = exp.parse::<i64>().ok()?;
+        let scale = if coefficient.is_zero() {
+            0
+        } else {
+            let places = i64::try_from(places).ok()?;
+            let scale = exponent.checked_sub(places * if hex { 4 } else { 1 })?;
+            let bits = i64::try_from(coefficient.bit_len()).ok()?;
+            i32::try_from(scale.checked_add(bits)?).ok()?;
+            scale
+        };
         // go/constant.makeFloatFromLiteral keeps exact fractions when
         // smallFloat holds, and otherwise retains the 512-bit binary value.
-        let f = cuecue_num::binary::BigFloat::scaled(coefficient.clone(), scale, hex, 512);
+        // The raw scale can be below MinExp even when normalization succeeds.
+        // For hex, apply that scale directly to the rounded significand.
+        // For decimal, the remaining factor of five forces underflow to zero.
+        let f = if hex {
+            let mut f = BigFloat::scaled(coefficient.clone(), 0, true, 512);
+            f.e += scale;
+            f
+        } else if let Ok(exp) = i32::try_from(scale) {
+            BigFloat::scaled(coefficient.clone(), exp, false, 512)
+        } else {
+            BigFloat {
+                m: dashu_int::UBig::ZERO,
+                e: 0,
+            }
+        };
+        if f.e + 512 > i64::from(i32::MAX) {
+            return None;
+        }
         Some((coefficient, scale, hex, f))
     }
 
@@ -98,20 +134,20 @@ impl Number {
     }
     fn from_parts(
         coefficient: dashu_int::UBig,
-        scale: i32,
+        scale: i64,
         hex: bool,
-        f: cuecue_num::binary::BigFloat,
+        f: BigFloat,
     ) -> Option<Self> {
-        if (f.e + 512).abs() >= large::MAX_EXP && !f.m.is_zero() {
-            return Self::from_float(f, false);
-        }
-        let mut n = IBig::from(coefficient);
-        if n == IBig::ZERO {
+        if f.m.is_zero() {
             return Some(Self {
                 float: true,
                 ..Self::int(0)
             });
         }
+        if (f.e + 512).abs() >= large::MAX_EXP {
+            return Self::from_float(f, false);
+        }
+        let mut n = IBig::from(coefficient);
         let base = if hex { 2 } else { 10 };
         let power = IBig::from(base).pow(usize::try_from(scale.unsigned_abs()).ok()?);
         let d = if scale < 0 {
@@ -184,11 +220,13 @@ impl Number {
         Ok(())
     }
 
-    fn rounded(&self, width: u32) -> Option<cuecue_num::binary::BigFloat> {
+    fn rounded(&self, width: u32) -> Option<BigFloat> {
         if let Some(exp) = self.binary_exp {
             // Conversion outside the range of even binary64 never needs
             // the potentially enormous power of two.
-            if exp + 512 > 1024 {
+            // math/big.Float subtracts one in int32 when normalizing
+            // for IEEE conversion. MinExp wraps to MaxExp.
+            if exp + 512 > 1024 || exp + 512 == i64::from(i32::MIN) {
                 return None;
             }
             if exp + 512 < -1074 {
@@ -196,11 +234,7 @@ impl Number {
             }
             return self.clone().into_fraction().rounded(width);
         }
-        cuecue_num::binary::BigFloat::ieee_ratio(
-            (&self.n).unsigned_abs(),
-            (&self.d).unsigned_abs(),
-            width,
-        )
+        BigFloat::ieee_ratio((&self.n).unsigned_abs(), (&self.d).unsigned_abs(), width)
     }
 
     fn diagnostic(&self) -> String {
@@ -209,7 +243,7 @@ impl Number {
         }
         if let Some(e) = self.binary_exp {
             if (e + 512).abs() >= large::MAX_EXP {
-                let f = cuecue_num::binary::BigFloat {
+                let f = BigFloat {
                     m: (&self.n).unsigned_abs(),
                     e,
                 };
@@ -220,12 +254,8 @@ impl Number {
         let mut x = self.n.to_f64().value() / self.d.to_f64().value();
         if self.n != IBig::ZERO && (!x.is_finite() || x == 0.0) {
             let negative = (self.n < IBig::ZERO) != (self.d < IBig::ZERO);
-            let f = cuecue_num::binary::BigFloat::ratio(
-                (&self.n).unsigned_abs(),
-                (&self.d).unsigned_abs(),
-                512,
-            )
-            .expect("nonzero denominator");
+            let f = BigFloat::ratio((&self.n).unsigned_abs(), (&self.d).unsigned_abs(), 512)
+                .expect("nonzero denominator");
             let exp = i32::try_from(f.e + 512).expect("Go float exponent");
             x = f.m.to_f64().value() * 2f64.powi(-512) * 2f64.powi(exp);
             if !x.is_finite() || x == 0.0 {
@@ -733,7 +763,9 @@ impl<'a> Writer<'a> {
                         if declared.is_some()
                             || matches!(
                                 self.constant_failure,
-                                Some(ConstantFailure::Overflow | ConstantFailure::UnknownBinding)
+                                Some(
+                                    ConstantFailure::Overflow(_) | ConstantFailure::UnknownBinding
+                                )
                             )
                         {
                             ConstantFailure::UnknownBinding
@@ -901,7 +933,7 @@ impl<'a> Writer<'a> {
                 self.render_error = Some(format!(
                     "{}: invalid array length {}",
                     self.constant_position(s, x.pos()),
-                    s.file.expression(x)
+                    s.file.operand_text(x)
                 ));
             }
             return None;
@@ -928,7 +960,7 @@ pub(in crate::getgo) enum Bound {
 // go/types keeps a constant's type after precision overflow, or when
 // an explicit type outlives a failed initializer.
 pub(super) enum ConstantFailure {
-    Overflow,
+    Overflow(*const Expr),
     InvalidBinding,
     UnknownBinding,
 }
@@ -938,6 +970,8 @@ pub(super) enum ConstantFailure {
 pub(in crate::getgo) struct ConstantError {
     pub(in crate::getgo) diagnostic: Option<String>,
     pub(in crate::getgo) unknown: bool,
+    // Go reports precision loss at the operation and retains the operand type.
+    pub(in crate::getgo) overflow: Option<(*const Expr, String)>,
 }
 
 impl From<String> for ConstantError {
@@ -945,6 +979,7 @@ impl From<String> for ConstantError {
         Self {
             diagnostic: Some(msg),
             unknown: false,
+            overflow: None,
         }
     }
 }
@@ -970,10 +1005,10 @@ impl<'a> Writer<'a> {
         );
         if let Some(failure) = self.constant_failure {
             return Err(ConstantError {
-                diagnostic: if matches!(failure, ConstantFailure::Overflow) {
-                    self.render_error
-                } else {
-                    None
+                diagnostic: None,
+                overflow: match failure {
+                    ConstantFailure::Overflow(at) => self.render_error.map(|msg| (at, msg)),
+                    _ => None,
                 },
                 unknown: !matches!(failure, ConstantFailure::InvalidBinding),
             });
@@ -1181,8 +1216,18 @@ impl super::Extractor<'_> {
             pkg: site.pkg,
             file: site.file,
         };
-        let (mut value, mut ty) =
-            writer.evaluate(scope, site.x, site.iota, &mut BTreeSet::new())?;
+        let Some((mut value, mut ty)) =
+            writer.evaluate(scope, site.x, site.iota, &mut BTreeSet::new())
+        else {
+            return matches!(
+                writer.constant_failure,
+                Some(ConstantFailure::Overflow(_) | ConstantFailure::UnknownBinding)
+            )
+            .then_some(LocalConstant {
+                untyped: untyped.filter(|_| typ.is_none()),
+                value: None,
+            });
+        };
         if let Some(t) = typ {
             let target = writer.conversion_type(scope, t)?;
             value = writer.convert(scope, site.x, value, ty, target, Conversion::Implicit)?;
@@ -1373,7 +1418,7 @@ impl super::Extractor<'_> {
         let writer = Writer::for_site(self, site);
         let (v, _) = match writer.check_constant(site.iota, None, site.file, x) {
             Ok(value) => value?,
-            Err(err) if err.unknown && err.diagnostic.is_none() => {
+            Err(err) if err.unknown => {
                 return Some(("unknown".into(), None));
             }
             Err(_) => return None,
@@ -1422,7 +1467,9 @@ impl super::Extractor<'_> {
                 let exp = f.e + 512;
                 // Check extreme exponents without constructing a huge power.
                 if f.m != dashu_int::UBig::ZERO && !(-1074..=1024).contains(&exp) {
-                    if i32::try_from(exp).is_err() || (exp < 0 && floating) {
+                    if exp < i64::from(i32::MIN)
+                        || (exp < 0 && floating && exp != i64::from(i32::MIN))
+                    {
                         return None;
                     }
                     return Some((extreme_float(&f, false), reason));
@@ -1431,6 +1478,9 @@ impl super::Extractor<'_> {
             }
             _ => Number::literal(source, false)?,
         };
+        if n.exceeds_precision() {
+            return None;
+        }
         if floating {
             if n.rounded(u32::try_from(bits).ok()?).is_some() {
                 return None;
@@ -1449,8 +1499,7 @@ impl<'a> Writer<'a> {
     // go/types.overflow limits each untyped integer result to 512 bits.
     fn check_precision(&mut self, s: Scope<'_>, x: &Expr, value: &Constant) -> Option<()> {
         if let Constant::Num(n) = value
-            && !n.float
-            && (&n.n).unsigned_abs().bit_len() > 512
+            && n.exceeds_precision()
         {
             let (pos, operation) = match x {
                 Expr::Binary { op, op_pos, .. } => (
@@ -1471,7 +1520,7 @@ impl<'a> Writer<'a> {
                 } => (*op_pos, "bitwise complement "),
                 _ => (x.pos(), ""),
             };
-            self.constant_failure = Some(ConstantFailure::Overflow);
+            self.constant_failure = Some(ConstantFailure::Overflow(std::ptr::from_ref(x)));
             self.render_error = Some(format!(
                 "{}: constant {operation}overflow",
                 self.constant_position(s, pos)
@@ -1505,7 +1554,7 @@ impl<'a> Writer<'a> {
                 Conversion::Implicit,
             )?;
         }
-        let source = s.file.expression(x);
+        let source = s.file.operand_text(x);
         let reason = if negative { "negative" } else { "invalid" };
         self.render_error = Some(format!(
             "{}: invalid operation: {reason} shift count {source} ({})",
@@ -1539,7 +1588,7 @@ impl<'a> Writer<'a> {
                 let mut typ = if shift { t } else { t.or(u) };
                 if shift {
                     if !left.integer() {
-                        let source = s.file.expression(x);
+                        let source = s.file.operand_text(x);
                         self.render_error = Some(format!(
                             "{}: invalid operation: shifted operand {source} ({}) must be integer",
                             self.constant_position(s, x.pos()),
@@ -1558,7 +1607,7 @@ impl<'a> Writer<'a> {
                         self.render_error = Some(format!(
                             "{}: invalid operation: {} (mismatched types {} and {})",
                             self.constant_position(s, x.pos()),
-                            s.file.expression(call),
+                            s.file.operand_text(call),
                             a.name(),
                             b.name()
                         ));

@@ -243,7 +243,25 @@ impl<'a> Ty<'a> {
                     let mut value = if let Some(t) = v.typ {
                         typed(self.rebind(pkg, v.file, t))
                     } else {
-                        let init = self.rebind(pkg, v.file, v.initializer?);
+                        let expr = v.initializer?;
+                        let mut init = self.rebind(pkg, v.file, expr);
+                        if v.token == Token::Const {
+                            init.iota = v.index;
+                            // Inherited expressions share syntax, but their values
+                            // and errors depend on the declaration's own iota.
+                            if expr.pos() < v.name.pos() {
+                                match self.e.is_constant(&init, Some(v.name.pos()), expr) {
+                                    Ok(true) => {}
+                                    Err(err) if err.unknown => {}
+                                    _ => return None,
+                                }
+                            } else if self
+                                .invalid
+                                .is_some_and(|set| set.contains(&std::ptr::from_ref(expr)))
+                            {
+                                return None;
+                            }
+                        }
                         init.values(seen)?
                             .into_iter()
                             .nth(v.result_index.unwrap_or(0))?
@@ -366,23 +384,8 @@ impl<'a> Ty<'a> {
                     }
                     Some("len" | "cap" | "copy") => typed(self.at(basic("int")?)),
                     Some(_) => return None,
-                    _ => {
-                        if ty.named().is_none_or(|(p, n)| p.type_spec(n).is_none())
-                            && !matches!(ty.x,Expr::Ident(n) if self.e.target.basic(&n.name).is_some())
-                            && !matches!(
-                                ty.x,
-                                Expr::ArrayType { .. }
-                                    | Expr::MapType { .. }
-                                    | Expr::Star { .. }
-                                    | Expr::ChanType { .. }
-                                    | Expr::InterfaceType { .. }
-                                    | Expr::FuncType(_)
-                            )
-                        {
-                            return None;
-                        }
-                        typed(ty)
-                    }
+                    _ if ty.is_type_operand() => typed(ty),
+                    _ => return None,
                 }
             }
             Expr::Unary {
@@ -420,7 +423,14 @@ impl<'a> Ty<'a> {
                 } else {
                     let a = self.at(x).single(seen)?;
                     let b = self.at(y).single(seen)?;
+                    // A constant shift of an integral untyped float or complex
+                    // number produces an untyped integer (go/types.shift).
                     if matches!(op, Token::Shl | Token::Shr)
+                        && matches!(a.untyped, Some("float" | "complex"))
+                        && !matches!(self.e.is_constant(self, None, self.x), Ok(false))
+                    {
+                        literal("int")?
+                    } else if matches!(op, Token::Shl | Token::Shr)
                         || a.untyped.is_none()
                         || b.untyped.is_some()
                             && a.untyped.and_then(rank) >= b.untyped.and_then(rank)

@@ -35,6 +35,7 @@ impl Context<'_> {
             && name != "Offsetof"
             && matches!(arg.unparen(), Expr::Binary { .. } | Expr::Unary { .. })
             && let Err(err) = self.e.is_constant(&self.ty(arg), self.inherited, arg)
+            && !err.unknown
         {
             self.errors.extend(err.diagnostic);
             return false;

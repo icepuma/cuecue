@@ -1266,6 +1266,9 @@ const GO125: &[&[(&str, bool)]] = &[
     include!("getgo/higher.rs"),
 ];
 
+#[path = "getgo/operands.rs"]
+mod operands;
+
 fn check_builtin_arguments(
     check: impl Fn(&str, bool) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
@@ -1363,6 +1366,7 @@ fn get_go_declarations() -> std::io::Result<()> {
             .args(["get", "go", "--outfile", "-", "."])
             .output()
     };
+    let comparisons = std::cell::Cell::new(0usize);
     let check = |decls: &str, valid: bool| -> std::io::Result<()> {
         fs::write(dir.join("p.go"), format!("package p\n{decls}\n"))?;
         let oracle = run("cue")?;
@@ -1373,13 +1377,10 @@ fn get_go_declarations() -> std::io::Result<()> {
             "{decls}: {}",
             String::from_utf8_lossy(&oracle.stderr)
         );
-        assert_eq!(
-            String::from_utf8_lossy(&rust.stderr),
-            String::from_utf8_lossy(&oracle.stderr),
-            "{decls}"
-        );
+        assert_eq!(rust.stderr, oracle.stderr, "{decls}");
         assert_eq!(rust.status.code(), oracle.status.code(), "{decls}");
         assert_eq!(rust.stdout, oracle.stdout, "{decls}");
+        comparisons.set(comparisons.get() + 1);
         Ok(())
     };
     for &cases in GO125 {
@@ -1388,7 +1389,21 @@ fn get_go_declarations() -> std::io::Result<()> {
         }
     }
     check_builtin_arguments(check)?;
+    operands::check_operand_diagnostics(check)?;
     check_generic_indices(check)?;
+    check_go_reference_limits(&dir, run)?;
+    check_go_versions(&dir, check)?;
+    eprintln!(
+        "get go: {} exact declaration comparisons",
+        comparisons.get()
+    );
+    fs::remove_dir_all(dir)
+}
+
+fn check_go_reference_limits(
+    dir: &std::path::Path,
+    run: impl Fn(&str) -> std::io::Result<std::process::Output>,
+) -> std::io::Result<()> {
     // go/types assigns defaults by iterating a map. A and B share one
     // inferred type, so either of the two assignments can fail first.
     let path = dir.join("p.go");
@@ -1455,8 +1470,7 @@ func G[X any](x X)X{return x};func F[A,B any](f func(A)B,g func(B)A,x A,y B)B{re
             assert_eq!(result.stderr, equivalent.stderr);
         }
     }
-    check_go_versions(&dir, check)?;
-    fs::remove_dir_all(dir)
+    Ok(())
 }
 
 fn check_go_versions(
@@ -1469,6 +1483,10 @@ fn check_go_versions(
             format!("module mod.test/app\n\ngo 1.{minor}\n"),
         )
     };
+    for minor in [25, 26] {
+        set_version(minor)?;
+        operands::check_new_operands(minor, &check)?;
+    }
     for (minor, cases) in [(27, PROMOTED_GO127), (26, NEW_GO126), (20, GO120)] {
         set_version(minor)?;
         for &(decls, valid) in cases {

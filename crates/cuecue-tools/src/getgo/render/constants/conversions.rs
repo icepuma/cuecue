@@ -94,7 +94,7 @@ impl<'a> Writer<'a> {
         ) {
             return Some(v);
         }
-        let source = s.file.expression(x);
+        let source = s.file.operand_text(x);
         let desc = if let Some(t) = from
             && let Some(base) = t.basic(self.e)
             && base != t.name()

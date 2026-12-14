@@ -3,7 +3,7 @@
 use super::{
     Checker, Expr, Extractor, FieldList, File, FuncType, Package, Spec, application, exported,
 };
-use crate::go::ast;
+use crate::go::{ast, token};
 use std::fmt::Write as _;
 
 fn declared_type<'a>(
@@ -196,7 +196,7 @@ impl<'a> Checker<'a, '_> {
                     t.pos(),
                     format!(
                         "invalid composite literal type {}",
-                        self.file.type_expression(t)
+                        self.file.operand_text(t)
                     ),
                 );
                 self.defer_operand_errors(root, before);
@@ -258,7 +258,7 @@ impl<'a> Checker<'a, '_> {
                 *rparen,
                 format!(
                     "invalid operation: not enough arguments for {} (expected 1, found 0)",
-                    self.file.expression(call)
+                    self.file.operand_text(call)
                 ),
             );
             return;
@@ -272,7 +272,7 @@ impl<'a> Checker<'a, '_> {
                 call.pos(),
                 format!(
                     "invalid operation: {} expects {min} or {} arguments; found {}",
-                    self.file.expression(call),
+                    self.file.operand_text(call),
                     min + 1,
                     args.len()
                 ),
@@ -412,7 +412,7 @@ impl<'a> Checker<'a, '_> {
             _ => {
                 self.error(
                     t.pos(),
-                    format!("{} is not a type", self.file.expression(t)),
+                    format!("{} is not a type", self.file.operand_text(t)),
                 );
                 self.value_or_type(t);
                 return None;
@@ -430,7 +430,7 @@ impl<'a> Checker<'a, '_> {
                     typ.pos(),
                     format!(
                         "invalid argument: cannot make {}: {reason}",
-                        self.file.type_expression(typ)
+                        self.file.operand_text(typ)
                     ),
                 );
                 None
@@ -469,8 +469,8 @@ impl<'a> Checker<'a, '_> {
                     base.pos(),
                     format!(
                         "invalid operation: {} ({} is not a generic type)",
-                        self.file.expression(base),
-                        self.file.expression(x)
+                        self.file.operand_text(base),
+                        self.file.operand_text(x)
                     ),
                 );
             }
@@ -487,7 +487,7 @@ impl<'a> Checker<'a, '_> {
                 base.pos(),
                 format!(
                     "cannot use generic type {} without instantiation",
-                    self.file.expression(base)
+                    self.file.operand_text(base)
                 ),
             );
             return;
@@ -504,7 +504,7 @@ impl<'a> Checker<'a, '_> {
                 expr.pos(),
                 format!(
                     "{} (type) is not an expression",
-                    self.file.type_expression(expr)
+                    self.file.operand_text(expr)
                 ),
             );
         }
@@ -512,46 +512,98 @@ impl<'a> Checker<'a, '_> {
 }
 
 impl File {
-    // go/types.WriteExpr keeps parentheses, groups field names and omits tags.
-    pub(in crate::getgo::check) fn type_expression(&self, x: &Expr) -> String {
-        let ty = |x: &Expr| self.type_expression(x);
-        match x {
-            Expr::Paren { x, .. } => format!("({})", ty(x)),
-            Expr::Star { x, .. } => format!("*{}", ty(x)),
-            Expr::ArrayType { len, elt, .. } => format!(
-                "[{}]{}",
-                len.as_deref()
-                    .map_or_else(String::new, |l| self.expression(l)),
-                ty(elt)
-            ),
-            Expr::MapType { key, value, .. } => format!("map[{}]{}", ty(key), ty(value)),
-            Expr::ChanType { dir, value, .. } => {
-                let prefix = match *dir {
-                    ast::SEND => "chan<-",
-                    ast::RECV => "<-chan",
-                    _ => "chan",
-                };
-                format!("{prefix} {}", ty(value))
+    // go/types.WriteExpr abbreviates composite and function literals.
+    pub(in crate::getgo) fn operand_text(&self, x: &Expr) -> String {
+        stacker::maybe_grow(256 * 1024, 4 * 1024 * 1024, || {
+            let text = |x: &Expr| self.operand_text(x);
+            let type_text =
+                |typ: Option<&Expr>| typ.map_or_else(|| "(ast: <nil>)".to_owned(), text);
+            let bound = |x: Option<&Expr>| x.map_or_else(String::new, text);
+            match x {
+                Expr::Call {
+                    fun,
+                    args,
+                    ellipsis,
+                    ..
+                } => {
+                    let args = args.iter().map(text).collect::<Vec<_>>().join(", ");
+                    let dots = if *ellipsis == token::NO_POS {
+                        ""
+                    } else {
+                        "..."
+                    };
+                    format!("{}({args}{dots})", text(fun))
+                }
+                Expr::Ident(n) => n.name.clone(),
+                Expr::BasicLit(l) => l.value.clone(),
+                Expr::CompositeLit { typ, elts, .. } => {
+                    let body = if elts.is_empty() { "" } else { "…" };
+                    let typ = type_text(typ.as_deref());
+                    format!("{typ}{{{body}}}")
+                }
+                Expr::FuncLit { typ, .. } => {
+                    format!("(func{} literal)", self.signature_expression(typ))
+                }
+                Expr::Paren { x, .. } => format!("({})", text(x)),
+                Expr::Selector { x, sel } => format!("{}.{}", text(x), sel.name),
+                Expr::TypeAssert { x, typ, .. } => {
+                    format!("{}.({})", text(x), type_text(typ.as_deref()))
+                }
+                Expr::Binary { x, op, y, .. } => format!("{} {} {}", text(x), op.as_str(), text(y)),
+                Expr::Unary { op, x, .. } => format!("{}{}", op.as_str(), text(x)),
+                Expr::Star { x, .. } => format!("*{}", text(x)),
+                Expr::Slice {
+                    x,
+                    low,
+                    high,
+                    max,
+                    slice3,
+                    ..
+                } => {
+                    let low = bound(low.as_deref());
+                    let high = bound(high.as_deref());
+                    let max = if *slice3 {
+                        format!(":{}", bound(max.as_deref()))
+                    } else {
+                        String::new()
+                    };
+                    format!("{}[{low}:{high}{max}]", text(x))
+                }
+                Expr::ArrayType { len, elt, .. } => {
+                    format!("[{}]{}", bound(len.as_deref()), text(elt))
+                }
+                Expr::MapType { key, value, .. } => format!("map[{}]{}", text(key), text(value)),
+                Expr::ChanType { dir, value, .. } => {
+                    let prefix = match *dir {
+                        ast::SEND => "chan<-",
+                        ast::RECV => "<-chan",
+                        _ => "chan",
+                    };
+                    format!("{prefix} {}", text(value))
+                }
+                Expr::StructType { fields, .. } => {
+                    format!("struct{{{}}}", self.field_expressions(fields, "; ", false))
+                }
+                Expr::InterfaceType { methods, .. } => format!(
+                    "interface{{{}}}",
+                    self.field_expressions(methods, "; ", true)
+                ),
+                Expr::FuncType(f) => format!("func{}", self.signature_expression(f)),
+                Expr::Ellipsis { elt, .. } => {
+                    format!("...{}", elt.as_deref().map_or_else(String::new, text))
+                }
+                Expr::Index { .. } | Expr::IndexList { .. } => {
+                    let (base, args) = application(x);
+                    format!(
+                        "{}[{}]",
+                        text(base),
+                        args.iter().map(text).collect::<Vec<_>>().join(", ")
+                    )
+                }
+                Expr::Bad { .. } => "(ast: *ast.BadExpr)".to_owned(),
+                Expr::KeyValue { .. } => "(ast: *ast.KeyValueExpr)".to_owned(),
             }
-            Expr::StructType { fields, .. } => {
-                format!("struct{{{}}}", self.field_expressions(fields, "; ", false))
-            }
-            Expr::InterfaceType { methods, .. } => format!(
-                "interface{{{}}}",
-                self.field_expressions(methods, "; ", true)
-            ),
-            Expr::FuncType(f) => format!("func{}", self.signature_expression(f)),
-            Expr::Ellipsis { elt: Some(x), .. } => format!("...{}", ty(x)),
-            Expr::Index { .. } | Expr::IndexList { .. } => {
-                let (base, args) = application(x);
-                format!(
-                    "{}[{}]",
-                    ty(base),
-                    args.iter().map(ty).collect::<Vec<_>>().join(", ")
-                )
-            }
-            _ => self.expression(x),
-        }
+        })
     }
 
     fn field_expressions(&self, list: &FieldList, separator: &str, interface: bool) -> String {
@@ -571,7 +623,7 @@ impl File {
                     if !s.is_empty() {
                         s.push(' ');
                     }
-                    s.push_str(&self.type_expression(typ));
+                    s.push_str(&self.operand_text(typ));
                 }
                 Some(s)
             })

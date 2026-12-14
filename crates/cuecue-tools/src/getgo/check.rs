@@ -7,7 +7,7 @@ mod types;
 pub(super) fn parameter_annotation(e: &Extractor<'_>, name: &str) -> Option<String> {
     initializers::predeclared(e, name).then(|| format!("{name}/* type parameter */"))
 }
-pub(super) use types::{Binding, Bindings, Ty, is_type, render_constraint};
+pub(super) use types::{Binding, Bindings, Ty, render_constraint};
 
 use super::{
     BTreeMap, BTreeSet, Decl, Expr, Extractor, FieldList, File, Package, Spec, ast, exported, token,
@@ -307,7 +307,7 @@ impl File {
             .iter()
             .find(|other| other.eq_ignore_ascii_case(name))
             .map_or_else(String::new, |other| format!(" (but have {other})"));
-        format!("undefined: {}{hint}", self.expression(x))
+        format!("undefined: {}{hint}", self.operand_text(x))
     }
 
     fn dot_imports<'a>(&self, e: &'a Extractor<'_>) -> Vec<&'a Package> {
@@ -317,75 +317,6 @@ impl File {
             .filter_map(|(_, _, path)| e.packages.get(path))
             .collect()
     }
-    // go/types.WriteExpr abbreviates composite and function literals.
-    pub(super) fn operand_text(&self, x: &Expr) -> String {
-        let text = |x: &Expr| self.operand_text(x);
-        match x {
-            Expr::Call {
-                fun,
-                args,
-                ellipsis,
-                ..
-            } => {
-                let args = args.iter().map(text).collect::<Vec<_>>().join(", ");
-                let dots = if *ellipsis == token::NO_POS {
-                    ""
-                } else {
-                    "..."
-                };
-                format!("{}({args}{dots})", text(fun))
-            }
-            Expr::StructType { .. } | Expr::InterfaceType { .. } | Expr::FuncType(_) => {
-                self.type_expression(x)
-            }
-            Expr::CompositeLit {
-                typ: Some(t), elts, ..
-            } => {
-                let body = if elts.is_empty() { "" } else { "…" };
-                format!("{}{{{body}}}", self.type_expression(t))
-            }
-            Expr::FuncLit { typ, .. } => format!(
-                "({} literal)",
-                self.expression(&Expr::FuncType(typ.clone()))
-            ),
-            Expr::Paren { x, .. } => format!("({})", text(x)),
-            Expr::Selector { x, sel } => format!("{}.{}", text(x), sel.name),
-            Expr::TypeAssert {
-                x, typ: Some(t), ..
-            } => format!("{}.({})", text(x), self.type_expression(t)),
-            Expr::Binary { x, op, y, .. } => format!("{} {} {}", text(x), op.as_str(), text(y)),
-            Expr::Unary { op, x, .. } => format!("{}{}", op.as_str(), text(x)),
-            Expr::Star { x, .. } => format!("*{}", text(x)),
-            Expr::Index { x, index, .. } => format!("{}[{}]", text(x), text(index)),
-            Expr::Slice {
-                x, low, high, max, ..
-            } => {
-                let low = low.as_deref().map_or_else(String::new, text);
-                let high = high.as_deref().map_or_else(String::new, text);
-                let max = max
-                    .as_deref()
-                    .map_or_else(String::new, |m| format!(":{}", text(m)));
-                format!("{}[{low}:{high}{max}]", text(x))
-            }
-            _ => self.expression(x),
-        }
-    }
-
-    pub(super) fn expression(&self, x: &Expr) -> String {
-        use crate::go::printer;
-        let bytes = printer::fprint(
-            printer::Config {
-                mode: printer::USE_SPACES,
-                tabwidth: 8,
-                indent: 0,
-            },
-            &self.positions,
-            &self.ast.comments,
-            printer::Node::Expr(x),
-        );
-        String::from_utf8_lossy(&bytes).into_owned()
-    }
-
     fn arity(
         &self,
         e: &Extractor<'_>,
@@ -441,7 +372,7 @@ impl File {
             errors.push(format!(
                 "{}: extra init expr {}",
                 self.positions.position(x.pos()),
-                self.expression(x)
+                self.operand_text(x)
             ));
         } else if n < r {
             let origin = self.positions.position(init.unwrap_or(spec).pos());
@@ -766,18 +697,11 @@ impl File {
                 let types = super::render::method_types(owner, results).join(", ");
                 errors.push(format!(
                     "{pos}: multiple-value {} (value of type ({types})) in single-value context",
-                    self.expression(value)
+                    self.operand_text(value)
                 ));
             }
         } else {
-            let name = if let Expr::FuncLit { typ, .. } = base {
-                format!(
-                    "({} literal)",
-                    self.expression(&Expr::FuncType(typ.clone()))
-                )
-            } else {
-                self.expression(fun)
-            };
+            let name = self.operand_text(fun);
             let suffix = if actual == 1 { "" } else { "s" };
             errors.push(mismatch(&format!("{name} returns {actual} value{suffix}")));
         }

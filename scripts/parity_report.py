@@ -40,6 +40,8 @@ def nextest_logs(path):
             name = {
                 "cuecue-conformance::corpus corpus": "conformance.log",
                 "cuecue-cli::export_corpus export_corpus": "export.log",
+                "cuecue-cli::export_corpus get_go_standard_library": "export.log",
+                "cuecue-cli::export_corpus get_go_declarations": "export.log",
                 "cuecue-cli::script scripts": "scripts.log",
             }.get(test)
         if name:
@@ -283,12 +285,23 @@ def schema():
     return ("<br>".join(sorted(sums)) if sums else NO_RESULT), rows
 
 
+def get_go():
+    log = read("export.log")
+    packages = re.search(r"get go: (\d+)/(\d+) standard packages match", log)
+    decls = re.search(r"get go: (\d+) exact declaration comparisons", log)
+    if not packages or not decls or packages[1] != packages[2]:
+        return NO_RESULT, []
+    return (f"{packages[1]}/{packages[2]} standard packages, "
+            f"{decls[1]} exact declaration comparisons"), []
+
+
 def main():
     suites = [
         ("Conformance corpus (embedding API)", conformance()),
         ("`cuecue export` on the corpus (CLI bytes)", export()),
         ("CLI scripts (`cmd/cue/cmd/testdata/script`)", scripts()),
         ("Schema ratchets", schema()),
+        ("`cuecue get go`", get_go()),
     ]
     print("# Parity with cue v0.18.0\n")
     if TEST_COUNT:

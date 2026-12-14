@@ -25,6 +25,7 @@ pub(super) struct Checks {
     pub(super) literal_types: super::BTreeMap<*const Expr, Vec<(*const Expr, String)>>,
     aliases: super::BTreeSet<*const Expr>,
     constants: super::BTreeSet<*const super::Ident>,
+    package_complete: bool,
     // A reference may be evaluated again while resolving a cycle.
     // Report argument errors after its missing callee on each visit.
     pub(super) argument_errors: super::BTreeMap<(*const Expr, Option<token::Pos>), Vec<String>>,
@@ -240,7 +241,7 @@ fn parameter_declarations(owner: &File, list: &FieldList) -> String {
             x.typ.as_ref().map(|t| owner.text(t)) == y.typ.as_ref().map(|t| owner.text(t))
         })
         .filter_map(|fields| {
-            let typ = owner.expression(fields.first()?.typ.as_ref()?);
+            let typ = owner.operand_text(fields.first()?.typ.as_ref()?);
             let names = fields
                 .iter()
                 .flat_map(|f| &f.names)
@@ -380,7 +381,10 @@ impl<'a> Checker<'a, '_> {
     }
 
     fn constant_dependency(&mut self, name: &str) {
-        if self.bounds.contains_key(name) || !self.names.contains_key(name) {
+        if self.checks.package_complete
+            || self.bounds.contains_key(name)
+            || !self.names.contains_key(name)
+        {
             return;
         }
         let Some(binding) = self.pkg.value_decl(name) else {
@@ -481,8 +485,12 @@ impl<'a> Checker<'a, '_> {
             self.inherited = (value.pos() < name.pos()).then(|| name.pos());
             let start = self.delayed.len();
             let before = self.errors.len();
+            let outer = self.in_argument;
+            self.in_argument |= tok == Token::Const;
             self.initializer(value);
-            if self.errors.len() == before && valid_type {
+            self.in_argument = outer;
+            let invalid = tok == Token::Const && self.defer_operand_errors(value, before);
+            if !invalid && self.errors.len() == before && valid_type {
                 if matches!(
                     value.unparen(),
                     Expr::Ident(_)
@@ -549,7 +557,7 @@ impl<'a> Checker<'a, '_> {
                     arg.pos(),
                     format!(
                         "receiver type parameter {} must be an identifier",
-                        self.file.expression(arg)
+                        self.file.operand_text(arg)
                     ),
                 );
             }
@@ -685,7 +693,7 @@ impl<'a> Checker<'a, '_> {
                     base.pos(),
                     format!(
                         "{} ({}) is not a type",
-                        self.file.expression(base),
+                        self.file.operand_text(base),
                         if matches!(base, Expr::Ident(_)) {
                             "built-in function"
                         } else {
@@ -717,14 +725,14 @@ impl<'a> Checker<'a, '_> {
                         {
                             self.error(
                                 sel.pos(),
-                                format!("{} is not a type", self.file.expression(base)),
+                                format!("{} is not a type", self.file.operand_text(base)),
                             );
                         } else if super::initializers::is_builtin(name) {
                             self.error(
                                 sel.pos(),
                                 format!(
                                     "invalid use of {} (built-in) in selector expression",
-                                    self.file.expression(x)
+                                    self.file.operand_text(x)
                                 ),
                             );
                         } else if name == "_" {
@@ -835,7 +843,7 @@ impl<'a> Checker<'a, '_> {
         let source = self.file.text(base);
         let Some((pkg, owner, list)) = params else {
             if !args.is_empty() {
-                let expr = self.file.expression(t);
+                let expr = self.file.operand_text(t);
                 self.error(
                     base.pos(),
                     format!("invalid operation: {expr} ({source} is not a generic type)"),
@@ -1002,6 +1010,30 @@ impl<'a> Checker<'a, '_> {
                 return false;
             }
             match expr {
+                Expr::BasicLit(lit)
+                    if matches!(lit.kind, Token::Int | Token::Float | Token::Imag) =>
+                {
+                    // go/types.basicLit limits the spelling before converting it.
+                    if lit.value.len() > 10_000 {
+                        self.error(
+                            expr.pos(),
+                            format!(
+                                "excessively long constant: {}... ({} chars)",
+                                &lit.value[..10],
+                                lit.value.len()
+                            ),
+                        );
+                        self.checks.invalid.insert(std::ptr::from_ref(expr));
+                    } else if lit.kind != Token::Int
+                        && crate::getgo::render::malformed_float(&lit.value)
+                    {
+                        self.error(expr.pos(), format!("malformed constant: {}", lit.value));
+                        self.checks.invalid.insert(std::ptr::from_ref(expr));
+                    } else if lit.kind == Token::Int && lit.value.len() > 512 / 4 {
+                        // Each digit contributes at most four bits.
+                        self.defer(constraints::Check::Expression(expr));
+                    }
+                }
                 // Reference resolution reports the invalid use of iota.
                 Expr::Ident(id)
                     if id.name == "iota"
@@ -1112,6 +1144,7 @@ impl<'a> Checker<'a, '_> {
                     // An invalid callee still requires name and type
                     // resolution in every argument (go/types.Checker.use).
                     if self.unresolved_root(fun).is_some() {
+                        self.defer_operand_errors(fun, before);
                         for arg in args {
                             let start = self.delayed.len();
                             let at = self.errors.len();

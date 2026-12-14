@@ -103,6 +103,7 @@ impl<'ctx> Context<'ctx> {
                 Expr::Binary { .. } | Expr::Unary { .. } | Expr::BasicLit(_)
             )
             && let Err(err) = self.e.is_constant(&self.ty(x), self.inherited, x)
+            && !err.unknown
         {
             return err.diagnostic.map_or(Ok(None), Err);
         }
@@ -216,7 +217,7 @@ impl<'a> Ty<'a> {
                     arg.x.pos(),
                     format!(
                         "cannot use generic function {} without instantiation",
-                        self.file.expression(arg.x)
+                        self.file.operand_text(arg.x)
                     ),
                 ));
             }
@@ -292,7 +293,7 @@ impl<'a> Ty<'a> {
                         format!(
                             "in call to {name}, type {} of {} does not match {tail}",
                             arg.diagnostic_type(),
-                            self.file.expression(arg.x)
+                            self.file.operand_text(arg.x)
                         ),
                     ));
                 }

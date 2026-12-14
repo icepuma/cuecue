@@ -111,7 +111,7 @@ impl super::Actual<'_> {
                 x.pos(),
                 format!(
                     "cannot use generic function {} without instantiation",
-                    file.expression(x)
+                    file.operand_text(x)
                 ),
             ));
         }
@@ -167,7 +167,7 @@ impl Context<'_> {
             if let Expr::Call { fun, .. } = x.unparen()
                 && self.file.unsafe_member(fun).is_some()
             {
-                let name = self.file.expression(fun);
+                let name = self.file.operand_text(fun);
                 return self.error(
                     x.pos(),
                     format!("assignment mismatch: {count} variables but {name} returns 1 value"),
@@ -205,7 +205,7 @@ impl Context<'_> {
             )
         {
             match self.e.is_constant(&site, self.inherited, x) {
-                Err(err) if err.unknown && err.diagnostic.is_none() => {}
+                Err(err) if err.unknown => {}
                 Ok(false) if constant => {
                     return self.error(x.pos(), format!("{} is not constant", arg.operand(&site)));
                 }

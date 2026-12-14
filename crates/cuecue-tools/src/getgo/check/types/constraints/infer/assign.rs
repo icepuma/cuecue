@@ -154,6 +154,16 @@ pub(super) fn check_value(
         let base = target.underlying();
         if let Expr::Ident(n) = base.x {
             let name = n.name.as_str();
+            // go/types.representableConst permits unknown constants for any
+            // basic target. The operator already reported the precision loss.
+            if matches!(name, "bool" | "string" | "unsafe.Pointer")
+                && call
+                    .e
+                    .is_constant(call, None, arg.x)
+                    .is_err_and(|e| e.unknown)
+            {
+                return Ok(Vec::new());
+            }
             if !u.interface() && name == kind && matches!(kind, "bool" | "string") {
                 return Ok(Vec::new());
             }

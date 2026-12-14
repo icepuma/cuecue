@@ -173,7 +173,9 @@ impl<'a> Writer<'a> {
         };
         if value.is_none() {
             let pos = self.constant_position(s, operand.pos());
-            let desc = self.e.layout_operand(s.pkg, s.file, operand, iota);
+            let mut ty = self.checked_type(s, operand);
+            ty.iota = iota;
+            let desc = ty.layout_operand(operand);
             self.render_error = Some(format!("{pos}: {desc} is too large"));
         }
         value
@@ -208,14 +210,15 @@ impl<'a> Measure<'_, 'a> {
     }
 
     fn checked_element(&self, o: &Operand<'a>) -> Option<Operand<'a>> {
-        let ty = crate::getgo::check::Ty::for_render(
+        let mut site = crate::getgo::check::Ty::for_render(
             self.writer.e,
             o.scope.pkg,
             o.scope.file,
             o.expr,
             &o.bounds,
-        )
-        .layout_element()?;
+        );
+        site.bindings.clone_from(&self.writer.bindings);
+        let ty = site.layout_element()?;
         Some(Operand {
             scope: Scope {
                 pkg: ty.pkg,
@@ -237,6 +240,7 @@ impl<'a> Measure<'_, 'a> {
             // Resolve arguments at the use site, then enter the declaration
             // with only its own parameters, just as for package types.
             return self.shape(&Operand {
+                bounds: Rc::default(),
                 params: Rc::new(o.type_bindings(type_params.as_ref(), self.seen)?),
                 ..o.typ(local.typ?)
             });
@@ -356,13 +360,7 @@ impl<'a> Measure<'_, 'a> {
                 Some("new") => {
                     let arg = args.first()?;
                     Kind::Pointer(Operand {
-                        is_type: crate::getgo::check::is_type(
-                            self.writer.e,
-                            s.pkg,
-                            s.file,
-                            &o.bounds,
-                            arg,
-                        ),
+                        is_type: self.writer.checked_type(s, arg).is_type_operand(),
                         ..o.at(arg)
                     })
                 }
@@ -487,22 +485,12 @@ impl<'a> Measure<'_, 'a> {
         if let Kind::Pointer(t) = shape.kind {
             shape = self.shape(&t)?;
         }
-        let source = || match x {
-            Expr::CompositeLit {
-                typ: Some(t), elts, ..
-            } => format!(
-                "{}{{{}}}",
-                s.file.expression(t),
-                if elts.is_empty() { "" } else { "…" }
-            ),
-            _ => s.file.expression(x),
-        };
         match shape.kind {
             Kind::Array(_, count) if self.mode(o) != Mode::CallOrReceive => return Some(count),
             Kind::Basic("string") | Kind::Untyped(Token::String) => {
                 let value = self.writer.evaluate(s, x, self.iota, self.seen);
                 if op == "cap" {
-                    let arg = source();
+                    let arg = s.file.operand_text(x);
                     let desc = match value {
                         Some((super::Constant::Str(b), typ)) => {
                             let text = crate::go::strconv::quote(std::str::from_utf8(&b).ok()?);
@@ -528,7 +516,7 @@ impl<'a> Measure<'_, 'a> {
         let pos = self.writer.constant_position(s, call.pos());
         self.writer.render_error = Some(format!(
             "{pos}: {op}({}) (value of type int) is not constant",
-            source()
+            s.file.operand_text(x)
         ));
         None
     }
@@ -764,7 +752,7 @@ impl<'a> Measure<'_, 'a> {
                 if offset_only && indirect {
                     let t = root?;
                     let base = crate::getgo::tags::expr_name(t.scope.file, t.expr, &mut |n| {
-                        t.scope.file.expression(n)
+                        t.scope.file.operand_text(n)
                     });
                     let pos = self.writer.constant_position(o.scope, o.expr.pos());
                     self.writer.render_error = Some(format!(

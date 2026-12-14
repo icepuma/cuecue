@@ -125,7 +125,8 @@ impl Actual<'_> {
             } else {
                 "overflows"
             };
-            let desc = assign::constant(&site.file.expression(self.x), &text, Some(kind), &self.ty);
+            let desc =
+                assign::constant(&site.file.operand_text(self.x), &text, Some(kind), &self.ty);
             return Some((pos, format!("{desc} {reason} {target}")));
         }
         Some((
