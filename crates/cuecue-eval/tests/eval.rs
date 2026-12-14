@@ -1777,3 +1777,26 @@ fn field_reads_track_the_limits_used_during_evaluation() {
         }
     }
 }
+
+#[test]
+fn partial_field_lookup_keeps_the_error_origin_after_import() {
+    for (input, visible) in [
+        ("a: {v:1} & z.missing, z: {}", true),
+        ("a: {v:1} & {}.missing", false),
+    ] {
+        let (mut src, root) = compile(input).unwrap();
+        let a = src.lookup_path(root, &["a"]).unwrap();
+        let a = src.resolved(a);
+        // Place unrelated nodes at the original IDs in the destination.
+        let (mut dst, other) = compile("unrelated: [1,2,3,4,5]").unwrap();
+        dst.finalize(other);
+        let copied = dst.import_values(&src, &[a], 1).roots[0];
+        for (rt, value) in [(&mut src, a), (&mut dst, copied)] {
+            let field = rt.lookup_path(value, &["v"]);
+            assert_eq!(field.is_some(), visible, "{input}");
+            if let Some(v) = field {
+                assert_eq!(rt.export_json(v).unwrap(), "1");
+            }
+        }
+    }
+}

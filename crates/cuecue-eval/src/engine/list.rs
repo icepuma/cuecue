@@ -68,7 +68,7 @@ impl Engine {
                             env,
                             close,
                         };
-                        if b.is_incomplete() && !items.is_empty() {
+                        if b.is_incomplete() {
                             self.defer(
                                 ctx,
                                 Pending::List {

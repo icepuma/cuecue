@@ -64,6 +64,8 @@ pub struct Bottom {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Deferred {
+    /// Vertex whose missing field caused the error (Go's Bottom.Node).
+    pub lookup_node: Option<crate::store::VertexId>,
     /// A read of an active disjunction stays cyclic until that choice finishes.
     pub disjunction: Option<crate::store::VertexId>,
     /// The path in a function result, relative to the call site.
@@ -127,6 +129,13 @@ impl Bottom {
 
     pub(crate) fn deferred(&mut self) -> &mut Deferred {
         self.deferred.get_or_insert_default()
+    }
+
+    /// Combining diagnostics creates a new Go Bottom without its Node.
+    pub(crate) fn clear_lookup_node(&mut self) {
+        if let Some(d) = &mut self.deferred {
+            d.lookup_node = None;
+        }
     }
 
     pub(crate) fn take_relative(&mut self) -> Option<Vec<Label>> {
@@ -203,6 +212,7 @@ impl Bottom {
     #[must_use]
     pub fn listed(&self) -> Bottom {
         let mut b = self.clone();
+        b.clear_lookup_node();
         let n = std::mem::take(&mut b.wrap) as usize;
         if n > 0 {
             b.msg.truncate(n);
@@ -297,6 +307,7 @@ pub(crate) fn combine(a: Arc<Bottom>, b: Arc<Bottom>) -> Arc<Bottom> {
     }
     let mut c = (*a).clone();
     c.child_error = false;
+    c.clear_lookup_node();
     c.close_check |= b.close_check;
     c.children.push(b);
     c.arc()

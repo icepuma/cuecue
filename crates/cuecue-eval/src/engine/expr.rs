@@ -356,7 +356,14 @@ impl Engine {
                     v => v,
                 },
                 Ok(None) => Value::Top,
-                Err(b) => Value::Bottom(b),
+                Err(mut b) => {
+                    // forSource adds the resolver's bottom a second time.
+                    // CombineErrors keeps its diagnostics but drops Node.
+                    if mode == ReadMode::ForSource && b.deferred.is_some() {
+                        Arc::make_mut(&mut b).clear_lookup_node();
+                    }
+                    Value::Bottom(b)
+                }
             },
             Ir::Interpolation { .. } => self.interpolate(e, env, None),
             Ir::Unary { op, x } => {
@@ -1071,15 +1078,24 @@ impl Engine {
                 self.store.vm(reader).extra().scalar_waits.push(w);
             }
         }
-        if mode == ReadMode::ForSource {
-            self.process_ref(w, Some(mode));
-            if let Some(value) = self.fields_known_source(self.store.deref(w)) {
+        if matches!(
+            mode,
+            ReadMode::ForSource | ReadMode::Concrete | ReadMode::Scalar
+        ) {
+            // Go's unifyNode (for sources) and evalStateCI (operands)
+            // both keep the expression as the active diagnostic source.
+            let outer = self.operand_source.replace((self.store.deref(w), pos));
+            if mode == ReadMode::ForSource {
+                self.process_ref(w, Some(mode));
+            } else {
+                self.expand_to(w, Some(mode));
+            }
+            self.operand_source = outer;
+            if mode == ReadMode::ForSource
+                && let Some(value) = self.fields_known_source(self.store.deref(w))
+            {
                 return value;
             }
-        } else if matches!(mode, ReadMode::Concrete | ReadMode::Scalar) {
-            let outer = self.operand_source.replace((self.store.deref(w), pos));
-            self.expand_to(w, Some(mode));
-            self.operand_source = outer;
         } else {
             self.expand_to(w, Some(mode));
         }

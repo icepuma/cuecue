@@ -618,13 +618,15 @@ impl Engine {
         // (Go's `LetReference` cache vertex) only as far as a lookup needs (`processRef`):
         // its errors stay with its tasks (`nodeContext.errs`) until it is finalized or has
         // disjunctions, so a lookup reads its fields so far.
-        // A temporary operand also exposes its partial fields before
-        // completion, even when a required input is still missing.
+        // A pending task's incomplete error is not yet the vertex
+        // value. Vertex.lookup still propagates a lookup failure from
+        // another root, including the root of an inline expression.
         let task_errs_pending = !px.is_disjunction
             && ((self.let_vertices.contains(&p) && px.status != Status::Final)
-                || (px.in_temp
-                    && px.status < Status::Finalizing
-                    && px.err.as_ref().is_some_and(|e| e.is_incomplete())));
+                || (px.status < Status::Finalizing
+                    && px.err.as_ref().is_some_and(|e| {
+                        e.code == ErrCode::Incomplete || px.in_temp && e.is_incomplete()
+                    })));
         // The error of comprehensions blocked when it was expanded becomes the value only
         // when it is finalized (Go's `nodeContext.errs`).
         let blocked = px.status != Status::Final
@@ -638,9 +640,14 @@ impl Engine {
             && px.comps().is_some_and(|x| {
                 !x.blocked.is_empty() && x.blocked.iter().all(|(_, _, ls)| !ls.contains(&label))
             });
-        // During completeAllArcs a struct can still read its declared fields.
         let scheduled = self.store.arc(p, label);
         let arc = scheduled.filter(|&a| self.store.v(a).arc_type != ArcType::NotPresent);
+        if arc.is_some()
+            && let Some(error) = self.foreign_lookup_error(p)
+        {
+            return Err(error);
+        }
+        // During completeAllArcs a struct can still read its declared fields.
         if let Some(e) = &px.err
             && !(px.status == Status::Finalizing && px.is_struct && arc.is_some())
             && !task_errs_pending
@@ -739,6 +746,29 @@ impl Engine {
         }
     }
 
+    fn lookup_root(&self, mut v: VertexId) -> VertexId {
+        // Go's newInlineVertex has no parent. Here the link remains for
+        // cycle detection and is not part of the diagnostic's path.
+        while let Some(parent) = self.store.v(v).parent {
+            let node = self.store.v(v);
+            if node.extra.as_ref().is_some_and(|x| x.temp_of.is_some()) {
+                break;
+            }
+            v = parent;
+        }
+        v
+    }
+
+    fn foreign_lookup_error(&self, v: VertexId) -> Option<std::sync::Arc<Bottom>> {
+        let x = self.store.v(v);
+        let error = x.err.as_ref()?;
+        if x.status >= Status::Finalizing || error.code != ErrCode::Incomplete {
+            return None;
+        }
+        let source = error.deferred.as_ref()?.lookup_node?;
+        (self.lookup_root(source) != self.lookup_root(v)).then(|| error.clone())
+    }
+
     fn missing_arc(
         &mut self,
         p: VertexId,
@@ -748,8 +778,18 @@ impl Engine {
         unrelated: bool,
     ) -> EvalResult<VertexId> {
         // Go's reportFieldIndexError: an index into a value that can never be a list.
+        let x = self.store.v(p);
+        let partial = x.status < Status::Finalizing
+            && x.err
+                .as_ref()
+                .is_some_and(|b| b.code == ErrCode::Incomplete);
+        let kind = x.kind;
         if let Some(i) = label.as_index() {
-            let k = self.kind_of(&Value::Vertex(p));
+            let k = if partial {
+                kind
+            } else {
+                self.kind_of(&Value::Vertex(p))
+            };
             if !k.is_bottom() && !k.overlaps(Kind::LIST) {
                 return Err(Bottom::eval(format!(
                     "invalid index {i} (found {}, want list)",
@@ -771,7 +811,9 @@ impl Engine {
         // as the field may still be added, unless the value can never accept it.
         // An error from a suspended comprehension belongs to the task.
         // It cannot determine the error code of an unrelated lookup.
-        let code = if !unrelated && let Some(e) = &self.store.v(p).err {
+        let code = if partial && label.is_regular() && !kind.overlaps(Kind::STRUCT) {
+            ErrCode::Eval
+        } else if !unrelated && let Some(e) = &self.store.v(p).err {
             e.code
         } else if self.accepts(p, label) {
             ErrCode::Incomplete
@@ -784,7 +826,14 @@ impl Engine {
         {
             err.deferred().suggestion = Some(candidate.selector(&self.int));
         }
-        Err(err.at(pos).at_all(&decls).primary().arc())
+        if code == ErrCode::Incomplete {
+            err.deferred().lookup_node = Some(p);
+        }
+        let err = err.at(pos).at_all(&decls).primary().arc();
+        if let Some(other) = self.foreign_lookup_error(p) {
+            return Err(crate::error::combine(err, other));
+        }
+        Err(err)
     }
 
     /// Only suggest a public field that can be selected and has no competing match.

@@ -600,3 +600,52 @@ fn diagnostic_reads_distinguish_reserved_fields_and_pending_values() -> io::Resu
     }
     Ok(())
 }
+
+#[test]
+fn selectors_read_the_list_prefix_before_a_blocked_comprehension_is_final() -> io::Result<()> {
+    for source in [
+        "out: _b[0]\n_b: [1, for x in _a.v {x}]\n_a: {}",
+        "out: _b[1]\n_b: [1, 2, for x in _a.v {x}]\n_a: {v:[3]} | {v:[4]}",
+        "out: _b[0]\n_b: [for x in _a.v {x}]\n_a: {}",
+        "out: _b[1]\n_b: [1, if _a.v {2}, 3]\n_a: {}",
+        "out: *_b[0] | 7\n_b: [1, for x in _a.v {x}]\n_a: {}",
+        "@experiment(try)\nout: _b[0]\n_b: [1, for x in _a.v {x} otherwise {7}]\n_a: {}",
+        "@experiment(try)\nout: _b[1]\n_b: [1, for x in _a.v {x} otherwise {7}]\n_a: {v:[]}",
+        "@experiment(try)\nout: _b[1]\n_b: [1, if _a.v {2} else {7}]\n_a: {v:false}",
+        "_b: [1, for x in _a.v {x}]\n_a: {}\nout: _b[0]",
+        "out: _b[0]\n_b: [1, for x in _a.v {x}]\n_a: {v: int}",
+        "out: _b[1]\n_b: [1, for x in _a.v {x}]\n_a: {v:[2]}",
+        "out: len(_b)\n_b: [1, for x in _a.v {x}]\n_a: {}",
+    ] {
+        for args in [&["export", "-"], &["eval", "-"], &["def", "-"]] {
+            compare(source, args)?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn forward_lookups_use_the_partial_fields_of_a_failed_choice() -> io::Result<()> {
+    for source in [
+        "out: [for x in _a.v {x}]\n_a: {if _e {v:[1]}} | {v:1&2}\n_e: bool",
+        "_a: {if _e {v:[1]}} | {v:1&2}\n_e: bool\nout: [for x in _a.v {x}]",
+        "out: [for x in _a {x}]\n_a: {v:1&2} | {v:2&3}",
+        "out: _a.v\n_a: {v:1&2} | {v:2&3}",
+        "out: _a.v\n_a: ({x:1}|{x:2}) & {v:1,z:{}.missing}",
+        "out: _a.v\n_a: ({v:1}|{v:2}) & {}.missing",
+        "out: _a[0]\n_a: ({x:1}|{x:2}) & {v:1,z:{}.missing}",
+        "out: _a[0]\n_a: {x:{}.missing}|{y:1&2}",
+        "out: _a.v\n_a: {}.missing",
+        "out: _a.v\n_a: _z.n\n_z: {}",
+        "out: _a.v\n_a: {v:1} & _z.n\n_z: {}",
+        "out: _a.v\n_a: {v:1} & {}.missing",
+        "out: _a[0]\n_a: [1, if {}.missing {2}]",
+        "out: _a[0]\n_a: [1, for x in {}.missing {x}]",
+        "_a: {}.missing\nout: _a.v",
+    ] {
+        for args in [&["export", "-"], &["eval", "-"], &["def", "-"]] {
+            compare(source, args)?;
+        }
+    }
+    Ok(())
+}

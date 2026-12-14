@@ -1079,6 +1079,7 @@ impl Engine {
             // message. The failed alternative owns any closedness check.
             b.code = code;
             b.close_check = false;
+            b.clear_lookup_node();
             return b.at_all(&extra).arc();
         }
         let mut b = Bottom::new(

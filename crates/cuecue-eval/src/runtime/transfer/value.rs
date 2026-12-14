@@ -100,6 +100,7 @@ impl Transfer<'_> {
         }
         if let Some(d) = &mut b.deferred {
             d.disjunction = d.disjunction.map(|id| self.vertex(id));
+            d.lookup_node = d.lookup_node.map(|id| self.vertex(id));
             for label in d.relative.iter_mut().flatten() {
                 *label = self.label(*label);
             }

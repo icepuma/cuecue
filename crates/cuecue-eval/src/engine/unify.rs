@@ -1162,7 +1162,11 @@ impl Engine {
             if failed && b.code == ErrCode::Cycle && !b.is_unplaced_cycle() {
                 self.store.vm(ctx.v).extra().failed_cycle = true;
             }
-            let comp = matches!(p, Pending::Comp { .. }) && b.is_incomplete();
+            // processListLit and struct comprehensions both leave their
+            // error on the task until finalization. A lookup can still
+            // read the elements inserted before the blocked clause.
+            let comp =
+                matches!(p, Pending::Comp { .. } | Pending::List { .. }) && b.is_incomplete();
             if let Pending::List { literal, prefix } = p {
                 let ConjExpr::Expr(e) = literal.expr else {
                     unreachable!("list literal")
