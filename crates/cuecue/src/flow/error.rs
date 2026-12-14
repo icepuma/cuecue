@@ -406,7 +406,7 @@ impl Context {
             .fields(v.vertex(self.id))
             .into_iter()
             .filter(|f| f.label.as_index().is_some())
-            .map(|f| self.id.value(f.value))
+            .map(|f| self.child(v, f.value))
             .collect()
     }
 
