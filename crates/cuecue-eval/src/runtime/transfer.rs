@@ -14,7 +14,7 @@ use crate::store::{CloseCtx, DefId, EnvId, GroupId, RefId, VertexId};
 use std::collections::HashMap;
 
 /// The imported roots and the source metadata that the host must retain.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct Imported {
     pub roots: Vec<VertexId>,
     /// Original file numbers in destination order, starting at `first_file`.
@@ -35,6 +35,7 @@ pub(crate) struct Transfer<'a> {
     lets: FxMap<LetId, LetId>,
     pub(crate) vertices: FxMap<VertexId, VertexId>,
     envs: FxMap<EnvId, EnvId>,
+    error_env: Option<EnvId>,
     refs: FxMap<RefId, RefId>,
     pub(crate) groups: FxMap<GroupId, GroupId>,
     defs: FxMap<u32, u32>,
@@ -48,6 +49,8 @@ pub(crate) struct Transfer<'a> {
 
 impl Runtime {
     /// Import roots together so that shared subgraphs retain their identity.
+    /// If the destination stops, all roots share one error vertex. The
+    /// destination stays stopped. Use [`Self::fresh`] for the next job.
     ///
     /// # Panics
     /// If a root is invalid or the destination runs out of arena indices.
@@ -57,6 +60,9 @@ impl Runtime {
         roots: &[VertexId],
         first_file: u32,
     ) -> Imported {
+        if roots.is_empty() {
+            return Imported::default();
+        }
         let mut t = Transfer {
             src: &source.eng,
             dst: &mut self.eng,
@@ -69,6 +75,7 @@ impl Runtime {
             lets: FxMap::default(),
             vertices: FxMap::default(),
             envs: FxMap::default(),
+            error_env: None,
             refs: FxMap::default(),
             groups: FxMap::default(),
             defs: FxMap::default(),
@@ -79,15 +86,29 @@ impl Runtime {
             builtin_pkgs: FxMap::default(),
             let_bindings: FxMap::default(),
         };
-        t.index_lets();
-        let roots = roots.iter().map(|&v| t.vertex(v)).collect();
+        if t.stopped().is_none() {
+            t.index_lets();
+        }
+        let mut roots: Vec<_> = roots.iter().map(|&v| t.vertex(v)).collect();
         // Package roots may be reached through a parent link without an import expression.
         for (i, p) in source.eng.pkgs.iter().enumerate() {
+            if t.stopped().is_some() {
+                break;
+            }
             if p.root.is_some_and(|r| t.vertices.contains_key(&r)) {
                 t.package(PkgId(i.try_into().expect("too many packages")));
             }
         }
-        t.group_indexes();
+        if let Some(error) = t.stopped() {
+            // A nested dependency can fail after other roots have been copied.
+            // Never expose an incomplete graph, including via a package root.
+            roots.fill(error);
+            for (_, id) in t.packages.drain() {
+                t.dst.pkgs[id.0 as usize].root = None;
+            }
+        } else {
+            t.group_indexes();
+        }
         Imported {
             roots,
             files: t.files,

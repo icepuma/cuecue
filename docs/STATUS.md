@@ -728,6 +728,16 @@ The same four Go timeouts from the run at `179d608a` remain failures.
 
 ### Remaining work
 
+- [x] Keep source locations when a host callback freezes an argument.
+      Check both inputs to a conflict after another context imports the value.
+- [x] Stop batch imports on cancellation, vertex limits or arena limits.
+      Preserve old handles and report a single error for the failed batch.
+      Protect recursive equality and subsumption checks on deep inputs.
+- [x] Respect zero parse cache capacity and refresh imported package metadata
+      after module, excluded file or directory changes.
+- [x] Check single and multiple return values as Go call arguments and
+      retain argument count errors when individual operands are invalid.
+
 - [x] Check list addition, range operations, and diagnostic formatting for
       `and` and `or`. Keep source positions and the original operands.
 - [x] Check imported operands, private members, named return values and

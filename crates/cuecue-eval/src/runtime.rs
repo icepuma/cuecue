@@ -811,6 +811,33 @@ impl Runtime {
         self.select(w, crate::Selector::Optional(label))
     }
 
+    /// Source records attached by the host, including during builtin calls.
+    pub fn host_sources<T: 'static>(&self) -> Option<&T> {
+        self.eng.host_sources.as_ref()?.downcast_ref()
+    }
+
+    /// Access the host's source table. Cloned runtimes share it until a write.
+    ///
+    /// # Panics
+    /// If the host changes the source table type in an existing runtime.
+    pub fn host_sources_mut<T: Default + Clone + Send + Sync + 'static>(&mut self) -> &mut T {
+        let table = self
+            .eng
+            .host_sources
+            .get_or_insert_with(|| Arc::new(T::default()));
+        if Arc::get_mut(table).is_none() {
+            *table = Arc::new(
+                table
+                    .downcast_ref::<T>()
+                    .expect("source table type")
+                    .clone(),
+            );
+        }
+        Arc::get_mut(table)
+            .and_then(|s| s.downcast_mut())
+            .expect("source table type")
+    }
+
     /// Register the name used to order source positions in diagnostics.
     pub fn set_file_name(&mut self, file: u32, name: String) {
         self.eng.file_names.insert(file, name);

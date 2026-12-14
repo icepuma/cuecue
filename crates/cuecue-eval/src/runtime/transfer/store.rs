@@ -9,28 +9,73 @@ use crate::store::{
 };
 
 impl Transfer<'_> {
+    /// Check before descent and after growing either arena. A stop during
+    /// transfer is permanent because some edges may already be incomplete.
+    pub(super) fn stopped(&mut self) -> Option<VertexId> {
+        if let Some(error) = self.dst.import_error {
+            return Some(error);
+        }
+        let reason = self.dst.stop_reason()?;
+        Some(self.stop_import(reason))
+    }
+
+    fn stop_import(&mut self, reason: &'static str) -> VertexId {
+        let err = self.dst.stop(reason);
+        let v = self
+            .dst
+            .store
+            .new_vertex(crate::label::Label::index(0), None);
+        let node = self.dst.store.vm(v);
+        node.kind = crate::Kind::BOTTOM;
+        node.status = crate::store::Status::Final;
+        node.arc_type = crate::ir::ArcType::Member;
+        node.err = Some(err);
+        self.dst.import_error = Some(v);
+        v
+    }
+
     pub(crate) fn vertex(&mut self, id: VertexId) -> VertexId {
+        if let Some(error) = self.stopped() {
+            return error;
+        }
         if let Some(&v) = self.vertices.get(&id) {
             return v;
         }
-        if self.src.store.zero == Some(id) {
+        let zero = self.src.store.zero == Some(id);
+        if zero && let Some(v) = self.dst.store.zero {
+            return v;
+        }
+        if self.dst.store.vertices.len() >= self.dst.limits.max_vertices {
+            return self.stop_import(crate::engine::VERTEX_LIMIT);
+        }
+        if zero {
             return self.dst.store.zero_value();
         }
         grow_stack(|| self.copy_vertex(id))
     }
 
     fn copy_vertex(&mut self, id: VertexId) -> VertexId {
+        let label = self.label(self.src.store.v(id).label);
+        let v = self.dst.store.new_vertex(label, None);
+        if let Some(error) = self.stopped() {
+            return error;
+        }
         let mut x = self.src.store.v(id).clone();
-        x.label = self.label(x.label);
-        let v = self.dst.store.new_vertex(x.label, None);
+        x.label = label;
         self.vertices.insert(id, v);
         x.parent = x.parent.map(|p| self.vertex(p));
         for c in &mut x.conjuncts {
+            if let Some(error) = self.stopped() {
+                return error;
+            }
             self.conjunct(c);
         }
         let indexed = x.arcs.len() > INDEX_THRESHOLD;
         for arc in &mut x.arcs {
             *arc = self.vertex(*arc);
+            if let Some(error) = self.dst.import_error {
+                return error;
+            }
             if indexed {
                 let label = self.dst.store.v(*arc).label;
                 self.dst.store.arc_index.insert((v, label), *arc);
@@ -74,12 +119,25 @@ impl Transfer<'_> {
     }
 
     pub(crate) fn env(&mut self, id: EnvId) -> EnvId {
+        if let Some(error) = self.stopped() {
+            return *self
+                .error_env
+                .get_or_insert_with(|| self.dst.new_env(None, error));
+        }
         if let Some(&env) = self.envs.get(&id) {
             return env;
         }
         grow_stack(|| {
             let mut env = *self.src.store.env(id);
             let dst = self.dst.store.new_env(env);
+            if let Some(error) = self.stopped() {
+                env.up = None;
+                env.vertex = error;
+                env.label = None;
+                self.dst.store.envs[dst.0 as usize] = env;
+                self.error_env = Some(dst);
+                return dst;
+            }
             self.envs.insert(id, dst);
             env.up = env.up.map(|up| self.env(up));
             env.vertex = self.vertex(env.vertex);

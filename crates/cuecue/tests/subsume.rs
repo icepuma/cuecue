@@ -463,3 +463,23 @@ fn function_values_results_and_builtins() {
         check_functions(src, expected);
     }
 }
+
+#[test]
+fn deep_comparisons_reach_the_leaf_on_a_small_stack() {
+    std::thread::Builder::new()
+        .stack_size(2 * 1024 * 1024)
+        .spawn(|| {
+            let mut ctx = Context::new();
+            let nested = |leaf| format!("{}{}{}", "{a:".repeat(2000), leaf, "}".repeat(2000));
+            let a = ctx.compile_str("a.cue", &nested(1)).expect("left");
+            let b = ctx.compile_str("b.cue", &nested(1)).expect("equal");
+            let c = ctx.compile_str("c.cue", &nested(2)).expect("different");
+            assert!(ctx.equals(a, b));
+            assert!(ctx.subsumes(a, b));
+            assert!(!ctx.equals(a, c));
+            assert!(!ctx.subsumes(a, c));
+        })
+        .expect("comparison thread")
+        .join()
+        .expect("comparison");
+}

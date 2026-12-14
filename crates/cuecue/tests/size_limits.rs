@@ -109,3 +109,148 @@ fn fresh_context_keeps_limits_and_clears_the_stop() -> Result<(), Error> {
     );
     Ok(())
 }
+
+#[test]
+fn cached_and_frozen_values_obey_vertex_limits() -> Result<(), Error> {
+    let mut source = Context::new();
+    let value = source.compile_str("input.cue", "a: {b: 1}")?;
+    assert_eq!(source.export_json(value)?, r#"{"a":{"b":1}}"#);
+    let frozen = source.freeze(value);
+    source.set_limits(cuecue::Limits {
+        max_vertices: 1,
+        ..Default::default()
+    });
+    let reason = "evaluation vertex budget exhausted";
+    let err = source.export_json(value).expect_err("cached value");
+    assert!(err.to_string().contains(reason), "{err}");
+
+    let mut worker = source.fresh();
+    let imported = frozen.thaw(&mut worker);
+    assert_eq!(worker.stop_reason(), Some(reason));
+    assert_eq!(worker.kind(imported), cuecue::Kind::BOTTOM);
+    let err = worker.export_json(imported).expect_err("frozen value");
+    assert!(err.to_string().contains(reason), "{err}");
+    Ok(())
+}
+
+#[test]
+fn nested_import_failure_rejects_the_batch_and_preserves_old_handles() -> Result<(), Error> {
+    let mut source = Context::new();
+    let small = source.compile_str("small.cue", "a: 1")?;
+    let large = source.compile_str("large.cue", &format!("list: [{}]", "1,".repeat(128)))?;
+    source.export_json(small)?;
+    source.export_json(large)?;
+
+    let mut worker = Context::new();
+    let old = worker.compile_str("old.cue", "old: 42")?;
+    assert_eq!(worker.kind(old), cuecue::Kind::STRUCT);
+    worker.set_limits(cuecue::Limits {
+        max_vertices: 32,
+        ..Default::default()
+    });
+    let imported = worker.import_values(&source, &[small, large]);
+    assert_eq!(imported.len(), 2);
+    for value in imported {
+        assert_eq!(worker.kind(value), cuecue::Kind::BOTTOM);
+    }
+    assert_eq!(worker.kind(old), cuecue::Kind::STRUCT);
+    assert!(worker.arena_bytes() < source.arena_bytes());
+    let bytes = worker.arena_bytes();
+    for _ in 0..128 {
+        let value = worker.import_value(&source, small);
+        assert_eq!(worker.kind(value), cuecue::Kind::BOTTOM);
+    }
+    assert_eq!(worker.arena_bytes(), bytes);
+    Ok(())
+}
+
+#[test]
+fn importing_the_same_zero_value_twice_needs_only_one_vertex() {
+    let mut source = Context::new();
+    let zero = source.unify(&[]);
+    let mut worker = Context::new();
+    worker.set_limits(cuecue::Limits {
+        max_vertices: 1,
+        ..Default::default()
+    });
+    for _ in 0..2 {
+        let imported = worker.import_value(&source, zero);
+        assert!(!worker.exists(imported));
+        assert_eq!(worker.stop_reason(), None);
+    }
+    let mut empty = worker.fresh();
+    empty.set_limits(cuecue::Limits {
+        max_vertices: 0,
+        ..Default::default()
+    });
+    let failed = empty.import_value(&source, zero);
+    assert!(empty.exists(failed));
+    assert_eq!(
+        empty.stop_reason(),
+        Some("evaluation vertex budget exhausted")
+    );
+}
+
+#[test]
+fn cancelled_imports_keep_the_first_error_and_existing_packages() -> Result<(), Error> {
+    let mut source = Context::new();
+    let value = source.compile_str("input.cue", "package data\na: 1")?;
+    let frozen = source.freeze(value);
+    let mut worker = Context::new();
+    let old = worker.import_value(&source, value);
+    assert_eq!(
+        worker.build_instance(old).expect("old package").package,
+        "data"
+    );
+    worker.cancel_token().cancel();
+    let failed = frozen.thaw(&mut worker);
+    assert_eq!(worker.kind(failed), cuecue::Kind::BOTTOM);
+    assert!(worker.build_instance(failed).is_none());
+    assert_eq!(
+        worker.build_instance(old).expect("old package").package,
+        "data"
+    );
+    worker.set_size_limits(SizeLimits {
+        max_arena_bytes: 0,
+        ..Default::default()
+    });
+    let again = worker.import_value(&source, value);
+    assert_eq!(worker.stop_reason(), Some("evaluation cancelled"));
+    let err = worker.export_json(again).expect_err("cancelled");
+    assert!(err.to_string().contains("evaluation cancelled"), "{err}");
+    Ok(())
+}
+
+#[test]
+fn arena_growth_stops_imports_and_rejects_retries() -> Result<(), Error> {
+    let mut source = Context::new();
+    let package = source.compile_str(
+        "input.cue",
+        "package data\nimport \"strings\"\nx: strings.ToUpper(\"a\")",
+    )?;
+    source.export_json(package)?;
+    let mut worker = Context::new();
+    // Reserve vertex slots without reserving any environments. The package
+    // needs both arenas, so copying it must cross this exact byte limit.
+    worker.unify(&[]);
+    let bytes = worker.arena_bytes();
+    worker.set_size_limits(SizeLimits {
+        max_arena_bytes: bytes,
+        ..Default::default()
+    });
+    assert_eq!(worker.stop_reason(), None);
+    let imported = worker.import_value(&source, package);
+    assert!(worker.arena_bytes() > bytes);
+    assert_eq!(worker.kind(imported), cuecue::Kind::BOTTOM);
+    assert!(worker.build_instance(imported).is_none());
+    let reason = "evaluation arena byte limit exceeded";
+    assert_eq!(worker.stop_reason(), Some(reason));
+    worker.set_size_limits(SizeLimits::default());
+    let again = worker.import_value(&source, package);
+    assert_eq!(worker.kind(again), cuecue::Kind::BOTTOM);
+    assert_eq!(worker.stop_reason(), Some(reason));
+    let mut fresh = worker.fresh();
+    let good = fresh.import_value(&source, package);
+    assert_eq!(fresh.export_json(good)?, r#"{"x":"A"}"#);
+    Ok(())
+}

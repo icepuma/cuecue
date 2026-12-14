@@ -42,7 +42,7 @@ impl Context {
             .filter(|old| old.value.context_id() == self.id)
             .and_then(|old| {
                 let (id, _) = self.rt.root_package(old.value.vertex(self.id))?;
-                let input = self.instances.get(&id)?;
+                let input = self.sources().instances.get(&id)?;
                 (old.imports.keys().all(|key| key.dir == self.dir) && same_imports(input, instance))
                     .then(|| (old, std::sync::Arc::clone(input)))
             });

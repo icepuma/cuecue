@@ -46,7 +46,7 @@ impl Runtime {
         if x == y || !seen.pairs.insert((x, y)) {
             return true;
         }
-        let r = self.equal_resolved(x, y, seen);
+        let r = crate::grow_stack(|| self.equal_resolved(x, y, seen));
         seen.pairs.remove(&(x, y));
         r
     }
@@ -163,7 +163,7 @@ impl Runtime {
     }
 
     fn equal_value(&mut self, a: &Value, b: &Value, seen: &mut Walk) -> bool {
-        match (a, b) {
+        crate::grow_stack(|| match (a, b) {
             (Value::Vertex(x), Value::Vertex(y)) => self.equal_vertex(*x, *y, seen),
             (Value::Top, Value::Top) | (Value::Bottom(_), Value::Bottom(_)) => true,
             (Value::Basic(x), Value::Basic(y)) => x == y,
@@ -177,6 +177,6 @@ impl Runtime {
                         .all(|(a, b)| self.equal_value(a, b, seen))
             }
             _ => scalar_eq(a, b),
-        }
+        })
     }
 }

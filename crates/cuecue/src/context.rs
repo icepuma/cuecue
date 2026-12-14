@@ -178,6 +178,12 @@ struct ImportKey {
     import_path: String,
 }
 
+#[derive(Clone, Default)]
+struct Sources {
+    files: Vec<SrcFile>,
+    instances: HashMap<PkgId, Arc<Instance>>,
+}
+
 type ImportCache = Arc<HashMap<ImportKey, PkgId>>;
 
 /// Holds everything one evaluation needs. Values are handles into it.
@@ -186,14 +192,12 @@ type ImportCache = Arc<HashMap<ImportKey, PkgId>>;
 pub struct Context {
     pub(crate) id: ContextId,
     pub(crate) rt: Runtime,
-    files: Vec<SrcFile>,
     // Go's linkParent preserves the path through a shared value. Intern
     // each parent once so repeated walks reuse the same handles.
     parents: Vec<Value>,
     parent_ids: HashMap<Value, NonZeroU32>,
     pkgs: ImportCache,
     imported_lets: u32,
-    instances: HashMap<PkgId, Arc<Instance>>,
     pub(crate) ranges: HashMap<String, cuecue_syntax::Ast>,
     anon: u32,
     /// Positions are shown relative to this directory of the loader's filesystem.
@@ -217,7 +221,7 @@ pub struct Context {
 impl std::fmt::Debug for Context {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Context")
-            .field("files", &self.files.len())
+            .field("files", &self.file_count())
             .finish_non_exhaustive()
     }
 }
@@ -291,7 +295,7 @@ impl Context {
     /// Runs `f` on the arguments of builtin call `call` with a context over the evaluator
     /// running it: how a host builtin package (registered with [`Context::with_registry`])
     /// inspects its arguments with this API, as Go's builtins work on `cue.Value`s. The values
-    /// are only valid during `f`; positions are not shown relative to any directory.
+    /// are only valid during `f`. They retain the source positions of the calling context.
     pub fn in_call<R>(
         call: &mut cuecue_eval::builtin::Call<'_>,
         f: impl FnOnce(&mut Context, &[Value]) -> R,
@@ -299,6 +303,7 @@ impl Context {
         call.with_runtime(|rt, args| {
             let mut ctx = Context::with_registry(Registry::default());
             std::mem::swap(&mut ctx.rt, rt);
+            ctx.sources_mut();
             let args: Vec<Value> = args.iter().map(|&v| ctx.id.value(v)).collect();
             let r = f(&mut ctx, &args);
             std::mem::swap(&mut ctx.rt, rt);
@@ -356,17 +361,18 @@ impl Context {
     /// For an imported reference, use the root from [`Context::reference_path`].
     pub fn build_instance(&mut self, v: Value) -> Option<&Instance> {
         let (id, builtin) = self.rt.root_package(v.vertex(self.id))?;
-        if let Some(path) = builtin {
-            self.instances
-                .entry(id)
-                .or_insert_with(|| Arc::new(Instance::builtin(path)));
+        if let Some(path) = builtin
+            && !self.sources().instances.contains_key(&id)
+        {
+            let instance = Arc::new(Instance::builtin(path));
+            self.sources_mut().instances.insert(id, instance);
         }
-        self.instances.get(&id).map(Arc::as_ref)
+        self.sources().instances.get(&id).map(Arc::as_ref)
     }
 
     pub(crate) fn compiled_instance(&self, v: Value) -> Option<&Instance> {
         let (id, _) = self.rt.root_package(v.vertex(self.id))?;
-        self.instances.get(&id).map(Arc::as_ref)
+        self.sources().instances.get(&id).map(Arc::as_ref)
     }
 
     /// A context with the given builtin packages (stdlib, host packages).
@@ -396,16 +402,23 @@ impl Context {
         self.rt.cancel_token()
     }
 
-    fn from_runtime(rt: Runtime) -> Context {
+    fn sources(&self) -> &Sources {
+        self.rt.host_sources().expect("context source table")
+    }
+
+    fn sources_mut(&mut self) -> &mut Sources {
+        self.rt.host_sources_mut()
+    }
+
+    fn from_runtime(mut rt: Runtime) -> Context {
+        rt.host_sources_mut::<Sources>();
         Context {
             id: ContextId::new(),
             rt,
-            files: Vec::new(),
             parents: Vec::new(),
             parent_ids: HashMap::new(),
             pkgs: ImportCache::default(),
             imported_lets: 0,
-            instances: HashMap::new(),
             ranges: HashMap::new(),
             anon: 0,
             dir: String::new(),
@@ -782,8 +795,12 @@ impl Context {
             primary: true,
         };
         if let cuecue_encoding::Location::Value(lc) = e.location {
-            d.positions
-                .push(format!("{}:{}:{}", self.files[fi].display, lc.line, lc.col));
+            d.positions.push(format!(
+                "{}:{}:{}",
+                self.sources().files[fi].display,
+                lc.line,
+                lc.col
+            ));
         } else if e.location == cuecue_encoding::Location::Span
             && let Some(sp) = e.span
         {
@@ -926,13 +943,14 @@ impl Context {
     /// A file of the runtime by index: the loader's path of a loaded file, else the name it
     /// is shown as.
     pub(crate) fn file_path(&self, file: u32) -> String {
-        self.files
+        self.sources()
+            .files
             .get(file as usize)
             .map_or_else(String::new, |f| f.key.clone())
     }
 
     pub(crate) fn syntax_file(&self, file: u32) -> Option<(&str, &str, &cuecue_syntax::Ast)> {
-        let f = self.files.get(file as usize)?;
+        let f = self.sources().files.get(file as usize)?;
         match f.syntax.as_ref()? {
             Syntax::Package(inst, i) => {
                 let input = inst.files.get(*i)?;
@@ -944,13 +962,13 @@ impl Context {
 
     fn register_instance(&mut self, id: PkgId, base: usize, inst: Arc<Instance>) {
         for i in 0..inst.files.len() {
-            self.files[base + i].syntax = Some(Syntax::Package(inst.clone(), i));
+            self.sources_mut().files[base + i].syntax = Some(Syntax::Package(inst.clone(), i));
         }
-        self.instances.insert(id, inst);
+        self.sources_mut().instances.insert(id, inst);
     }
 
     pub(crate) fn file_count(&self) -> usize {
-        self.files.len()
+        self.sources().files.len()
     }
 
     /// Registers a file the loader read from `path`; returns its index.
@@ -963,15 +981,15 @@ impl Context {
             map: SourceMap::new(src),
             remap: Vec::new(),
         });
-        self.files.len() - 1
+        self.file_count() - 1
     }
 
     fn push_file(&mut self, file: SrcFile) {
         self.rt.set_file_name(
-            u32::try_from(self.files.len()).unwrap_or(u32::MAX),
+            u32::try_from(self.file_count()).unwrap_or(u32::MAX),
             file.sort_name(),
         );
-        self.files.push(file);
+        self.sources_mut().files.push(file);
     }
 
     /// Registers a source file for positions; returns its index.
@@ -989,7 +1007,7 @@ impl Context {
             map: SourceMap::from_bytes(src.as_ref()),
             remap,
         });
-        self.files.len() - 1
+        self.file_count() - 1
     }
 
     /// Compiles generated CUE text whose positions map back to file `real`, as its own
@@ -1019,8 +1037,8 @@ impl Context {
             });
             return self.compile_text(real, &all, scope);
         }
-        let fi = self.files.len();
-        let f = &self.files[real];
+        let fi = self.file_count();
+        let f = &self.sources().files[real];
         self.push_file(SrcFile {
             syntax: None,
             display: f.display.clone(),
@@ -1179,7 +1197,7 @@ impl Context {
                 self.rt
                     .set_package_context(id, &scopes, opts.infer_builtins);
                 let inst = instance.insert(Instance::from_parsed(
-                    self.files[fi].key.clone(),
+                    self.sources().files[fi].key.clone(),
                     text.to_owned(),
                     parsed,
                     opts.import_path,
@@ -1217,7 +1235,7 @@ impl Context {
         if let Some(inst) = instance {
             self.register_instance(id, fi, Arc::new(inst));
         } else if let Some(ast) = direct {
-            self.files[fi].syntax = Some(Syntax::Direct(ast, text.into()));
+            self.sources_mut().files[fi].syntax = Some(Syntax::Direct(ast, text.into()));
         }
         Ok(self.id.value(self.rt.root(id)))
     }
@@ -1273,7 +1291,7 @@ impl Context {
             .build_expression(&scopes, source, expr, pkg, options.infer_builtins);
         self.rt.set_data_mode(false);
         let value = result.map_err(|errs| self.compile_errors(&errs))?;
-        self.files[fi].syntax = Some(Syntax::Direct(Arc::new(ast), src.into()));
+        self.sources_mut().files[fi].syntax = Some(Syntax::Direct(Arc::new(ast), src.into()));
         Ok(self.id.value(value))
     }
 
@@ -1348,7 +1366,7 @@ impl Context {
             .rt
             .scoped_expression(&scopes, source, infer_imports)
             .map_err(|errs| self.compile_errors(&errs))?;
-        self.files[fi].syntax = Some(Syntax::Direct(Arc::new(p.ast), expr.into()));
+        self.sources_mut().files[fi].syntax = Some(Syntax::Direct(Arc::new(p.ast), expr.into()));
         Ok(self.id.value(value))
     }
 
@@ -1402,6 +1420,8 @@ impl Context {
     }
 
     /// Import values together to retain shared references between them.
+    /// If cancellation or a resource limit stops the transfer, all results
+    /// contain the same error. Use [`Context::fresh`] to start a new job.
     ///
     /// # Panics
     /// If any value does not belong to `source` or the file index overflows.
@@ -1421,18 +1441,18 @@ impl Context {
         let imported = self.rt.import_values(
             &source.rt,
             &roots,
-            self.files.len().try_into().expect("too many files"),
+            self.file_count().try_into().expect("too many files"),
         );
         for (old, new) in imported.packages {
-            if let Some(instance) = source.instances.get(&old) {
-                self.instances.insert(new, instance.clone());
+            if let Some(instance) = source.sources().instances.get(&old) {
+                self.sources_mut().instances.insert(new, instance.clone());
             }
         }
-        self.files.extend(
+        self.sources_mut().files.extend(
             imported
                 .files
                 .into_iter()
-                .map(|file| source.files[file as usize].clone()),
+                .map(|file| source.sources().files[file as usize].clone()),
         );
         let mut start = 0;
         ends.into_iter()
@@ -1681,7 +1701,8 @@ impl Context {
         // position. Go sorts all inputs by file and offset in that case.
         let primary = b.primary
             && b.pos.first().is_some_and(|p| {
-                self.files
+                self.sources()
+                    .files
                     .get(p.file as usize)
                     .is_none_or(|f| f.source_offset(p.offset).is_some())
             });
@@ -1714,7 +1735,7 @@ impl Context {
         let mut v: Vec<(bool, String, u32, String)> = ps
             .iter()
             .filter_map(|p| {
-                let Some(f) = self.files.get(p.file as usize) else {
+                let Some(f) = self.sources().files.get(p.file as usize) else {
                     // Go names the file of a builtin package by its import path, and that of
                     // data a builtin decoded as the builtin does ("json", or none).
                     let (path, src) = self
@@ -1869,7 +1890,7 @@ impl Context {
             }
         }
         self.imported_lets = self.rt.let_count();
-        let base = u32::try_from(self.files.len()).unwrap_or(u32::MAX);
+        let base = u32::try_from(self.file_count()).unwrap_or(u32::MAX);
         for f in &inst.files {
             // Positions in converted schemas point into their source.
             let (src, remap) = match self.remaps.get(&(f.path.clone(), f.src.clone())) {
@@ -1918,7 +1939,7 @@ impl Context {
         }
         self.register_instance(id, base as usize, inst);
         for (_, _, _, file, input, text) in parsed {
-            self.files[file as usize].syntax =
+            self.sources_mut().files[file as usize].syntax =
                 Some(Syntax::Direct(Arc::new(input.ast), text.into()));
         }
         Ok(id)
@@ -2184,11 +2205,11 @@ mod tests {
         let mut ctx = super::Context::new();
         let args = [".".into()];
         let first = ctx.load(&fs, "", &args).unwrap()[0];
-        let files = ctx.files.len();
+        let files = ctx.file_count();
         let same = ctx.load(&fs, "", &args).unwrap()[0];
         // The two branches share the leaf. An unchanged load compiles only the root.
         assert_eq!(files, 3);
-        assert_eq!(ctx.files.len(), files + 1);
+        assert_eq!(ctx.file_count(), files + 1);
         fs.insert("leaf/l.cue", "package leaf\nx: 2");
         let changed = ctx.load(&fs, "", &args).unwrap()[0];
         assert_eq!(ctx.export_json(changed).unwrap(), r#"{"x":2}"#);
@@ -2207,9 +2228,9 @@ mod tests {
                 .load(&[".".into()])
                 .unwrap()
                 .remove(0);
-            let before = ctx.files.len();
+            let before = ctx.file_count();
             let build = ctx.build_incremental(&instance, previous.as_ref()).unwrap();
-            assert_eq!(ctx.files.len() - before, files_added);
+            assert_eq!(ctx.file_count() - before, files_added);
             assert_eq!(
                 ctx.export_json(build.value()).unwrap(),
                 format!(r#"{{"x":{n}}}"#)
@@ -2250,9 +2271,9 @@ mod tests {
         assert_eq!(ctx.export_json(edited).unwrap(), r#"{"x":9}"#);
         assert_eq!(ctx.export_json(original).unwrap(), r#"{"x":1}"#);
         assert_ne!(before, root.fingerprint());
-        let count = ctx.files.len();
+        let count = ctx.file_count();
         ctx.build(&root).unwrap();
-        assert_eq!(ctx.files.len(), count + 1);
+        assert_eq!(ctx.file_count(), count + 1);
     }
 
     #[test]

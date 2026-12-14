@@ -233,7 +233,7 @@ impl Runtime {
         if a == b || key.0 == key.1 || !s.active.insert(key) {
             return true;
         }
-        let r = self.subsumes_pair(a, b, s);
+        let r = crate::grow_stack(|| self.subsumes_pair(a, b, s));
         s.active.remove(&key);
         r
     }

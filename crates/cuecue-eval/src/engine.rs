@@ -74,6 +74,8 @@ pub(crate) struct PkgEntry {
     pub(crate) values: Vec<VertexId>,
 }
 
+pub(crate) const VERTEX_LIMIT: &str = "evaluation vertex budget exhausted";
+
 /// Limits for one evaluation.
 #[derive(Debug, Clone, Copy)]
 pub struct Limits {
@@ -220,6 +222,8 @@ pub struct Engine {
     pub(crate) printing: Vec<VertexId>,
     /// Set when the budget is exhausted; evaluation then fails fast.
     exhausted: Option<&'static str>,
+    /// All imports into a stopped engine share one diagnostic vertex.
+    pub(crate) import_error: Option<VertexId>,
     /// The id of the last call started.
     pub(crate) next_call: u32,
     /// Successful calls, shared by re-evaluations in the same environment.
@@ -250,6 +254,9 @@ pub struct Engine {
     pub(crate) defaults_checked: crate::hash::FxSet<crate::value::FuncType>,
     /// Source names used for ordering diagnostic positions.
     pub(crate) file_names: FxMap<u32, String>,
+    // Source metadata belongs to the engine: a builtin may lend it to a
+    // new facade. The evaluator does not depend on the loader's file types.
+    pub(crate) host_sources: Option<Arc<dyn std::any::Any + Send + Sync>>,
     /// Sources builtins decoded values from (see [`Engine::decoded_file`]): name and text.
     pub(crate) decoded: Vec<(String, Arc<str>)>,
     decoded_ids: FxMap<(String, Arc<str>), u32>,
@@ -314,6 +321,7 @@ impl Engine {
             steps: 0,
             depth: 0,
             exhausted: None,
+            import_error: None,
             next_call: 0,
             call_results: FxMap::default(),
             validator_src: crate::ir::Pos::NONE,
@@ -327,6 +335,7 @@ impl Engine {
             defaults_checked: crate::hash::FxSet::default(),
             admission: None,
             file_names: FxMap::default(),
+            host_sources: None,
             decoded: Vec::new(),
             decoded_ids: FxMap::default(),
             stats: stats::Counter::default(),
@@ -391,6 +400,9 @@ impl Engine {
     // comparison must not turn a failed budget check into a successful result.
     pub(crate) fn stop_reason(&self) -> Option<&'static str> {
         self.exhausted.or_else(|| {
+            if self.store.vertices.len() > self.limits.max_vertices {
+                return Some(VERTEX_LIMIT);
+            }
             if self.size_limits.max_arena_bytes != usize::MAX
                 && self.store.arena_bytes() > self.size_limits.max_arena_bytes
             {
@@ -446,9 +458,7 @@ impl Engine {
     /// Counts a step; returns an error once the budget is exhausted.
     pub(crate) fn step(&mut self) -> Result<(), Arc<Bottom>> {
         self.check_host_limits()?;
-        if self.steps >= self.limits.max_steps
-            || self.store.vertices.len() > self.limits.max_vertices
-        {
+        if self.steps >= self.limits.max_steps {
             return Err(self.stop("evaluation step budget exhausted"));
         }
         self.steps += 1;
