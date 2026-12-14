@@ -183,24 +183,18 @@ impl Context<'_> {
             .map_err(|(pos, msg)| self.diagnostic(pos, msg))
     }
 
-    pub(in super::super) fn subscript(
-        &mut self,
-        expr: &Expr,
-        inputs: Option<&mut Inputs<'_, '_>>,
-    ) -> bool {
-        let (x, indices, usage, slice) = if let (
-            Expr::Slice {
-                x, low, high, max, ..
-            },
-            Some(inputs),
-        ) = (expr, inputs)
+    pub(in super::super) fn subscript(&mut self, expr: &Expr, inputs: &mut Inputs<'_, '_>) -> bool {
+        let (x, indices, usage, slice) = if let Expr::Slice {
+            x, low, high, max, ..
+        } = expr
         {
             let bounds = [low, high, max].map(|b| b.as_deref());
-            (x.as_ref(), &[][..], "value", Some((inputs, bounds)))
+            (x.as_ref(), &[][..], "value", Some(bounds))
         } else {
             let (x, indices) = application(expr);
             (x, indices, "value or type", None)
         };
+        let index = indices.first();
         let site = self.ty(expr);
         let base = match self.standalone_operand(x, usage) {
             Ok(Some(base)) => base,
@@ -210,10 +204,8 @@ impl Context<'_> {
                 }
                 // Go's check.use visits the bounds of an invalid operand,
                 // but there is no container to check their ranges against.
-                if let Some((inputs, bounds)) = slice {
-                    for bound in bounds.into_iter().flatten() {
-                        inputs.check(self, bound);
-                    }
+                for bound in slice.into_iter().flatten().flatten().chain(index) {
+                    inputs.check(self, bound);
                 }
                 return false;
             }
@@ -229,7 +221,10 @@ impl Context<'_> {
                 self.error(pos, msg);
                 // A valid but unsliceable operand ends the slice check
                 // before Go evaluates the bounds.
-                if let Some((inputs, bounds)) = slice {
+                if let Some(index) = index {
+                    inputs.check(self, index);
+                }
+                if let Some(bounds) = slice {
                     for bound in bounds.into_iter().flatten() {
                         inputs.unused.insert(std::ptr::from_ref(bound));
                     }
@@ -242,9 +237,7 @@ impl Context<'_> {
             Expr::ArrayType { len: Some(n), .. } => container.array_bound(n),
             Expr::Ident(_) => self.e.string_length(&site, x),
             Expr::MapType { key, .. } => {
-                key_check = indices
-                    .first()
-                    .map(|index| self.map_index(&site, index, &container.at(key)));
+                key_check = index.map(|index| self.map_index(&site, index, &container.at(key)));
                 None
             }
             _ => None,
@@ -253,6 +246,10 @@ impl Context<'_> {
         if let Some(extra) = indices.get(1) {
             self.error(extra.pos(), "invalid operation: more than one index");
         }
+        // The result type remains usable after a failed index check.
+        if index.is_some_and(|i| !inputs.check(self, i)) {
+            return true;
+        }
         if let Some(check) = key_check {
             match check {
                 Ok(errors) => self.report(errors),
@@ -260,7 +257,7 @@ impl Context<'_> {
             }
             return true;
         }
-        if let Some((inputs, bounds)) = slice {
+        if let Some(bounds) = slice {
             let limit = length.and_then(|n| n.checked_add(1));
             let values = bounds.map(|bound| {
                 let i = bound?;
@@ -279,7 +276,7 @@ impl Context<'_> {
                     break;
                 }
             }
-        } else if let Some(index) = indices.first() {
+        } else if let Some(index) = index {
             self.index_value(index, length);
         }
         true

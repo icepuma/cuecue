@@ -1255,23 +1255,20 @@ impl<'a> Checker<'a, '_> {
                     }
                     let arg_start = self.delayed.len();
                     let outer = std::mem::replace(&mut self.in_argument, true);
-                    let mut valid_args = !invalid;
                     for arg in args {
                         if invalid {
                             self.value_or_type(arg);
-                        } else {
-                            self.initializer(arg);
+                            continue;
                         }
-                        if !invalid && self.defer_operand_errors(arg, before) {
-                            valid_args = false;
-                        } else if builtin.is_some() && args.len() > 1 && !invalid {
+                        self.initializer(arg);
+                        if self.defer_operand_errors(arg, before) {
+                            continue;
+                        }
+                        if builtin.is_some() && args.len() > 1 {
                             // Only a sole argument can expand a tuple. Diagnose
                             // each operand before processing the next one.
                             self.defer(constraints::Check::BuiltinArgument(arg));
-                        } else if !invalid
-                            && builtin.is_none()
-                            && matches!(arg.unparen(), Expr::Call { .. })
-                        {
+                        } else if builtin.is_none() && matches!(arg.unparen(), Expr::Call { .. }) {
                             self.defer(constraints::Check::CallArgument(arg, args.len() == 1));
                         }
                     }
@@ -1283,7 +1280,9 @@ impl<'a> Checker<'a, '_> {
                         // An invalid operand still counts for arity. Other operands
                         // can be checked against a known parameter list.
                         self.defer(constraints::Check::Call(expr));
-                    } else if valid_args {
+                    } else if !invalid {
+                        // The builtin check propagates invalid arguments to
+                        // the result before its enclosing statement uses it.
                         self.defer(constraints::Check::Builtin(expr, usage));
                     }
                 }
@@ -1298,17 +1297,14 @@ impl<'a> Checker<'a, '_> {
                             return false;
                         }
                         self.value_or_type(base);
-                        if let Some(first) = indices.first() {
-                            self.initializer(first);
-                        }
-                        self.defer(constraints::Check::Expression(expr));
+                        self.subscript_inputs(expr, [indices.first(), None, None]);
                     }
                 }
                 Expr::Slice {
                     x, low, high, max, ..
                 } => {
                     self.initializer(x);
-                    self.slice_bounds(expr, [low, high, max].map(|b| b.as_deref()));
+                    self.subscript_inputs(expr, [low, high, max].map(|b| b.as_deref()));
                 }
                 _ => return true,
             }

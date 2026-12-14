@@ -93,12 +93,12 @@ impl<'a> Checker<'a, '_> {
         self.defer(Check::Literal(root, operands));
     }
 
-    pub(super) fn slice_bounds(&mut self, root: &'a Expr, bounds: [Option<&'a Expr>; 3]) {
+    pub(super) fn subscript_inputs(&mut self, root: &'a Expr, bounds: [Option<&'a Expr>; 3]) {
         let mut operands = Operands::new();
         for bound in bounds.into_iter().flatten() {
             self.operand_input(bound, &mut operands, Self::initializer);
         }
-        self.defer(Check::Slice(root, operands));
+        self.defer(Check::Subscript(root, operands));
     }
 
     fn literal_inputs(
@@ -986,7 +986,7 @@ pub(super) enum Check<'a> {
     MakeSize(&'a Expr, Option<&'a Expr>),
     ArrayLength(&'a Expr),
     Literal(&'a Expr, Operands<'a>),
-    Slice(&'a Expr, Operands<'a>),
+    Subscript(&'a Expr, Operands<'a>),
     Value(&'a Expr),
     Key(&'a Expr),
     TypeArguments(&'a Package, &'a File, &'a FieldList, &'a Expr),
@@ -1097,7 +1097,9 @@ impl<'a> Pending<'a> {
             .guard
             .is_some_and(|x| invalid.contains(&std::ptr::from_ref(x)))
         {
-            if let Check::Expression(x) | Check::Slice(x, _) | Check::Assertion(x, _) = self.check {
+            if let Check::Expression(x) | Check::Subscript(x, _) | Check::Assertion(x, _) =
+                self.check
+            {
                 invalid.insert(std::ptr::from_ref(x));
             }
             return;
@@ -1129,7 +1131,7 @@ impl<'a> Pending<'a> {
                     invalid.insert(std::ptr::from_ref(len));
                 }
             }
-            Check::Literal(root, operands) | Check::Slice(root, operands) => {
+            Check::Literal(root, operands) | Check::Subscript(root, operands) => {
                 let mut state = Inputs {
                     root,
                     operands,
@@ -1141,8 +1143,8 @@ impl<'a> Pending<'a> {
                     Expr::CompositeLit { typ: Some(t), .. } => {
                         c.literal_elements(&mut state, &c.ty(t), root);
                     }
-                    Expr::Slice { .. } => {
-                        if !c.subscript(root, Some(&mut state)) {
+                    Expr::Slice { .. } | Expr::Index { .. } | Expr::IndexList { .. } => {
+                        if !c.subscript(root, &mut state) {
                             state.invalid.insert(std::ptr::from_ref(root));
                         }
                     }
@@ -1214,7 +1216,7 @@ impl<'a> Pending<'a> {
                         }
                         callable
                     }
-                    _ => c.subscript(t, None),
+                    _ => unreachable!("unexpected expression check"),
                 };
                 if valid
                     && matches!(
