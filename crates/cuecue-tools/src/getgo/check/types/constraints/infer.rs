@@ -321,7 +321,9 @@ impl<'a> Ty<'a> {
                 && !values.is_empty()
                 && (args.len() == 1 || values.len() == 1)
             {
-                actual.extend(values);
+                // Ty::at strips parentheses for lookup. Like go/types.rawExpr,
+                // restore the caller's expression for each value it supplies.
+                actual.extend(values.into_iter().map(|value| Actual { x, ..value }));
             } else {
                 return Ok(None);
             }
@@ -335,12 +337,15 @@ impl<'a> Ty<'a> {
             if arg.ty.args.len() >= params.num_fields() {
                 continue;
             }
-            if matches!(args.get(i), Some(Expr::Paren { .. })) {
+            if matches!(arg.x, Expr::Paren { .. }) {
+                // Inference stops at the parentheses. The inner expression
+                // must supply a fully instantiated function on its own.
+                let inner = arg.x.unparen();
                 return Err((
-                    arg.x.pos(),
+                    inner.pos(),
                     format!(
                         "cannot use generic function {} without instantiation",
-                        self.file.operand_text(arg.x)
+                        self.file.operand_text(inner)
                     ),
                 ));
             }
