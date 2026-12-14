@@ -406,6 +406,8 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 - [x] Compare 102 Go builtin calls and declarations. Expand calls with
       multiple results in layout expressions. Preserve untyped complex
       values and check generic function arguments before builtin diagnostics.
+- [x] Compare 23 shift expressions with Go. Check the operand type after
+      implicit conversion in numeric builtins and argument assignments.
 - [ ] Complete Go type checking and constant evaluation in `get go`, including
       builtin calls and diagnostics for invalid expressions.
 - [x] Compare 57 import commands with Go CUE. Check mode selection,

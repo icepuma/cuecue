@@ -142,6 +142,8 @@ pub(super) fn check_value(
                         return Err(error(desc, target, reason));
                     }
                     value = Some(text);
+                } else if let Some(err) = call.shift_context(arg.x, target) {
+                    return Err(err);
                 }
                 if !u.interface() {
                     return Ok(());

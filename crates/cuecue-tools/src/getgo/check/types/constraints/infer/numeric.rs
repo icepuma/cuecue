@@ -49,9 +49,11 @@ impl Ty<'_> {
             _ if x.untyped == Some("nil") => {
                 vec![(x.x.pos(), "cannot convert nil to type complex128".into())]
             }
-            _ if x.untyped.and_then(values::rank).is_some()
-                || matches!(x.ty.underlying().key().as_str(), "complex64" | "complex128") =>
-            {
+            _ if x.untyped.and_then(values::rank).is_some() => {
+                let target = self.at(values::basic("complex128").expect("predeclared complex128"));
+                self.shift_context(x.x, &target).into_iter().collect()
+            }
+            _ if matches!(x.ty.underlying().key().as_str(), "complex64" | "complex128") => {
                 Vec::new()
             }
             _ => vec![(
@@ -69,10 +71,25 @@ impl Ty<'_> {
         let mut b = y.type_name();
         let base = match (x.untyped, y.untyped) {
             (Some(k), Some(l)) => {
-                if k == "nil" || l == "nil" {
+                // A variable shift count makes an untyped operand nonconstant.
+                // Go converts both operands to float64 in this case.
+                if k == "nil"
+                    || l == "nil"
+                    || [x, y].iter().any(|arg| {
+                        matches!(
+                            self.e
+                                .is_constant(self.pkg, self.iota, None, self.file, arg.x),
+                            Ok(false)
+                        )
+                    })
+                {
+                    let float = self.at(values::basic("float64").expect("predeclared float64"));
                     return [x, y]
                         .into_iter()
-                        .filter_map(|arg| arg.implicit_error(self, "float64"))
+                        .filter_map(|arg| {
+                            arg.implicit_error(self, "float64")
+                                .or_else(|| self.shift_context(arg.x, &float))
+                        })
                         .collect();
                 }
                 for (arg, t) in [(x, &mut a), (y, &mut b)] {
@@ -103,7 +120,10 @@ impl Ty<'_> {
                 } else if u.interface() {
                     *text = val.ty.text();
                 } else {
-                    if let Some(err) = val.implicit_error(self, &u.text()) {
+                    if let Some(err) = val
+                        .implicit_error(self, &u.text())
+                        .or_else(|| self.shift_context(val.x, &typed.ty))
+                    {
                         return vec![err];
                     }
                     *text = typed.ty.text();
@@ -198,6 +218,11 @@ impl Ty<'_> {
             .enumerate()
             .filter(|(i, _)| *i != winner)
             .filter_map(|(_, a)| a.implicit_error(self, &current.ty.underlying().text()))
+            .chain(
+                args.iter()
+                    .filter(|arg| arg.untyped.is_some())
+                    .filter_map(|arg| self.shift_context(arg.x, &current.ty)),
+            )
             .collect()
     }
 }
