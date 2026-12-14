@@ -339,6 +339,17 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       For `X: {a: b.a, b: X & {}}`, report both the structural cycle at
       `X.b.b` and the undefined field at `X.b.a`.
 
+- [x] Support cancellation across threads and a fresh evaluation arena with
+      the same host registry, interpreter and budgets. Check that the old
+      cancellation token cannot cancel the next job.
+- [x] Expose registry loading through the optional facade feature and verify
+      loading a dependency from an offline module cache.
+- [x] Read typed field and declaration attributes with argument order,
+      key lookup, flags and integer conversion.
+- [ ] Add byte and collection budgets and a frozen value API for hosts.
+- [ ] Check typed diagnostic notes and suggestions separately from exact
+      CUE message text.
+
 ### CLI
 
 - [x] `cue eval` printed a passing `matchN`; a conflict with `matchN`'s data
@@ -705,9 +716,12 @@ The strict runs at `3d1ee0c6` and `bff2538f` matched 2,359 of 2,363.
 Rust completed every input in both runs.
 The same four Go timeouts from the run at `179d608a` remain failures.
 
-### Not started
+### Remaining work
 
-- [ ] Field-level incremental evaluation (file and package layers exist in the loader).
+- [ ] Extend field reuse beyond completed scalars with a single source.
+      `Context::build_incremental` tracks actual reads, invalidates dependent
+      fields and preserves old values. Check diagnostics, positions, imports
+      and unchanged values against fresh builds after each edit.
 - [ ] Phase 2: speed against Go's benchmarks (`docs/PERFORMANCE.md`, `cuecue-bench`).
 - [ ] Merge PR #1 into `main` (the user's call).
 

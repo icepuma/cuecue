@@ -1,5 +1,8 @@
 //! The evaluation context: loaded files, compiled packages and their values.
 
+mod incremental;
+pub use incremental::IncrementalBuild;
+
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::num::NonZeroU32;
@@ -163,7 +166,7 @@ type Remap = (String, Vec<(u32, u32)>);
 
 /// Import aliases and version qualifiers for the same resolved package must
 /// share one hidden field namespace. Source positions also depend on the cwd.
-#[derive(PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct ImportKey {
     package: String,
     module: Option<String>,
@@ -173,6 +176,8 @@ struct ImportKey {
     infer_builtins: bool,
     import_path: String,
 }
+
+type ImportCache = Arc<HashMap<ImportKey, PkgId>>;
 
 /// Holds everything one evaluation needs. Values are handles into it.
 ///
@@ -185,7 +190,8 @@ pub struct Context {
     // each parent once so repeated walks reuse the same handles.
     parents: Vec<Value>,
     parent_ids: HashMap<Value, NonZeroU32>,
-    pkgs: HashMap<ImportKey, PkgId>,
+    pkgs: ImportCache,
+    imported_lets: u32,
     instances: HashMap<PkgId, Arc<Instance>>,
     pub(crate) ranges: HashMap<String, cuecue_syntax::Ast>,
     anon: u32,
@@ -349,13 +355,37 @@ impl Context {
         // Go's runtime reads `CUE_DEBUG` when it is made (`cuedebug.Init` in `runtime.New`).
         let mut rt = Runtime::new(registry);
         rt.set_sort_fields(crate::DebugFlags::from_env().sort_fields);
+        Self::from_runtime(rt)
+    }
+
+    /// Make a context with the same registry, interpreter, paths and budgets.
+    /// No source files, values, cached imports or cancellation signal are shared.
+    /// Use `ctx = ctx.fresh()` between independent jobs to release the old
+    /// arenas. Old values belong only to the original context.
+    #[must_use]
+    pub fn fresh(&self) -> Self {
+        let mut next = Self::from_runtime(self.rt.fresh());
+        next.dir.clone_from(&self.dir);
+        next.os_root.clone_from(&self.os_root);
+        next.interpreter.clone_from(&self.interpreter);
+        next
+    }
+
+    /// Request a handle that can cancel this context at an evaluation step.
+    /// Cancellation is permanent. Use [`Context::fresh`] for the next job.
+    pub fn cancel_token(&mut self) -> crate::CancelToken {
+        self.rt.cancel_token()
+    }
+
+    fn from_runtime(rt: Runtime) -> Context {
         Context {
             id: ContextId::new(),
             rt,
             files: Vec::new(),
             parents: Vec::new(),
             parent_ids: HashMap::new(),
-            pkgs: HashMap::new(),
+            pkgs: ImportCache::default(),
+            imported_lets: 0,
             instances: HashMap::new(),
             ranges: HashMap::new(),
             anon: 0,
@@ -1797,7 +1827,7 @@ impl Context {
         // and dependencies have compiled successfully.
         let id =
             self.compile_instance(Arc::clone(dep), Some(&key.package), None, options, hashes)?;
-        self.pkgs.insert(key, id);
+        Arc::make_mut(&mut self.pkgs).insert(key, id);
         Ok(id)
     }
 
@@ -1864,6 +1894,7 @@ impl Context {
                 map.insert(imp.clone(), pid);
             }
         }
+        self.imported_lets = self.rt.let_count();
         let base = u32::try_from(self.files.len()).unwrap_or(u32::MAX);
         for f in &inst.files {
             // Positions in converted schemas point into their source.
@@ -2182,6 +2213,29 @@ mod tests {
         assert_eq!(ctx.export_json(changed).unwrap(), r#"{"x":2}"#);
         assert_eq!(ctx.export_json(first).unwrap(), r#"{"x":1}"#);
         assert_eq!(ctx.export_json(same).unwrap(), r#"{"x":1}"#);
+    }
+
+    #[test]
+    fn incremental_build_reuses_only_unchanged_imports() {
+        let mut fs = import_files();
+        let mut ctx = super::Context::new();
+        let mut previous = None;
+        for (n, files_added) in [(1, 3), (1, 1), (2, 3), (2, 1)] {
+            fs.insert("leaf/l.cue", format!("package leaf\nlet N = {n}\nx: N"));
+            let instance = cuecue_load::Loader::new(&fs, "")
+                .load(&[".".into()])
+                .unwrap()
+                .remove(0);
+            let before = ctx.files.len();
+            let build = ctx.build_incremental(&instance, previous.as_ref()).unwrap();
+            assert_eq!(ctx.files.len() - before, files_added);
+            assert_eq!(
+                ctx.export_json(build.value()).unwrap(),
+                format!(r#"{{"x":{n}}}"#)
+            );
+            assert_eq!(ctx.rt.let_count(), 1);
+            previous = Some(build);
+        }
     }
 
     #[test]

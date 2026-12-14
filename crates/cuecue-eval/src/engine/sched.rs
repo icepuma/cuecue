@@ -156,7 +156,7 @@ impl Engine {
     pub(crate) fn parked<R>(&mut self, ctx: &mut NodeCtx, f: impl FnOnce(&mut Self) -> R) -> R {
         let v = ctx.v;
         self.parked.push(std::mem::replace(ctx, NodeCtx::new(v)));
-        let r = f(self);
+        let r = self.with_reader(v, f);
         if let Some(c) = self.parked.pop() {
             *ctx = c;
         }

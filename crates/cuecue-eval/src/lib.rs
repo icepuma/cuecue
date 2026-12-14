@@ -39,7 +39,7 @@ mod value;
 
 pub use compile::{CompileError, Injection, SourceFile};
 pub use cuecue_num::Int;
-pub use engine::{Engine, Limits, grow_stack};
+pub use engine::{Engine, FieldReads, Limits, grow_stack};
 pub use error::{Bottom, ErrCode, sanitize};
 pub use export::{ExportError, Exported};
 pub use inspect::trim::{Conjunct, ConjunctInfo, Src, SrcKind, ValueSource};
@@ -52,6 +52,6 @@ pub use ir::{PkgId, Pos};
 pub use kind::{DefaultMode, Kind};
 pub use label::Label;
 pub use num::{Num, NumKind};
-pub use runtime::{HostExpr, Imported, Runtime};
+pub use runtime::{CancelToken, HostExpr, Imported, Runtime};
 pub use stats::Stats;
 pub use store::VertexId;

@@ -739,6 +739,7 @@ impl Engine {
     }
 
     fn read_operand(&mut self, w: VertexId, mode: ReadMode, pos: crate::ir::Pos) -> Value {
+        self.record_read(w, None);
         if self.running_comp.is_some() {
             self.run_parent_tasks(w, matches!(mode, ReadMode::FieldSet | ReadMode::ForSource));
         }

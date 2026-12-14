@@ -94,7 +94,9 @@ impl Engine {
                 // Go looks up the let arc in its enclosing vertex before it
                 // reads the per-environment cache. Other keys can finish first.
                 self.start_lookup_tasks(self.store.env(env).vertex, pos);
-                Ok(Some(self.let_reference(env, id)))
+                let binding = self.let_reference(env, id);
+                self.record_read(binding, None);
+                Ok(Some(binding))
             }
             Ir::ValueRef { up, .. } => {
                 let env = self.env_up(env, up);
@@ -530,6 +532,8 @@ impl Engine {
         pos: Pos,
         target: Option<VertexId>,
     ) -> EvalResult<VertexId> {
+        // A missing label can become available after an edit.
+        self.record_read(p, Some(label));
         self.expand(p);
         let mut p = self.start_lookup_tasks(p, pos);
         // Selecting into a disjunction uses its default, a vertex without conjuncts of its

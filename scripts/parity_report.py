@@ -39,6 +39,7 @@ def nextest_logs(path):
         else:
             name = {
                 "cuecue-conformance::corpus corpus": "conformance.log",
+                "cuecue-conformance export::incremental::incremental_matches_cold_corpus": "incremental.log",
                 "cuecue-cli::export_corpus export_corpus": "export.log",
                 "cuecue-cli::export_corpus get_go_standard_library": "export.log",
                 "cuecue-cli::export_corpus get_go_declarations": "export.log",
@@ -295,6 +296,12 @@ def get_go():
             f"{decls[1]} exact declaration comparisons"), []
 
 
+def incremental():
+    result = re.search(r"Verified (\d+ cases, \d+ instances, \d+ load errors, \d+ reused fields)",
+                       read("incremental.log"))
+    return (result[1] if result else NO_RESULT), []
+
+
 def main():
     suites = [
         ("Conformance corpus (embedding API)", conformance()),
@@ -302,6 +309,7 @@ def main():
         ("CLI scripts (`cmd/cue/cmd/testdata/script`)", scripts()),
         ("Schema ratchets", schema()),
         ("`cuecue get go`", get_go()),
+        ("Incremental builds compared with fresh builds", incremental()),
     ]
     print("# Parity with cue v0.18.0\n")
     if TEST_COUNT:

@@ -6,14 +6,23 @@ use cuecue_eval::{Runtime, SourceFile};
 use cuecue_syntax::{FileId, parse_file};
 
 fn compile(src: &str) -> Result<(Runtime, cuecue_eval::VertexId), String> {
-    let p = parse_file(src, FileId(0));
+    let mut rt = Runtime::new(Registry::with_core());
+    let root = compile_generation(&mut rt, src, 0)?;
+    Ok((rt, root))
+}
+
+fn compile_generation(
+    rt: &mut Runtime,
+    src: &str,
+    file: u32,
+) -> Result<cuecue_eval::VertexId, String> {
+    let p = parse_file(src, FileId(file));
     if !p.diagnostics.is_empty() {
         return Err(format!("parse: {:?}", p.diagnostics));
     }
-    let mut rt = Runtime::new(Registry::with_core());
-    let id = rt.declare_package("main");
+    let id = rt.new_package("main");
     let files = [SourceFile {
-        file: 0,
+        file,
         ast: &p.ast,
         src,
     }];
@@ -21,8 +30,7 @@ fn compile(src: &str) -> Result<(Runtime, cuecue_eval::VertexId), String> {
     if let Some(e) = errs.first() {
         return Err(format!("{}: {}", e.path, e.msg));
     }
-    let root = rt.root(id);
-    Ok((rt, root))
+    Ok(rt.root(id))
 }
 
 fn export(src: &str) -> Result<String, String> {
@@ -1508,4 +1516,163 @@ fn conjunction_keeps_both_fatal_error_kinds() {
         err.children[0].msg,
         "explicit error (_|_ literal) in source"
     );
+}
+
+#[test]
+fn field_reads_follow_forced_tasks_and_nested_operands() {
+    // The first field forces the other tasks before their normal turn.
+    let src = "result: nested.n * 2\nnested: n: base+1\nbase: 10\nother: 3";
+    let (mut rt, root) = compile(src).unwrap();
+    let mut plain = rt.clone();
+    assert!(plain.finish_field_tracking().is_none());
+    rt.begin_field_tracking(root);
+    assert_eq!(
+        rt.export_json(root).unwrap(),
+        plain.export_json(root).unwrap()
+    );
+    assert_eq!(rt.stats(), plain.stats());
+    let reads = rt.finish_field_tracking().unwrap();
+    assert!(rt.finish_field_tracking().is_none());
+    let [base, nested, result, other] =
+        ["base", "nested", "result", "other"].map(|s| rt.string_label(s));
+    assert!(reads.inputs(Some(nested)).any(|l| l == Some(base)));
+    assert!(reads.inputs(Some(result)).any(|l| l == Some(nested)));
+    assert_eq!(reads.affected([base]), Some([base, nested, result].into()));
+    assert_eq!(reads.affected([other]), Some([other].into()));
+}
+
+#[test]
+fn field_reads_include_absent_labels() {
+    let (mut rt, root) = compile("result: self.missing").unwrap();
+    rt.begin_field_tracking(root);
+    assert!(rt.export_json(root).is_err());
+    let reads = rt.finish_field_tracking().unwrap();
+    let missing = rt.string_label("missing");
+    let result = rt.string_label("result");
+    assert!(reads.inputs(Some(result)).any(|l| l == Some(missing)));
+    assert_eq!(reads.affected([missing]), Some([missing, result].into()));
+}
+
+#[test]
+fn field_reads_follow_iteration_and_package_guards() {
+    let src = "items: {}\nkeys: [for k, _ in items {k}]\nflag: false\nif flag {created: 1}";
+    let (mut rt, root) = compile(src).unwrap();
+    rt.begin_field_tracking(root);
+    rt.export_json(root).unwrap();
+    let reads = rt.finish_field_tracking().unwrap();
+    let [items, keys, flag] = ["items", "keys", "flag"].map(|s| rt.string_label(s));
+    assert_eq!(reads.affected([items]), Some([items, keys].into()));
+    assert!(reads.inputs(None).any(|l| l == Some(flag)));
+    assert_eq!(reads.affected([flag]), None);
+}
+
+#[test]
+fn field_reads_of_the_root_include_new_labels() {
+    let (mut rt, root) = compile("count: len(self)").unwrap();
+    rt.begin_field_tracking(root);
+    rt.eval(root);
+    let reads = rt.finish_field_tracking().unwrap();
+    let new = rt.string_label("newField");
+    let count = rt.string_label("count");
+    assert!(reads.inputs(Some(count)).any(|l| l.is_none()));
+    assert_eq!(reads.affected([]), Some([].into()));
+    assert_eq!(reads.affected([new]), Some([count, new].into()));
+}
+
+#[test]
+fn field_reads_follow_let_bindings_and_cycles() {
+    let (mut rt, root) = compile("let next = base + 1\nbase: 1\na: next\nb: next").unwrap();
+    rt.begin_field_tracking(root);
+    rt.export_json(root).unwrap();
+    let reads = rt.finish_field_tracking().unwrap();
+    let [base, next, a, b] = ["base", "next", "a", "b"].map(|s| rt.string_label(s));
+    assert_eq!(reads.affected([base]), Some([base, next, a, b].into()));
+    assert_eq!(reads.affected([next]), Some([next, a, b].into()));
+
+    let (mut rt, root) = compile("a: b\nb: a\nc: 1").unwrap();
+    rt.begin_field_tracking(root);
+    rt.eval(root);
+    let reads = rt.finish_field_tracking().unwrap();
+    let [a, b] = ["a", "b"].map(|s| rt.string_label(s));
+    assert_eq!(reads.affected([a]), Some([a, b].into()));
+    assert_eq!(reads.affected([b]), Some([a, b].into()));
+}
+
+#[test]
+fn field_reads_reuse_scalar_results_across_edits() {
+    let src = "edit: 0\nbase: 10\nresult: base * 2\nchanged: edit + 1";
+    let (mut rt, first) = compile(src).unwrap();
+    let [edit, base, result] = ["edit", "base", "result"].map(|s| rt.string_label(s));
+    rt.begin_field_tracking(first);
+    let initial = rt.export_json(first).unwrap();
+    let reads = rt.finish_field_tracking().unwrap();
+    let second_src = src.replace("edit: 0", "edit: 10000");
+    let second = compile_generation(&mut rt, &second_src, 1).unwrap();
+    let mut cold = rt.clone();
+    rt.begin_field_tracking(second);
+    assert_eq!(
+        rt.reuse_fields(first, second, &reads, [edit]),
+        [base, result].into()
+    );
+    let second_json = rt.export_json(second).unwrap();
+    assert_eq!(second_json, cold.export_json(second).unwrap());
+    assert!(rt.stats().unifications < cold.stats().unifications);
+    let reads = rt.finish_field_tracking().unwrap();
+    let field = rt.lookup_path(second, &["result"]).unwrap();
+    let cold_field = cold.lookup_path(second, &["result"]).unwrap();
+    assert_eq!(rt.value_positions(field), cold.value_positions(cold_field));
+    assert_eq!(rt.position(field).unwrap().file, 1);
+    assert!(reads.inputs(Some(result)).any(|l| l == Some(base)));
+
+    let third_src = second_src.replace("base: 10", "base: 20");
+    let third = compile_generation(&mut rt, &third_src, 2).unwrap();
+    rt.begin_field_tracking(third);
+    let reused = rt.reuse_fields(second, third, &reads, [base]);
+    assert!(reused.contains(&edit));
+    assert!(!reused.contains(&result));
+    assert_eq!(rt.export_json(third).unwrap(), export(&third_src).unwrap());
+    assert_eq!(rt.export_json(first).unwrap(), initial);
+    assert_eq!(rt.export_json(second).unwrap(), second_json);
+}
+
+#[test]
+fn field_reads_do_not_reuse_partial_recordings_or_dynamic_roots() {
+    let src = "a: 1\nb: a+1";
+    let (mut rt, first) = compile(src).unwrap();
+    rt.begin_field_tracking(first);
+    let partial = rt.finish_field_tracking().unwrap();
+    rt.export_json(first).unwrap();
+    let second = compile_generation(&mut rt, src, 1).unwrap();
+    rt.begin_field_tracking(second);
+    assert!(rt.reuse_fields(first, second, &partial, []).is_empty());
+    rt.export_json(second).unwrap();
+    let reads = rt.finish_field_tracking().unwrap();
+    let added = "a: 1\nb: a+1\nif true {b: 3}";
+    let third = compile_generation(&mut rt, added, 2).unwrap();
+    rt.begin_field_tracking(third);
+    assert!(rt.reuse_fields(second, third, &reads, []).is_empty());
+    assert!(rt.export_json(third).is_err());
+}
+
+#[test]
+fn field_reads_rebase_positions_in_failed_consumers() {
+    let (mut rt, first) = compile("input: 2\nbase: 1\nlimit: base+1\nv: limit & input").unwrap();
+    rt.begin_field_tracking(first);
+    rt.finalize(first);
+    let reads = rt.finish_field_tracking().unwrap();
+    let src = "input: 30000\nbase: 1\nlimit: base+1\nv: limit & input";
+    let next = compile_generation(&mut rt, src, 1).unwrap();
+    let mut cold = rt.clone();
+    rt.begin_field_tracking(next);
+    let [input, limit] = ["input", "limit"].map(|s| rt.string_label(s));
+    assert!(
+        rt.reuse_fields(first, next, &reads, [input])
+            .contains(&limit)
+    );
+    let expected = cold.export_json(next).unwrap_err();
+    let actual = rt.export_json(next).unwrap_err();
+    assert_eq!(actual.len(), expected.len());
+    assert_eq!(actual[0].err.msg, expected[0].err.msg);
+    assert_eq!(actual[0].err.pos, expected[0].err.pos);
+    assert!(actual[0].err.pos.iter().all(|p| p.file == 1));
 }

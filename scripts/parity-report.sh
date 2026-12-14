@@ -41,6 +41,7 @@ run() { # name, command...
 
 run conformance env CUECUE_FAILURES="$raw/conformance.failures" \
 	cargo test --release -p cuecue-conformance --test corpus -- --nocapture
+run incremental cargo test --release -p cuecue-conformance --lib incremental_matches_cold_corpus -- --nocapture
 run export env CUECUE_EXPORT_FAILURES="$raw/export.failures" \
 	cargo test --release -p cuecue-cli --test export_corpus -- --nocapture
 run scripts env CUECUE_SCRIPT_FAILURES="$raw/scripts.failures" \

@@ -411,8 +411,10 @@ pub(crate) struct Program {
     /// value, which messages name as one value.
     pub(crate) ranges: crate::hash::FxMap<ExprId, &'static str>,
     // Names for printing (`cue def`); the evaluator never reads these.
-    /// Let names by [`LetId`].
-    pub(crate) let_names: Vec<Arc<str>>,
+    /// Display names and configuration-local serial numbers. `LetId` is
+    /// unique across the arena, including earlier builds of the same files.
+    let_names: Vec<(Arc<str>, u32)>,
+    pub(crate) let_serial: u32,
     /// Where each `let` clause is written (Go's `LetField` source), by [`LetId`].
     pub(crate) let_pos: Vec<Pos>,
     /// The `let` declarations of struct literals: (index in `decls` they precede, let).
@@ -499,14 +501,19 @@ impl Program {
     pub(crate) fn add_let(&mut self, e: ExprId, name: &str, pos: Pos) -> LetId {
         let id = LetId(u32::try_from(self.lets.len()).unwrap_or(u32::MAX));
         self.lets.push(e);
-        self.let_names.push(Arc::from(name));
+        self.let_serial += 1;
+        self.let_names.push((Arc::from(name), self.let_serial));
         self.let_pos.push(pos);
         id
     }
 
     /// The name of a `let`.
     pub(crate) fn let_name(&self, id: LetId) -> &str {
-        self.let_names.get(id.0 as usize).map_or("_", |n| n)
+        self.let_names.get(id.0 as usize).map_or("_", |n| &n.0)
+    }
+
+    pub(crate) fn let_number(&self, id: LetId) -> u32 {
+        self.let_names[id.0 as usize].1
     }
 
     /// The `let` declarations of a struct literal: (index in `decls` they precede, let).

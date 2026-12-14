@@ -1,0 +1,172 @@
+//! Reuse of evaluated fields between builds of a loaded package.
+
+use super::{Context, Error, Instance, Value};
+use cuecue_eval::{FieldReads, Label, Runtime};
+use cuecue_syntax::{Decl, Label as SyntaxLabel};
+
+/// An evaluated package and the field reads observed while evaluating it.
+/// Keep this handle for the next edit. Earlier values remain usable in their context.
+#[derive(Debug)]
+pub struct IncrementalBuild {
+    value: Value,
+    reads: FieldReads,
+    imports: super::ImportCache,
+    imported_lets: u32,
+    reused: Vec<String>,
+}
+
+impl IncrementalBuild {
+    /// The package value, including any evaluation diagnostics.
+    pub fn value(&self) -> Value {
+        self.value
+    }
+
+    /// Top-level selectors whose evaluated state came from the previous build.
+    pub fn reused_fields(&self) -> &[String] {
+        &self.reused
+    }
+}
+
+impl Context {
+    /// Build and evaluate an instance, recording dependencies for the next edit.
+    /// Pass the last result as `previous`. A different context starts a fresh build.
+    /// Changes to package scope or imports require new name resolution. Only
+    /// completed scalar fields with unchanged inputs can currently be reused.
+    /// As with [`Context::build`], inspect the value to get evaluation errors.
+    pub fn build_incremental(
+        &mut self,
+        instance: &Instance,
+        previous: Option<&IncrementalBuild>,
+    ) -> Result<IncrementalBuild, Error> {
+        let prior = previous
+            .filter(|old| old.value.context_id() == self.id)
+            .and_then(|old| {
+                let (id, _) = self.rt.root_package(old.value.vertex(self.id))?;
+                let input = self.instances.get(&id)?;
+                (old.imports.keys().all(|key| key.dir == self.dir) && same_imports(input, instance))
+                    .then(|| (old, std::sync::Arc::clone(input)))
+            });
+        // A fresh configuration numbers let declarations in compilation order.
+        // Reuse the import prefix only when that entire graph is unchanged.
+        let (imports, prefix) = prior.as_ref().map_or_else(Default::default, |(old, _)| {
+            (std::sync::Arc::clone(&old.imports), old.imported_lets)
+        });
+        let cache = std::mem::replace(&mut self.pkgs, imports);
+        self.rt.begin_configuration(prefix);
+        let result = self.build(instance);
+        let imports = std::mem::replace(&mut self.pkgs, cache);
+        let value = result?;
+        let root = value.vertex(self.id);
+        self.rt.begin_field_tracking(root);
+        let mut reused = Vec::new();
+        if let Some((old, input)) = prior
+            && let Some(changes) = changed_fields(&mut self.rt, &input, instance)
+        {
+            for label in self
+                .rt
+                .reuse_fields(old.value.vertex(self.id), root, &old.reads, changes)
+            {
+                reused.push(self.rt.label_selector(label));
+            }
+            reused.sort();
+        }
+        self.rt.finalize(root);
+        let reads = self
+            .rt
+            .finish_field_tracking()
+            .ok_or_else(|| Error::msg("field dependency recording interrupted"))?;
+        Ok(IncrementalBuild {
+            value,
+            reads,
+            imports,
+            imported_lets: self.imported_lets,
+            reused,
+        })
+    }
+}
+
+// Compare declarations in file order. A field may have several conjuncts.
+// A changed set of names can shadow builtins, even in otherwise identical fields.
+fn changed_fields(rt: &mut Runtime, old: &Instance, new: &Instance) -> Option<Vec<Label>> {
+    if old.package_id() != new.package_id()
+        || old.package != new.package
+        || old.dir != new.dir
+        || old.language_version != new.language_version
+        || old.files.len() != new.files.len()
+        || !old.data.is_empty()
+        || !new.data.is_empty()
+        || !old.embeds.is_empty()
+        || !new.embeds.is_empty()
+    {
+        return None;
+    }
+    let mut changes = Vec::new();
+    for (old_file, new_file) in old.files.iter().zip(&new.files) {
+        if old_file.path != new_file.path
+            || old_file.language_version != new_file.language_version
+            || old_file.imports != new_file.imports
+            || old_file.injections != new_file.injections
+        {
+            return None;
+        }
+        if old_file.src == new_file.src {
+            continue;
+        }
+        let (old_ast, new_ast) = (&old_file.parsed.ast, &new_file.parsed.ast);
+        let (left, right) = (&old_ast[old_ast.file.decls], &new_ast[new_ast.file.decls]);
+        if left.len() != right.len() {
+            return None;
+        }
+        let (mut old_end, mut new_end) = (0, 0);
+        for (one, two) in left.iter().zip(right) {
+            let (Decl::Field(prior), Decl::Field(current)) = (one, two) else {
+                return None;
+            };
+            let (SyntaxLabel::Ident(old_id), SyntaxLabel::Ident(new_id)) =
+                (prior.label, current.label)
+            else {
+                return None;
+            };
+            let name = old_ast.name(old_id.name);
+            // The header includes imports and aliases. A label alias can
+            // shadow a builtin in a different field of the same file.
+            if name != new_ast.name(new_id.name)
+                || old_file
+                    .src
+                    .get(old_end..old_ast[prior.value].span.start as usize)?
+                    != new_file
+                        .src
+                        .get(new_end..new_ast[current.value].span.start as usize)?
+            {
+                return None;
+            }
+            if prior.span.text(&old_file.src) != current.span.text(&new_file.src) {
+                changes.push(rt.ident_label(name, new.package_id()));
+            }
+            old_end = prior.span.end as usize;
+            new_end = current.span.end as usize;
+        }
+        if old_file.src.get(old_end..)? != new_file.src.get(new_end..)? {
+            return None;
+        }
+    }
+    Some(changes)
+}
+
+fn same_imports(old: &Instance, new: &Instance) -> bool {
+    if old.imports.len() != new.imports.len()
+        || !old
+            .files
+            .iter()
+            .flat_map(|f| &f.imports)
+            .eq(new.files.iter().flat_map(|f| &f.imports))
+    {
+        return false;
+    }
+    let before = old.import_fingerprints();
+    let after = new.import_fingerprints();
+    old.imports
+        .iter()
+        .zip(&new.imports)
+        .all(|((a, dep), (b, next))| a == b && before.get(dep) == after.get(next))
+}

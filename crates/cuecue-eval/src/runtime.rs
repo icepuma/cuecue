@@ -6,6 +6,7 @@ pub(crate) mod transfer;
 pub use transfer::Imported;
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use cuecue_syntax::{Ast, FileId, ParseOptions, parse_file, parse_file_with};
 
@@ -18,6 +19,24 @@ use crate::label::Label;
 use crate::store::VertexId;
 
 pub use host::HostExpr;
+
+/// A one-way cancellation signal shared by a runtime and its host.
+/// Cloning a token shares its signal. It is safe to cancel from another thread.
+#[derive(Clone, Debug)]
+pub struct CancelToken(Arc<AtomicBool>);
+
+impl CancelToken {
+    /// Stop evaluation at the next evaluator step. A running host builtin
+    /// must return before the evaluator can observe the signal.
+    pub fn cancel(&self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+
+    /// Whether cancellation has been requested.
+    pub fn is_cancelled(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
+}
 
 /// An evaluation runtime: all packages of one evaluation and their values.
 #[derive(Debug, Clone)]
@@ -35,11 +54,24 @@ impl Runtime {
     }
 
     pub fn new(registry: Registry) -> Runtime {
-        Runtime {
-            eng: Engine::new(Arc::new(registry)),
-            legacy_embed: false,
-            language_version: String::new(),
-        }
+        Self::from_engine(Engine::new(Arc::new(registry)))
+    }
+
+    /// Start with empty arenas, the same builtins and fresh evaluation budgets.
+    #[must_use]
+    pub fn fresh(&self) -> Self {
+        let mut engine = Engine::new(Arc::clone(&self.eng.registry));
+        engine.limits = self.eng.limits;
+        engine.sort_fields = self.eng.sort_fields;
+        Self::from_engine(engine)
+    }
+
+    /// Get the shared cancellation signal for this runtime.
+    pub fn cancel_token(&mut self) -> CancelToken {
+        self.eng
+            .cancellation
+            .get_or_insert_with(|| CancelToken(Arc::default()))
+            .clone()
     }
 
     /// Sets host budgets for evaluations from now on. None are set by default, as Go has
@@ -452,6 +484,11 @@ impl Runtime {
         Ok(x)
     }
 
+    /// Evaluate a root and its regular fields without converting it to data.
+    pub fn finalize(&mut self, root: VertexId) {
+        self.eng.finalize(root);
+    }
+
     /// Go CUE's `Value.Eval` resolves a reference and marks only its root as data.
     pub fn eval(&mut self, v: VertexId) -> VertexId {
         if self.is_zero(v) {
@@ -818,6 +855,22 @@ impl Runtime {
     /// Recover the selector without quoting field names or losing hidden scopes.
     pub fn path_selector(&self, label: Label) -> crate::Selector<'_> {
         label.path_selector(&self.eng.int)
+    }
+
+    /// Start a new configuration's display numbering after its cached imports.
+    /// The arena identities of existing let bindings never change.
+    pub fn begin_configuration(&mut self, imported_lets: u32) {
+        self.eng.prog.let_serial = imported_lets;
+    }
+
+    /// Number of let declarations compiled in this configuration so far.
+    pub fn let_count(&self) -> u32 {
+        self.eng.prog.let_serial
+    }
+
+    /// Intern an identifier, including the package scope of hidden fields.
+    pub fn ident_label(&mut self, name: &str, package: &str) -> Label {
+        Label::ident(&mut self.eng.int, name, package)
     }
 
     /// The label of a string field name (`"a-b"`, `$id`).

@@ -285,7 +285,7 @@ impl Engine {
     fn write_let(&self, s: &mut String, id: LetId, multi: bool) {
         s.push_str("let ");
         s.push_str(self.prog.let_name(id));
-        let _ = write!(s, "#{:X}", id.0 + 1);
+        let _ = write!(s, "#{:X}", self.prog.let_number(id));
         if multi {
             s.push('m');
         }

@@ -320,6 +320,7 @@ impl Engine {
     /// A loop may refine its source, but may not create a field that
     /// was absent when the loop read the source (Go freeze(fieldSetKnown)).
     pub(super) fn freeze_fields(&mut self, w: VertexId, by: FieldRead) {
+        self.record_read(w, None);
         let x = self.store.v(w);
         if !x.is_struct || self.frozen_fields.contains_key(&w) {
             return;
@@ -419,7 +420,7 @@ impl Engine {
         let outer = self.running_comp.replace((ctx.v, at, comp.body));
         // A guard reading its own value can start a pending disjunction.
         let r = if ctx.disjunctions.is_empty() && ctx.comps.is_empty() && ctx.queue.is_empty() {
-            self.yield_envs(comp, env)
+            self.with_reader(ctx.v, |s| s.yield_envs(comp, env))
         } else {
             self.parked(ctx, |s| s.yield_envs(comp, env))
         };

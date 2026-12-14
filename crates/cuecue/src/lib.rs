@@ -54,13 +54,15 @@ pub use value_format::ValueFormat;
 
 pub use args::{ArgOptions, Built, Selected};
 pub use attribute::{AttrKind, Attribute, AttributeArg};
-pub use context::{CompileOptions, Context, ContextId, DataOptions, Value, registry, total_stats};
+pub use context::{
+    CompileOptions, Context, ContextId, DataOptions, IncrementalBuild, Value, registry, total_stats,
+};
 /// The builtin interface, for host packages (see [`Context::in_call`]).
 pub use cuecue_eval::builtin;
 pub use cuecue_eval::builtin::Registry;
 pub use cuecue_eval::{
-    Attr, Clause, Conjunct, Constraint, Decl, Elem, Exported, Expr, Hoisted, Int, Kind, Limits,
-    Literal, Num, NumKind, Op, Reference, Selector, SrcKind, Stats, SubsumeOptions,
+    Attr, CancelToken, Clause, Conjunct, Constraint, Decl, Elem, Exported, Expr, Hoisted, Int,
+    Kind, Limits, Literal, Num, NumKind, Op, Reference, Selector, SrcKind, Stats, SubsumeOptions,
     ValidateOptions,
 };
 #[cfg(feature = "registry")]

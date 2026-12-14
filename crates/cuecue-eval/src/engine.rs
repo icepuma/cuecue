@@ -31,6 +31,8 @@ mod funcsig;
 mod list;
 mod order;
 mod print;
+mod reads;
+pub use reads::FieldReads;
 mod resolve;
 mod scalar;
 mod sched;
@@ -105,6 +107,7 @@ pub fn grow_stack<R>(f: impl FnOnce() -> R) -> R {
 /// The evaluation engine.
 #[derive(Debug, Clone)]
 pub struct Engine {
+    tracking: Option<Box<reads::Tracking>>,
     pub(crate) prog: Program,
     pub(crate) int: Interner,
     pub(crate) registry: Arc<Registry>,
@@ -121,6 +124,7 @@ pub struct Engine {
     pub(crate) let_vertices: crate::hash::FxSet<VertexId>,
     regexes: FxMap<Arc<str>, Result<regex::Regex, String>>,
     pub(crate) limits: Limits,
+    pub(crate) cancellation: Option<crate::CancelToken>,
     /// Go's `cuedebug.Config.SortFields`: struct fields in name order, not source order.
     pub(crate) sort_fields: bool,
     steps: u64,
@@ -231,6 +235,7 @@ pub(crate) const DECODED_FILES: u32 = 1 << 31;
 impl Engine {
     pub fn new(registry: Arc<Registry>) -> Engine {
         Engine {
+            tracking: None,
             prog: Program::default(),
             int: Interner::default(),
             registry,
@@ -275,6 +280,7 @@ impl Engine {
             let_vertices: crate::hash::FxSet::default(),
             regexes: FxMap::default(),
             limits: Limits::default(),
+            cancellation: None,
             sort_fields: false,
             steps: 0,
             depth: 0,
@@ -352,8 +358,20 @@ impl Engine {
         root
     }
 
+    pub(crate) fn check_cancellation(&self) -> Result<(), Arc<Bottom>> {
+        if self
+            .cancellation
+            .as_ref()
+            .is_some_and(crate::CancelToken::is_cancelled)
+        {
+            return Err(Bottom::eval("evaluation cancelled").arc());
+        }
+        Ok(())
+    }
+
     /// Counts a step; returns an error once the budget is exhausted.
     pub(crate) fn step(&mut self) -> Result<(), Arc<Bottom>> {
+        self.check_cancellation()?;
         self.steps += 1;
         if self.steps > self.limits.max_steps
             || self.store.vertices.len() > self.limits.max_vertices

@@ -449,7 +449,7 @@ impl Engine {
         if !resume && x.status != Status::Unprocessed {
             return;
         }
-        self.expand_ready(v, mode, resume);
+        self.with_reader(v, |s| s.expand_ready(v, mode, resume));
     }
 
     pub(super) fn resume_cycle(&mut self, v: VertexId) {
@@ -1468,7 +1468,14 @@ impl Engine {
             .last()
             .is_some_and(|&a| self.store.v(a).in_temp);
         let waits = self.waits.get();
-        let resolved = self.parked(ctx, |s| s.resolve_ref(e, env, Some(target)));
+        let resolved = self.parked(ctx, |s| {
+            let result = s.resolve_ref(e, env, Some(target));
+            // Bare value aliases and self references have no label lookup.
+            if let Ok(Some(w)) = &result {
+                s.record_read(*w, None);
+            }
+            result
+        });
         self.attempt_only = outer_attempt;
         self.cycle_refs = outer;
         ctx.resolver = prior;

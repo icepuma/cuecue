@@ -20,6 +20,22 @@ pub fn export<E>(case: &Case<E>) -> Result<Vec<serde_json::Value>, String> {
 }
 
 fn build<E>(case: &Case<E>) -> Result<(cuecue::Context, cuecue::Built), String> {
+    let fs = case.files.iter().cloned().collect();
+    let (loader, positional, opts) = arguments(case, &fs)?;
+    let mut ctx = context();
+    let built = ctx
+        .load_instances(&loader, &positional, &opts)
+        .map_err(|mut e| {
+            e.sanitize(std::path::Path::new("/"));
+            e.to_string()
+        })?;
+    Ok((ctx, built))
+}
+
+fn arguments<'a, E>(
+    case: &Case<E>,
+    fs: &'a cuecue::MemFs,
+) -> Result<(cuecue::Loader<'a>, Vec<String>, cuecue::ArgOptions), String> {
     if std::env::var_os("CUECUE_TRACE").is_some() {
         eprintln!("case {}", case.id);
     }
@@ -58,20 +74,19 @@ fn build<E>(case: &Case<E>) -> Result<(cuecue::Context, cuecue::Built), String> 
             _ => return Err(format!("unsupported flag {a}")),
         }
     }
-    let fs: cuecue::MemFs = case.files.iter().cloned().collect();
     let mut config = cuecue::LoadConfig::new("").with_tags(tags);
     config.embed_decoder = Some(cuecue_schema::embed_decoder());
-    let loader = cuecue::Loader::with_config(&fs, config);
+    Ok((cuecue::Loader::with_config(fs, config), positional, opts))
+}
+
+fn context() -> cuecue::Context {
     let mut ctx = cuecue::Context::with_registry(cuecue_schema::registry());
     ctx.set_interpreter(cuecue_schema::interpreter());
-    let built = ctx
-        .load_instances(&loader, &positional, &opts)
-        .map_err(|mut e| {
-            e.sanitize(std::path::Path::new("/"));
-            e.to_string()
-        })?;
-    Ok((ctx, built))
+    ctx
 }
+
+#[cfg(test)]
+mod incremental;
 
 #[test]
 fn transfer_preserves_corpus_values() -> Result<(), String> {
