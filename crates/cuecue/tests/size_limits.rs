@@ -496,7 +496,7 @@ fn cached_constraint_literals_use_the_current_byte_limit() -> Result<(), Error> 
         });
         assert!(ctx.constraints(x).is_empty());
         assert_eq!(ctx.stop_reason(), Some("string byte limit exceeded"));
-        assert!(ctx.validators(x).is_empty());
+        assert_eq!(ctx.validators(x), []);
     }
     Ok(())
 }
@@ -517,7 +517,7 @@ fn validator_arguments_stop_at_the_vertex_limit() -> Result<(), Error> {
     for _ in 0..=64 {
         let validators = ctx.validators(x);
         if ctx.stop_reason().is_some() {
-            assert!(validators.is_empty());
+            assert_eq!(validators, []);
             break;
         }
         assert_eq!(validators.len(), 1);

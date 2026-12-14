@@ -49,10 +49,10 @@ fn evaluated_constraints_keep_only_unresolved_checks() -> Result<(), Error> {
         "a: uint8 & 1, b: 1 & >2, c: matchN(1,[int]) & >2 & <5",
     )?;
     for name in ["a", "b"] {
-        let v = ctx.lookup(root, name).unwrap();
+        let v = ctx.lookup(root, name).expect("declared field");
         assert_eq!(ctx.eval_expr(v), (Op::None, vec![v]));
     }
-    let v = ctx.lookup(root, "c").unwrap();
+    let v = ctx.lookup(root, "c").expect("validator");
     let (op, args) = ctx.eval_expr(v);
     assert_eq!(op, Op::And);
     assert_eq!(
@@ -75,7 +75,7 @@ fn predeclared_ranges_are_single_conjunctions() -> Result<(), Error> {
         ("c", &[Op::None]),
         ("d", &[Op::And, Op::LessEqual]),
     ] {
-        let v = ctx.lookup(root, name).unwrap();
+        let v = ctx.lookup(root, name).expect("declared field");
         let (op, args) = ctx.expr(v);
         assert_eq!(op, if name == "c" { Op::None } else { Op::And });
         assert_eq!(
@@ -101,7 +101,7 @@ fn failed_collections_and_scope_links_have_distinct_operands() -> Result<(), Err
         ("d", Op::None, Kind::TOP, false),
         ("e", Op::None, Kind::BOTTOM, false),
     ] {
-        let v = ctx.lookup(root, name).unwrap();
+        let v = ctx.lookup(root, name).expect("declared field");
         let (actual, args) = ctx.expr(v);
         assert_eq!(actual, op, "{name}");
         assert_eq!(ctx.is_concrete(args[0]), concrete, "{name}");
@@ -122,7 +122,7 @@ fn comparing_validator_arguments_does_not_evaluate_list_members() -> Result<(), 
     ",
     )?;
     for (name, op) in [("same", Op::Call), ("longer", Op::Or), ("count", Op::Or)] {
-        let v = ctx.lookup(root, name).unwrap();
+        let v = ctx.lookup(root, name).expect("declared field");
         assert_eq!(ctx.eval_expr(v).0, op, "{name}");
     }
     Ok(())

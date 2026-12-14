@@ -422,10 +422,14 @@ impl Engine {
 
     /// Reuse a single error result when a host retries after a stop.
     pub(crate) fn stop_vertex(&mut self, reason: &'static str) -> VertexId {
+        let err = self.stop(reason);
+        self.stop_error_vertex(err)
+    }
+
+    pub(crate) fn stop_error_vertex(&mut self, err: Arc<Bottom>) -> VertexId {
         if let Some(v) = self.stop_error {
             return v;
         }
-        let err = self.stop(reason);
         let v = self.store.new_vertex(Label::index(0), None);
         let node = self.store.vm(v);
         node.kind = crate::Kind::BOTTOM;
