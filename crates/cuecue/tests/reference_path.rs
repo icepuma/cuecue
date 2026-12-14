@@ -277,3 +277,124 @@ fn imported_references_keep_metadata_from_their_own_load() -> Result<(), Error> 
     }
     Ok(())
 }
+
+#[test]
+fn shared_expression_operands_keep_the_alias_path() -> Result<(), Error> {
+    let mut ctx = Context::new();
+    let root = ctx.compile_str(
+        "refs.cue",
+        r"base: {
+            x: 1
+            y: x
+            z: x + 2
+            bound: >2
+            both: >0 & <3
+            split: >0
+            split: <5
+            choice: *1 | 2
+            missing: x.missing
+        }
+        alias: base",
+    )?;
+    for field in ["x", "y", "z", "bound", "both", "split", "choice", "missing"] {
+        let path = format!("alias.{field}");
+        let v = ctx.lookup(root, &path).expect("alias member");
+        let target = ctx.dereference(v).expect("target");
+        let expected = if field == "y" { "base.x" } else { &path };
+        assert_eq!(ctx.path_string(target), expected);
+        let (_, operands) = ctx.expr(v);
+        assert!(!operands.is_empty());
+        for arg in &operands {
+            assert_eq!(ctx.path_string(*arg), path, "{field}");
+        }
+        if field == "y" {
+            let (base, scope) = ctx.reference_path(operands[0]).expect("scope");
+            assert_eq!(base, root);
+            assert_eq!(scope.selectors(), [Selector::Field("base")]);
+        }
+    }
+    for (field, expected, count) in [
+        ("bound", "alias.bound", 1),
+        ("both", "alias.both", 2),
+        ("split", "alias.split", 2),
+        ("choice", "base.choice", 2),
+    ] {
+        let v = ctx.lookup(root, &format!("alias.{field}")).expect("alias");
+        let data = ctx.eval(v);
+        for (_, operands) in [ctx.eval_expr(v), ctx.expr(data)] {
+            assert_eq!(operands.len(), count, "{field}");
+            for arg in operands {
+                assert_eq!(ctx.path_string(arg), expected, "{field}");
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn expression_paths_distinguish_list_arguments_and_slice_bounds() -> Result<(), Error> {
+    let mut ctx = Context::new();
+    let root = ctx.compile_str(
+        "refs.cue",
+        r"base: {a: and([1, int]), o: or([1, 2]), l: [1, 2], f: or(l), s: l[:1],
+            e: {or([1, 2])}, ref: {or(l)}}
+        alias: base",
+    )?;
+    for parent in ["base", "alias"] {
+        for (field, list) in [("a", "a"), ("o", "o"), ("f", "l"), ("e", "e"), ("ref", "l")] {
+            let v = ctx
+                .lookup(root, &format!("{parent}.{field}"))
+                .expect("call");
+            let (_, operands) = ctx.expr(v);
+            assert_eq!(operands.len(), 2);
+            for (i, operand) in operands.into_iter().enumerate() {
+                assert_eq!(ctx.path_string(operand), format!("{parent}.{list}[{i}]"));
+            }
+        }
+        let path = format!("{parent}.s");
+        let v = ctx.lookup(root, &path).expect("slice");
+        let (_, operands) = ctx.expr(v);
+        assert_eq!(ctx.path_string(operands[0]), path);
+        assert!(!ctx.exists(operands[1]));
+        assert_eq!(ctx.path_string(operands[1]), "");
+        assert_eq!(ctx.path_string(operands[2]), path);
+    }
+    Ok(())
+}
+
+#[test]
+fn semantic_list_operands_select_defaults_and_remake_empty_results() -> Result<(), Error> {
+    use cuecue::{Kind, Op};
+
+    let mut ctx = Context::new();
+    for (name, expected) in [("and", Op::And), ("or", Op::Or)] {
+        let root = ctx.compile_str("expr.cue", &format!("a: {name}(*[1, 2] | [3])"))?;
+        let a = ctx.lookup(root, "a").expect("call");
+        let (op, args) = ctx.expr(a);
+        assert_eq!(op, expected);
+        assert_eq!(args.len(), 2);
+        for (i, operand) in args.into_iter().enumerate() {
+            assert_eq!(ctx.path_string(operand), format!("a[{i}]"));
+            assert_eq!(ctx.int64(operand)?, [1, 2][i]);
+        }
+        for list in ["[]", "{x: 1}"] {
+            let root = ctx.compile_str("expr.cue", &format!("a: {name}({list})"))?;
+            let a = ctx.lookup(root, "a").expect("call");
+            let (op, args) = ctx.expr(a);
+            assert_eq!(op, Op::None);
+            assert_eq!(args.len(), 1);
+            let result = args[0];
+            assert_eq!(ctx.path_string(result), "a");
+            if name == "and" {
+                assert_eq!(ctx.incomplete_kind(result), Kind::TOP);
+                assert!(ctx.value_err(result).is_none());
+            } else {
+                let err = ctx.value_err(result).expect("empty disjunction");
+                let diagnostic = &ctx.task_error(&err).diagnostics[0];
+                assert_eq!(diagnostic.msg, "empty list in call to or");
+                assert!(diagnostic.incomplete);
+            }
+        }
+    }
+    Ok(())
+}

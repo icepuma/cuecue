@@ -144,23 +144,24 @@ impl Runtime {
                 cs.into_iter().map(|c| self.remake_conj(c)).collect(),
             ),
         };
-        // Like Go's `remakeValue`, a value remade here takes the place of `v`: its label
-        // and parent, so that paths and references through it are `v`'s. Only values made
-        // by this call: re-parenting an existing vertex could make a cycle.
-        let owner = self.eng.store.v(self.declaration_vertex(v));
-        let (label, parent) = (owner.label, owner.parent);
-        for &x in &xs {
+        self.place_operands(v, start, &xs);
+        (op, xs)
+    }
+
+    // Only reparent detached operands made by this call. Remaking an
+    // existing vertex would change other references and can create a cycle.
+    fn place_operands(&mut self, v: VertexId, start: usize, xs: &[VertexId]) {
+        let owner = self.declaration_vertex(v);
+        for &x in xs {
             let y = self.eng.store.v(x);
             if x.0 as usize >= start
                 && self.eng.store.zero != Some(x)
                 && y.parent.is_none()
                 && y.label == Label::index(0)
             {
-                self.eng.store.vm(x).label = label;
-                self.eng.store.set_parent(x, parent);
+                self.place_result(owner, x);
             }
         }
-        (op, xs)
     }
 
     /// The top-level operation of `v`'s evaluated value and its operands (Go's
@@ -174,6 +175,13 @@ impl Runtime {
             return (Op::None, Vec::new());
         }
         let w = self.resolved(v);
+        let start = self.eng.store.vertices.len();
+        let (op, xs) = self.evaluated_operands(v, w);
+        self.place_operands(v, start, &xs);
+        (op, xs)
+    }
+
+    fn evaluated_operands(&mut self, v: VertexId, w: VertexId) -> (Op, Vec<VertexId>) {
         let x = self.eng.store.v(w);
         if x.is_disjunction {
             let ds = x.disjunction_values();
@@ -325,7 +333,7 @@ impl Runtime {
                 let keep = self.surviving(&elems, env, close);
                 let a: Vec<VertexId> = keep.into_iter().map(|x| re(self, x)).collect();
                 if let [x] = a.as_slice() {
-                    return self.expr(*x);
+                    return self.nested_expr(v, *x);
                 }
                 (Op::Or, a)
             }
@@ -371,22 +379,19 @@ impl Runtime {
                 )
             }
             Ir::Call { func, args, .. } => {
-                let f = match self.eng.prog.ir(func) {
-                    Ir::Builtin(f) => Some(*f),
-                    _ => None,
-                };
-                let name = f
-                    .and_then(|f| self.eng.registry.func(f))
-                    .map(|f| f.name.clone());
-                if let (Some(n @ ("and" | "or")), [arg]) = (name.as_deref(), args.as_slice()) {
-                    let op = if n == "and" { Op::And } else { Op::Or };
-                    let l = re(self, *arg);
-                    let elems: Vec<VertexId> =
-                        self.fields(l).into_iter().map(|f| f.value).collect();
-                    return match elems.as_slice() {
-                        [] => (Op::None, vec![v]),
-                        _ => (op, elems),
+                if let (Ir::Builtin(f), [arg]) = (self.eng.prog.ir(func), args.as_slice()) {
+                    let op = if self.eng.registry.lookup("", "and") == Some(*f) {
+                        Some(Op::And)
+                    } else if self.eng.registry.lookup("", "or") == Some(*f) {
+                        Some(Op::Or)
+                    } else {
+                        None
                     };
+                    if let Some(op) = op {
+                        let list = re(self, *arg);
+                        self.place_result(self.declaration_vertex(v), list);
+                        return self.list_operands(list, op, self.eng.prog.pos(func));
+                    }
                 }
                 let mut a = vec![re(self, func)];
                 a.extend(args.into_iter().map(|x| re(self, x)));
@@ -395,6 +400,31 @@ impl Runtime {
             Ir::Struct(sid) => self.struct_expr(v, e, sid, env, close),
             _ => (Op::None, vec![v]),
         }
+    }
+
+    // A surviving term or sole embedding takes the field's path before
+    // we inspect its own operands, which can include list elements.
+    fn nested_expr(&mut self, v: VertexId, term: VertexId) -> (Op, Vec<VertexId>) {
+        self.place_result(self.declaration_vertex(v), term);
+        crate::engine::grow_stack(|| self.expr(term))
+    }
+
+    /// Go's `Value.Expr` interprets `and` and `or` through the list iterator.
+    /// Empty and non-list arguments yield a single identity or error operand.
+    fn list_operands(&mut self, list: VertexId, op: Op, pos: Pos) -> (Op, Vec<VertexId>) {
+        let list = self.concrete_default(list).unwrap_or(list);
+        if self.list_info(list).is_some() {
+            let (_, elements) = self.walk_members(list);
+            if !elements.is_empty() {
+                return (op, elements);
+            }
+        }
+        let value = if op == Op::And {
+            Value::Top
+        } else {
+            Value::bottom(crate::Bottom::incomplete("empty list in call to or").at(pos))
+        };
+        (Op::None, vec![self.remake_value(value)])
     }
 
     /// Go's embedding split: `{#A, b: 1}` is `And` of `#A` and `{b: 1}`.
@@ -456,7 +486,7 @@ impl Runtime {
             .collect();
         a.extend(rest);
         if let [x] = a.as_slice() {
-            return self.expr(*x);
+            return self.nested_expr(v, *x);
         }
         (Op::And, a)
     }

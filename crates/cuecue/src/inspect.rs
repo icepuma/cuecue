@@ -6,6 +6,7 @@ use crate::context::{Context, Value};
 use crate::error::Error;
 use cuecue_eval::{
     Attr, Conjunct, Constraint, Decl, Expr, Hoisted, Kind, Literal, Op, Reference, SrcKind,
+    VertexId,
 };
 
 /// A field of a struct or an element of a list.
@@ -413,9 +414,46 @@ impl Context {
     /// (resolved in that conjunct's environment, so it works below an unresolved
     /// disjunction), else `v`. A failed resolution returns an error value at the original path.
     pub fn dereference(&mut self, v: Value) -> Option<Value> {
-        self.rt
-            .dereference(v.vertex(self.id))
-            .map(|id| self.id.value(id))
+        let id = self.rt.dereference(v.vertex(self.id))?;
+        Some(self.at_original_path(v, id))
+    }
+
+    // Keep an alias's parent link for a value remade at the same field.
+    // A reference target and an existing disjunct have their own paths.
+    fn at_original_path(&self, v: Value, id: VertexId) -> Value {
+        let base = v.vertex(self.id);
+        if id == base
+            || (self.linked_parent(v).is_some()
+                && !self.rt.is_zero(id)
+                && self.rt.parent(id) == self.rt.parent(base)
+                && self.rt.label(id) == self.rt.label(base))
+        {
+            v.with_vertex(id)
+        } else {
+            self.id.value(id)
+        }
+    }
+
+    fn expression_values(&mut self, v: Value, op: Op, ids: Vec<VertexId>) -> (Op, Vec<Value>) {
+        let args = ids
+            .into_iter()
+            .map(|id| {
+                let arg = self.at_original_path(v, id);
+                // The semantic operands of and(list) and or(list) are children
+                // of the remade list. Respect the parent link on the list.
+                if matches!(op, Op::And | Op::Or)
+                    && self.linked_parent(v).is_some()
+                    && self.linked_parent(arg).is_none()
+                    && self.rt.label(id).as_index().is_some()
+                    && let Some(parent) = self.rt.parent(id)
+                    && self.rt.list_info(parent).is_some()
+                {
+                    return self.child(v.with_vertex(parent), id);
+                }
+                arg
+            })
+            .collect();
+        (op, args)
     }
 
     /// The top-level operation of `v` as written and its operands (Go's `Value.Expr`):
@@ -425,7 +463,7 @@ impl Context {
     /// to tell an omitted bound from an explicit index.
     pub fn expr(&mut self, v: Value) -> (Op, Vec<Value>) {
         let (op, a) = self.rt.expr(v.vertex(self.id));
-        (op, a.into_iter().map(|id| self.id.value(id)).collect())
+        self.expression_values(v, op, a)
     }
 
     /// [`Context::expr`] of `v`'s evaluated value (Go's `v.Eval().Expr()`): an unresolved
@@ -434,7 +472,7 @@ impl Context {
     /// `(And, [int, >10, <1000])`, a lone `>0` is `(Greater, [0])`); others `(None, [v])`.
     pub fn eval_expr(&mut self, v: Value) -> (Op, Vec<Value>) {
         let (op, a) = self.rt.eval_expr(v.vertex(self.id));
-        (op, a.into_iter().map(|id| self.id.value(id)).collect())
+        self.expression_values(v, op, a)
     }
 
     /// The kind of `v` if it is concrete (Go's `Value.Kind`): structs and lists count, a
