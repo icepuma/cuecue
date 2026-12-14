@@ -14,7 +14,7 @@ use crate::hash::FxMap;
 pub struct Sym(pub u32);
 
 /// String interner. Owned by an evaluation runtime.
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Clone)]
 pub struct Interner {
     map: FxMap<Arc<str>, Sym>,
     strs: Vec<Arc<str>>,
@@ -22,6 +22,20 @@ pub struct Interner {
     // Those fields have an exact byte identity and a separate display name.
     byte_ids: FxMap<Arc<[u8]>, Sym>,
     byte_names: FxMap<Sym, Arc<[u8]>>,
+}
+
+impl Default for Interner {
+    fn default() -> Self {
+        let mut table = Self {
+            map: FxMap::default(),
+            strs: Vec::new(),
+            byte_ids: FxMap::default(),
+            byte_names: FxMap::default(),
+        };
+        // Go's runtime reserves symbol zero for the top identifier.
+        table.intern("_");
+        table
+    }
 }
 
 impl Interner {

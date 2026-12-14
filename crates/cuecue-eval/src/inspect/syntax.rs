@@ -704,20 +704,11 @@ impl Runtime {
                 }
             }
         }
-        let order = |rt: &Self, c: &Conjunct| -> (u32, Option<crate::ir::Pos>) {
+        let order = |rt: &Self, c: &Conjunct| -> (u16, Option<Pos>) {
             let ConjExpr::Expr(e) = c.expr else {
                 return (100, None);
             };
-            let k = match rt.eng.prog.ir(e) {
-                Ir::Top => 0,
-                Ir::Basic(_) => 1,
-                Ir::FieldRef { .. } => 2,
-                Ir::Null | Ir::Bool(_) | Ir::Num(_) | Ir::Str(_) | Ir::Bytes(_) => 10,
-                Ir::Bound { .. } => 20,
-                Ir::Struct(_) | Ir::List { .. } => 500,
-                Ir::Bottom(_) => 100,
-                _ => 25,
-            };
+            let k = source_order(rt.eng.prog.ir(e));
             let p = rt.eng.prog.pos(e);
             (k, (!p.is_none()).then_some(p))
         };
@@ -1535,20 +1526,27 @@ impl Syn<'_> {
             }
         };
         let mut names = names.into_iter();
-        let mut x = match names.next() {
-            Some(n) => Expr::Ident(n),
-            None => match labels.first() {
-                Some(_) => Expr::Ident(String::new()),
-                None => Expr::Ident("ROOT".into()),
-            },
+        let mut labels = labels.into_iter();
+        let root = if let Some(name) = names.next() {
+            name
+        } else if let Some(l) = labels.next() {
+            // Go's makeAlternativeReference uses an identifier for the
+            // first path step, including an index in a selected list.
+            if l.as_index().is_some() {
+                let name = self.rt.eng.int.str(l.sym());
+                if !cuecue_syntax::literal::is_valid_ident(name) {
+                    return None;
+                }
+                name.to_owned()
+            } else {
+                l.selector(&self.rt.eng.int)
+            }
+        } else {
+            "ROOT".into()
         };
+        let mut x = Expr::Ident(root);
         for n in names {
             x = Expr::Selector(Box::new(x), n);
-        }
-        let mut labels = labels.into_iter();
-        if matches!(&x, Expr::Ident(n) if n.is_empty()) {
-            let l = labels.next()?;
-            x = Expr::Ident(l.selector(&self.rt.eng.int));
         }
         for l in labels {
             x = match l.as_index() {
@@ -2078,16 +2076,7 @@ impl Syn<'_> {
         if self.injected(e, x) || self.predeclared(x).is_some() {
             return (25, Pos::NONE);
         }
-        let t = match prog.ir(x) {
-            Ir::Top => 0,
-            Ir::Basic(_) => 1,
-            Ir::FieldRef { .. } => 2,
-            Ir::Null | Ir::Bool(_) | Ir::Num(_) | Ir::Str(_) | Ir::Bytes(_) => 10,
-            Ir::Bound { .. } => 20,
-            Ir::Struct(_) | Ir::List { .. } => 500,
-            _ => 25,
-        };
-        (t, prog.pos(x))
+        (source_order(prog.ir(x)), prog.pos(x))
     }
 
     /// Whether `x`, beside `e`, is a value the host injected (`@embed`): it comes from
@@ -2786,6 +2775,20 @@ impl Syn<'_> {
         } else {
             result
         }
+    }
+}
+
+/// Go's `typeOrder` for source expressions. A bound expression has
+/// ordinary expression order. Only an evaluated bound value sorts earlier.
+fn source_order(expr: &Ir) -> u16 {
+    match expr {
+        Ir::Top => 0,
+        Ir::Basic(_) => 1,
+        Ir::FieldRef { .. } => 2,
+        Ir::Null | Ir::Bool(_) | Ir::Num(_) | Ir::Str(_) | Ir::Bytes(_) => 10,
+        Ir::Struct(_) | Ir::List { .. } => 500,
+        Ir::Bottom(_) => 100,
+        _ => 25,
     }
 }
 

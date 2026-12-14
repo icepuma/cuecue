@@ -312,9 +312,10 @@ impl Printer<'_> {
             } else if self.ctx.list_info(v).is_none()
                 && self.ctx.literal(v).is_none()
                 && !self.is_struct(v)
-                && matches!(self.ctx.incomplete_kind(v), Kind::BOTTOM | Kind::TOP)
+                && self.ctx.incomplete_kind(v) == Kind::BOTTOM
             {
-                // An incomplete value prints as written, like Go's fallback to expressions.
+                // A top value prints as `_`, even if it came from a self-reference.
+                // Only a bottom still needs Go's expression fallback here.
                 self.file(v)
             } else {
                 let postfix = self.postfix;

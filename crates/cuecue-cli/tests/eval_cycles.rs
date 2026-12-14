@@ -83,6 +83,42 @@ fn eval_distinguishes_concrete_checks_from_existing_errors() -> io::Result<()> {
     Ok(())
 }
 
+#[test]
+fn eval_preserves_source_order_for_unevaluated_bounds() -> io::Result<()> {
+    for source in [
+        "x: int, a: x+1 & >0",
+        "x: int, a: >0 & x+1",
+        "x: int, a: x+1, a: <=5",
+        "x: int, a: int & x+1, a: <=5",
+        "x: int, a: x+1 & !=x",
+        "x: int, a: x+1 & <=5 & int8",
+    ] {
+        compare(source, &["eval", "-i", "-"])?;
+        compare(source, &["eval", "-i", "-e", "a", "-"])?;
+    }
+    Ok(())
+}
+
+#[test]
+fn eval_prints_self_references_in_selected_values() -> io::Result<()> {
+    for source in [
+        "a:a",
+        "a:b, b:a",
+        "a: a & _",
+        "a: a | _",
+        "a: [a[0]+1]",
+        "a: [a[0]+1, a[1]+1]",
+        "b: 1, a: [a[0]+1,a[1]+1,a[2]+1]",
+        "foo:1, bar:2, a:[a[0]+1,a[1]+1,a[2]+1,a[3]+1]",
+        "a: [a[1]+1, a[0]+1]",
+        "a: {x:int,y:x+1}",
+    ] {
+        compare(source, &["eval", "-e", "a", "-"])?;
+        compare(source, &["eval", "-i", "-e", "a", "-"])?;
+    }
+    Ok(())
+}
+
 fn compare(source: &str, args: &[&str]) -> io::Result<()> {
     let go = stdin::run_with_experiment("cue", args, source, "")?;
     let rust = stdin::run_with_experiment(env!("CARGO_BIN_EXE_cuecue"), args, source, "")?;
