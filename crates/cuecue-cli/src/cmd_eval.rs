@@ -25,7 +25,7 @@ fn reject_unsupported(a: &EvalArgs) -> Result<()> {
     Ok(())
 }
 
-fn opts(a: &EvalArgs) -> LoadOpts<'_> {
+fn opts<'a>(a: &'a EvalArgs, mode: &'static str) -> LoadOpts<'a> {
     let mut data = cuecue::DataOptions::default();
     data.path.clone_from(&a.path);
     data.with_context = EvalArgs::on(a.with_context);
@@ -39,6 +39,7 @@ fn opts(a: &EvalArgs) -> LoadOpts<'_> {
     build.schema_package.clone_from(&a.package);
     LoadOpts {
         build,
+        file_mode: Some(mode),
         tags: &a.inject,
         tag_vars: EvalArgs::on(a.inject_vars),
         proto: (&a.proto_path, a.package.as_deref()),
@@ -56,9 +57,10 @@ pub(crate) fn export(a: &EvalArgs) -> Result<()> {
 /// its own, reports one that fails and goes on with the others.
 fn export_as(a: &EvalArgs, per_value: bool) -> Result<()> {
     reject_unsupported(a)?;
+    let mode = if per_value { "eval" } else { "export" };
     // Go's encoder interprets the value as a schema for these outputs, as `def` does.
     if let Some(target) = schema_target(a) {
-        return def_generate(a, &target);
+        return def_generate(a, &target, mode);
     }
     let mut sink = Sink::new(
         a.out.as_deref(),
@@ -69,7 +71,7 @@ fn export_as(a: &EvalArgs, per_value: bool) -> Result<()> {
     sink.check_form("export")?;
     sink.package.clone_from(&a.package);
     let env = Env::new()?;
-    let mut l = input::load(&env, &a.args, &opts(a))?;
+    let mut l = input::load(&env, &a.args, &opts(a, mode))?;
     let mut docs = Vec::new();
     let mut kept = Vec::new();
     let mut failed = false;
@@ -142,20 +144,6 @@ fn export_as(a: &EvalArgs, per_value: bool) -> Result<()> {
         }
         return finish(&sink, hard, &out);
     }
-    if EvalArgs::on(a.list) && !has_data(&a.args) {
-        let all = docs.into_iter().map(|(_, e)| e).collect();
-        docs = vec![(String::new(), cuecue::Exported::List(all))];
-        let tags = std::mem::take(&mut sink.yaml_metadata)
-            .into_iter()
-            .enumerate();
-        let tags = tags.flat_map(|(i, ts)| {
-            ts.into_iter().map(move |(mut p, t)| {
-                p.insert(0, i);
-                (p, t)
-            })
-        });
-        sink.yaml_metadata = vec![tags.collect()];
-    }
     let text = sink.encode_with(&docs, &mut |i, p| l.ctx.position(*kept.get(i)?, p))?;
     if hard.is_some() {
         return finish(&sink, hard, &text);
@@ -172,7 +160,7 @@ fn export_as(a: &EvalArgs, per_value: bool) -> Result<()> {
 
 /// Writes `text`, or with the error `hard` of a later value, writes it to stdout only (not
 /// to an output file) and fails with that error.
-fn finish(sink: &Sink, hard: Option<Fail>, text: &str) -> Result<()> {
+fn finish(sink: &Sink, hard: Option<Fail>, text: &(impl AsRef<[u8]> + ?Sized)) -> Result<()> {
     let Some(e) = hard else {
         return sink.write(text);
     };
@@ -180,26 +168,6 @@ fn finish(sink: &Sink, hard: Option<Fail>, text: &str) -> Result<()> {
         crate::output::stdout(text)?;
     }
     Err(e)
-}
-
-/// Whether the arguments name data files (`--list` then lists their documents).
-fn has_data(args: &[String]) -> bool {
-    args.iter().any(|a| {
-        a.ends_with(':')
-            || [
-                ".json",
-                ".jsonl",
-                ".ldjson",
-                ".ndjson",
-                ".yaml",
-                ".yml",
-                ".toml",
-                ".textproto",
-                ".textpb",
-            ]
-            .iter()
-            .any(|e| a.ends_with(e))
-    })
 }
 
 pub(crate) fn vet(a: &EvalArgs) -> Result<()> {
@@ -211,7 +179,7 @@ pub(crate) fn vet(a: &EvalArgs) -> Result<()> {
     // Data files that are not placed (`-l`, `--list`) are Go's orphaned files, which
     // `vetFiles` checks against the schema one document at a time, always concretely.
     let unplaced = a.path.is_empty() && !EvalArgs::on(a.list);
-    let mut o = opts(a);
+    let mut o = opts(a, "input");
     o.build.split |= unplaced;
     o.build.require_schema = unplaced;
     let mut l = input::load(&env, &a.args, &o)?;
@@ -291,7 +259,7 @@ pub(crate) fn eval(a: &EvalArgs, ignore: bool) -> Result<()> {
     popts.compact = sink.compact;
     popts.simplify = EvalArgs::on(a.simplify);
     let env = Env::new()?;
-    let mut l = input::load(&env, &a.args, &opts(a))?;
+    let mut l = input::load(&env, &a.args, &opts(a, "eval"))?;
     let n = a.expression.len();
     let mut out = String::new();
     // Like Go's runEval, an invalid value is reported (under a `// expr` header when there
@@ -340,7 +308,7 @@ pub(crate) fn eval(a: &EvalArgs, ignore: bool) -> Result<()> {
 pub(crate) fn def(a: &EvalArgs) -> Result<()> {
     reject_unsupported(a)?;
     if let Some(target) = schema_target(a) {
-        return def_generate(a, &target);
+        return def_generate(a, &target, "def");
     }
     let sink = Sink::new(
         Some(cue_out(a)),
@@ -365,7 +333,7 @@ pub(crate) fn def(a: &EvalArgs) -> Result<()> {
         popts.definitions = false;
     }
     let env = Env::new()?;
-    let mut l = input::load(&env, &a.args, &opts(a))?;
+    let mut l = input::load(&env, &a.args, &opts(a, "def"))?;
     // The output targets the language version of the first instance that has one (its
     // module's, else --language-version), as Go's `TargetLanguageVersion`.
     popts.language_version = l
@@ -501,7 +469,7 @@ fn schema_target(a: &EvalArgs) -> Option<SchemaTarget> {
 
 /// Generates a JSON Schema or `OpenAPI` document from the instance and writes it in the
 /// target encoding.
-fn def_generate(a: &EvalArgs, t: &SchemaTarget) -> Result<()> {
+fn def_generate(a: &EvalArgs, t: &SchemaTarget, mode: &'static str) -> Result<()> {
     use cuecue_schema::{cue::CueValue, generate, openapi};
     let sink = Sink::new(
         Some(&t.enc),
@@ -510,7 +478,7 @@ fn def_generate(a: &EvalArgs, t: &SchemaTarget) -> Result<()> {
         false,
     )?;
     let env = Env::new()?;
-    let loaded = input::load(&env, &a.args, &opts(a))?;
+    let loaded = input::load(&env, &a.args, &opts(a, mode))?;
     let (Some(&(_, v)), Some(&root)) = (loaded.values.first(), loaded.roots.first()) else {
         return Ok(());
     };

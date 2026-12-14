@@ -4,7 +4,7 @@ use std::process::{Command, Output, Stdio};
 pub(super) fn run_with_experiment(
     bin: &str,
     args: &[&str],
-    input: &str,
+    input: &(impl AsRef<[u8]> + ?Sized),
     experiment: &str,
 ) -> io::Result<Output> {
     let mut child = Command::new(bin)
@@ -17,7 +17,7 @@ pub(super) fn run_with_experiment(
         .spawn()?;
     // Help and flag errors can close stdin before the write.
     if let Some(mut stdin) = child.stdin.take()
-        && let Err(e) = stdin.write_all(input.as_bytes())
+        && let Err(e) = stdin.write_all(input.as_ref())
         && e.kind() != io::ErrorKind::BrokenPipe
     {
         return Err(e);

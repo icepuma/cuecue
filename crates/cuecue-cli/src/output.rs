@@ -178,7 +178,7 @@ impl Sink {
 
     /// Encodes exported documents, with `cue`'s separators (not `--out cue`: see
     /// [`Sink::cue`]).
-    pub(crate) fn encode(&self, docs: &[(String, cuecue::Exported)]) -> Result<String> {
+    pub(crate) fn encode(&self, docs: &[(String, cuecue::Exported)]) -> Result<Vec<u8>> {
         self.encode_with(docs, &mut |_, _| None)
     }
 
@@ -188,8 +188,8 @@ impl Sink {
         &self,
         docs: &[(String, cuecue::Exported)],
         pos: &mut dyn FnMut(usize, &str) -> Option<String>,
-    ) -> Result<String> {
-        let mut out = String::new();
+    ) -> Result<Vec<u8>> {
+        let mut out = Vec::new();
         for (i, (path, e)) in docs.iter().enumerate() {
             let j;
             let data = if self.format == Format::Json {
@@ -205,30 +205,35 @@ impl Sink {
             };
             let Some(root) = data.root() else { continue };
             if i > 0 && self.format == Format::Yaml {
-                out.push_str("---\n");
+                out.extend_from_slice(b"---\n");
             }
             match self.format {
                 Format::Json => {
-                    out.push_str(&json::encode(
-                        root,
-                        if self.compact { "" } else { "    " },
-                        self.escape,
-                    ));
-                    out.push('\n');
+                    out.extend(
+                        json::encode(root, if self.compact { "" } else { "    " }, self.escape)
+                            .into_bytes(),
+                    );
+                    out.push(b'\n');
                 }
-                Format::Yaml => out.push_str(&yaml::encode(root, self.indent_seq)),
+                Format::Yaml => out.extend(yaml::encode(root, self.indent_seq).into_bytes()),
                 Format::Toml => {
-                    out.push_str(&toml::encode(root).map_err(|e| Fail::new(format!("toml: {e}")))?);
+                    out.extend(
+                        toml::encode(root)
+                            .map_err(|e| Fail::new(format!("toml: {e}")))?
+                            .into_bytes(),
+                    );
                 }
                 Format::Cue | Format::Textproto => {
                     return Err(Fail::new("internal: --out cue and textproto encode values"));
                 }
                 Format::Ini(f) => {
-                    out.push_str(&crate::encodings::encode_ini(root, f, &mut |p| pos(i, p))?);
+                    out.extend(
+                        crate::encodings::encode_ini(root, f, &mut |p| pos(i, p))?.into_bytes(),
+                    );
                 }
                 Format::Binary => match root.kind() {
-                    Kind::String(s) => out.push_str(s),
-                    Kind::Bytes(b) => out.push_str(&String::from_utf8_lossy(b)),
+                    Kind::String(s) => out.extend_from_slice(s.as_bytes()),
+                    Kind::Bytes(b) => out.extend_from_slice(b),
                     k => {
                         return Err(Fail::new(format!(
                             "cannot use value {} (type {}) as bytes",
@@ -239,8 +244,8 @@ impl Sink {
                 },
                 Format::Text => match root.kind() {
                     Kind::String(s) => {
-                        out.push_str(s);
-                        out.push('\n');
+                        out.extend_from_slice(s.as_bytes());
+                        out.push(b'\n');
                     }
                     k => {
                         let prefix = if path.is_empty() {
@@ -274,7 +279,7 @@ impl Sink {
     }
 
     /// Writes the output to stdout or the outfile.
-    pub(crate) fn write(&self, text: &str) -> Result<()> {
+    pub(crate) fn write(&self, text: &(impl AsRef<[u8]> + ?Sized)) -> Result<()> {
         let Some(f) = &self.file else {
             return stdout(text);
         };
@@ -299,7 +304,7 @@ impl Sink {
             }
             r => r,
         };
-        file.and_then(|mut w| w.write_all(text.as_bytes()))
+        file.and_then(|mut w| w.write_all(text.as_ref()))
             .map_err(|e| Fail::new(format!("error writing \"{f}\": {e}")))
     }
 }
@@ -318,12 +323,12 @@ pub(crate) fn discard_stdout() {
 }
 
 /// Writes to stdout, ignoring a closed pipe.
-pub(crate) fn stdout(text: &str) -> Result<()> {
+pub(crate) fn stdout(text: &(impl AsRef<[u8]> + ?Sized)) -> Result<()> {
     if DISCARD.load(std::sync::atomic::Ordering::Relaxed) {
         return Ok(());
     }
     let mut o = std::io::stdout().lock();
-    match o.write_all(text.as_bytes()).and_then(|()| o.flush()) {
+    match o.write_all(text.as_ref()).and_then(|()| o.flush()) {
         Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => Err(Fail::new(e.to_string())),
         _ => Ok(()),
     }

@@ -209,24 +209,32 @@ impl DataFile {
         }
     }
 
-    /// Decodes a text, JSON, JSON Lines, YAML, TOML, INI or XML (Koala) file into a tree with source spans (a YAML or
+    /// Decodes a binary, text, JSON, JSON Lines, YAML, TOML, INI or XML (Koala) file into a tree with source spans (a YAML or
     /// JSON Lines stream gives one document each). Other kinds are an error.
     pub fn decode(&self, file: FileId) -> Result<Data<'_>, cuecue_encoding::Error> {
         use cuecue_encoding::{ini, json, toml, xml, yaml};
+        if matches!(self.kind, FileKind::Binary | FileKind::Text) {
+            use cuecue_encoding::{Builder, Kind, Span};
+            let (value, len) = match (&self.content, self.kind) {
+                (Content::Bytes(bytes), FileKind::Binary) => {
+                    (Kind::Bytes(bytes.as_slice().into()), bytes.len())
+                }
+                (Content::Text(s), FileKind::Binary) => (Kind::Bytes(s.as_bytes().into()), s.len()),
+                (Content::Text(s), FileKind::Text) => (
+                    Kind::String(s.strip_prefix('\u{feff}').unwrap_or(s).into()),
+                    s.len(),
+                ),
+                _ => return Err(decode_error(file, "no matching file content")),
+            };
+            let mut b = Builder::new(file);
+            let root = b.scalar(value, Span::new(0, u32::try_from(len).unwrap_or(u32::MAX)));
+            b.document(root);
+            return Ok(b.finish());
+        }
         let Some(src) = self.text() else {
             return Err(decode_error(file, "not a text file"));
         };
         match self.kind {
-            FileKind::Text => {
-                let mut b = cuecue_encoding::Builder::new(file);
-                let end = u32::try_from(src.len()).unwrap_or(u32::MAX);
-                let root = b.string(
-                    src.strip_prefix('\u{feff}').unwrap_or(src),
-                    cuecue_encoding::Span::new(0, end),
-                );
-                b.document(root);
-                Ok(b.finish())
-            }
             FileKind::Json => json::decode(src, file),
             FileKind::Jsonl => json::decode_stream(src, file),
             FileKind::Yaml => yaml::decode_stream(src, file),
@@ -237,6 +245,9 @@ impl DataFile {
                 &f.and_then(ini::Config::flavor).unwrap_or_default(),
             ),
             FileKind::XmlKoala => xml::decode_koala(src, file),
+            FileKind::Unsupported("go" | "code") => {
+                Err(decode_error(file, "unsupported encoding \"code\""))
+            }
             FileKind::Unsupported("xml") => Err(decode_error(
                 file,
                 "xml requires a variant, such as: xml+koala",

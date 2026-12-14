@@ -300,3 +300,61 @@ fn list_arithmetic_diagnostics() -> io::Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn binary_input_and_output_preserve_arbitrary_bytes() -> io::Result<()> {
+    for data in [
+        b"".as_slice(),
+        b"abc\n",
+        b"\xef\xbb\xbf1",
+        b"\x00\xffa",
+        b"\xfe\xff\x00a",
+    ] {
+        for args in [
+            &["export", "binary:", "-"][..],
+            &["eval", "binary:", "-"],
+            &["export", "--out", "binary", "binary:", "-"],
+        ] {
+            let go = run_with_experiment("cue", args, data, "")?;
+            assert!(go.status.success(), "{go:?}");
+            let rust = run_with_experiment(RUST, args, data, "")?;
+            assert_eq!(rust, go, "{args:?} {data:?}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn list_flag_places_data_once_and_leaves_cue_expressions_separate() -> io::Result<()> {
+    for args in [
+        &["export", "--list", "-"][..],
+        &["export", "--list", "-e", "a", "-e", "b", "-"],
+        &["export", "--list", "--out", "yaml", "-"],
+        &["export", "--list", "binary:", "-"],
+        &["export", "--list", "text:", "-"],
+    ] {
+        let input = "a: 1\nb: 2\n";
+        let go = run_with_input("cue", args, input)?;
+        assert!(go.status.success(), "{go:?}");
+        assert_eq!(run_with_input(RUST, args, input)?, go, "{args:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn input_forms_report_the_command_mode() -> io::Result<()> {
+    for command in ["export", "eval", "vet", "def"] {
+        for scope in [
+            "json+json+graph:",
+            "yaml+schema:",
+            "ini+dag:",
+            "xml+koala+graph:",
+        ] {
+            let args = [command, scope, "-"];
+            let go = run_with_input("cue", &args, "{}")?;
+            assert!(!go.status.success(), "{args:?}");
+            assert_eq!(run_with_input(RUST, &args, "{}")?, go, "{args:?}");
+        }
+    }
+    Ok(())
+}

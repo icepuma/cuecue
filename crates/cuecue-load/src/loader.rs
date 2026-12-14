@@ -618,10 +618,13 @@ impl<'a> Loader<'a> {
 
     /// Reads a file; `-` is the configured stdin, if any.
     pub(crate) fn read_text(&self, fs: &dyn FileSystem, path: &str) -> std::io::Result<String> {
-        match &self.cfg.stdin {
-            Some(src) if path == "-" => Ok(src.clone()),
-            _ => fs.read_file(path),
+        if path == "-"
+            && let Some(src) = self.cfg.stdin_data()
+        {
+            return String::from_utf8(src.to_vec())
+                .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e));
         }
+        fs.read_file(path)
     }
 
     pub(crate) fn parse_src(

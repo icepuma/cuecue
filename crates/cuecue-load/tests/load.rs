@@ -642,7 +642,11 @@ fn proto_files_and_pb_qualifier() {
         (cuecue_load::FileKind::Json, false)
     );
     assert_eq!(
-        load(&["pb+pb:", "d.json"]).unwrap_err().to_string(),
+        load(&["pb+pb:", "d.json"]).unwrap(),
+        (cuecue_load::FileKind::Json, true)
+    );
+    assert_eq!(
+        load(&["pb+auto:", "d.json"]).unwrap_err().to_string(),
         "invalid tag combination"
     );
 }
@@ -831,6 +835,10 @@ fn file_scopes_are_checked_before_accessing_named_inputs() {
             r#"scoped qualifier "json:" without file"#,
         ),
         (
+            &["json+yaml:", "yaml:", "a.json"],
+            r#"scoped qualifier "json+yaml:" without file"#,
+        ),
+        (
             &["json:", "yaml:"],
             r#"scoped qualifier "yaml:" without file"#,
         ),
@@ -850,4 +858,95 @@ fn file_scopes_are_checked_before_accessing_named_inputs() {
     let args = ["json:", "C:/a.json", "yaml:", "b"].map(str::to_owned);
     let valid = loader.load(&args).unwrap();
     assert_eq!(valid[0].data.len(), 2);
+}
+
+#[test]
+fn file_scope_tags_follow_the_selected_encoding_and_interpretation() {
+    use cuecue_load::FileKind;
+    let files = fs(&[("a.json", "{}"), ("b.xml", "<r/>"), ("input", "{}")]);
+    let loader = Loader::new(&files, "");
+    let load = |scope: &str, path: &str| {
+        loader
+            .load(&[format!("{scope}:"), path.to_owned()])
+            .map(|mut instances| instances.remove(0).data.remove(0))
+    };
+    for (scope, kind) in [
+        ("json+json+compact", FileKind::Json),
+        ("data+data", FileKind::Json),
+        ("yaml+yaml+indentSequences", FileKind::Yaml),
+        ("xml+koala+koala", FileKind::XmlKoala),
+        ("xml+koala+koala=0", FileKind::Unsupported("xml")),
+        ("go", FileKind::Unsupported("code")),
+        ("go+code+lang=go", FileKind::Unsupported("code")),
+    ] {
+        assert_eq!(load(scope, "a.json").unwrap().kind, kind, "{scope}");
+    }
+    let schema = load("jsonschema+jsonschema+strict+strict=0", "input").unwrap();
+    assert_eq!(schema.tags.strict, Some(false));
+    assert_eq!(
+        load("openapi+allSchemas", "input")
+            .unwrap()
+            .tags
+            .all_schemas,
+        Some(true)
+    );
+
+    for (scope, expected) in [
+        ("json+yaml", "invalid tag combination"),
+        ("json+yaml+bad", "unknown filetype bad"),
+        ("pb+jsonschema", "invalid tag combination"),
+        ("jsonschema+data", "invalid tag combination"),
+        ("json=1", r#"cannot specify value for tag "json""#),
+        ("flavor", r#"tag "flavor" must have value (flavor=<value>)"#),
+        ("flavor=git", "tag flavor is not allowed in this context"),
+        ("auto+strict", "tag strict is not allowed in this context"),
+        ("strict", r#"field "strict" not allowed"#),
+        ("koala", r#"field "koala" not allowed"#),
+        ("koala=bad", r#"invalid boolean value for tag "koala""#),
+        ("jsonschema+allSchemas", r#"field "allSchemas" not allowed"#),
+        (
+            "openapi+openOnlyWhenExplicit",
+            r#"field "openOnlyWhenExplicit" not allowed"#,
+        ),
+        (
+            "go+lang=java",
+            r#"conflict on lang; "java" provided but need "go""#,
+        ),
+    ] {
+        let err = load(scope, "a.json").unwrap_err();
+        assert_eq!(err.to_string(), expected, "{scope}");
+    }
+    let args = ["koala:", "b.xml", "a.json"].map(str::to_owned);
+    assert_eq!(
+        loader.load(&args).unwrap_err().to_string(),
+        r#"field "koala" not allowed"#
+    );
+}
+
+#[test]
+fn binary_files_and_stdin_decode_to_bytes() {
+    let m = fs(&[("x/a.wasm", "\u{feff}a"), ("x/data.json", "abc\n")]);
+    let mut cfg = LoadConfig::new("x");
+    cfg.stdin_bytes = Some(vec![0, 255, b'a']);
+    let loader = Loader::with_config(&m, cfg);
+    let insts = loader
+        .load(&[
+            "a.wasm".into(),
+            "binary:".into(),
+            "data.json".into(),
+            "-".into(),
+        ])
+        .unwrap();
+    let data = &insts[0].data;
+    assert_eq!(data.len(), 3);
+    for (input, want) in data
+        .iter()
+        .zip([b"\x00\xffa".as_slice(), b"\xef\xbb\xbfa", b"abc\n"])
+    {
+        let doc = input.decode(cuecue_encoding::FileId(0)).unwrap();
+        assert_eq!(
+            doc.root().unwrap().kind(),
+            &cuecue_encoding::Kind::Bytes(want.into())
+        );
+    }
 }

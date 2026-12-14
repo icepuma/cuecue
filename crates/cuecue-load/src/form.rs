@@ -24,6 +24,35 @@ impl Form {
         })
     }
 
+    /// The forms that an uninterpreted input encoding can represent.
+    /// Schema interpretations determine their own supported forms.
+    pub(crate) fn check_encoding(
+        self,
+        kind: crate::FileKind,
+        mode: &str,
+    ) -> Result<(), crate::LoadError> {
+        use crate::FileKind;
+        let allowed = match kind {
+            FileKind::Json
+            | FileKind::Jsonl
+            | FileKind::Toml
+            | FileKind::Ini(_)
+            | FileKind::XmlKoala
+            | FileKind::Unsupported("xml") => self == Form::Data,
+            FileKind::Yaml => self != Form::Schema,
+            FileKind::Unsupported("proto") => matches!(self, Form::Graph | Form::Schema),
+            _ => true,
+        };
+        if !allowed {
+            return Err(crate::LoadError::new(format!(
+                "form {:?} is not supported for encoding {:?} in {mode} mode",
+                self.name(),
+                kind.encoding()
+            )));
+        }
+        Ok(())
+    }
+
     fn name(self) -> &'static str {
         match self {
             Form::Schema => "schema",

@@ -1,7 +1,7 @@
 //! Command-line style arguments: directories, `./...` patterns and files (Go's
 //! `importPaths`, `matchPackagesInFS` and `cueFilesPackage`).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::error::LoadError;
 use crate::filetype::{FileKind, extension};
@@ -424,7 +424,7 @@ impl Loader<'_> {
         {
             let form = scope.form;
             // `-` is the configured stdin, else a file named `-` (e.g. an overlay entry).
-            let path = if a == "-" && self.cfg.stdin.is_some() {
+            let path = if a == "-" && self.cfg.stdin_data().is_some() {
                 Some("-".to_owned())
             } else {
                 resolve(&self.dir, a)
@@ -460,10 +460,22 @@ impl Loader<'_> {
                 has_data = true;
                 continue;
             }
+            if let Some(f) = form
+                && interpretation.is_none()
+                && !scope.protobuf
+            {
+                f.check_encoding(kind, self.cfg.file_mode.unwrap_or("input"))?;
+            }
             if schema || !matches!(kind, FileKind::Cue | FileKind::Unsupported("proto")) {
                 let display = self.display(&loc, &path);
-                let content = if kind == FileKind::Binary && path != "-" {
-                    self.fs.read_bytes(&path).map(Content::Bytes)
+                let content = if kind == FileKind::Binary {
+                    if path == "-"
+                        && let Some(bytes) = self.cfg.stdin_data()
+                    {
+                        Ok(Content::Bytes(bytes.to_vec()))
+                    } else {
+                        self.fs.read_bytes(&path).map(Content::Bytes)
+                    }
                 } else {
                     self.read_text(&self.fs, &path).map(Content::Text)
                 }
@@ -563,7 +575,7 @@ struct FileArg<'a> {
 /// the loader checks whether any of the named files exist.
 fn parse_file_args<'a>(args: &[&'a str]) -> Result<Vec<FileArg<'a>>, LoadError> {
     let mut files = Vec::new();
-    let mut scope = Scope::default();
+    let mut qualifier = Qualifier::default();
     let mut pending = None;
     for (i, &a) in args.iter().enumerate() {
         let drive = matches!(
@@ -591,7 +603,7 @@ fn parse_file_args<'a>(args: &[&'a str]) -> Result<Vec<FileArg<'a>>, LoadError> 
                     "scoped qualifier {prefix:?} without file"
                 )));
             }
-            scope = qualifier(q)?;
+            qualifier = Qualifier::parse(q)?;
             pending = Some(a);
             continue;
         }
@@ -599,94 +611,190 @@ fn parse_file_args<'a>(args: &[&'a str]) -> Result<Vec<FileArg<'a>>, LoadError> 
         if a.is_empty() {
             return Err(LoadError::new("empty file name"));
         }
-        // Go's `encodingPinned`: `auto:`, `jsonschema:` and `openapi:` default their
-        // encoding to JSON (`encoding: *"json" | _`), so the file extension is not consulted.
-        let kind = match scope.kind {
+        files.push(qualifier.file(a)?);
+    }
+    Ok(files)
+}
+
+/// The encoding can come from the file extension. Check subsidiary tags
+/// separately for every file that follows this qualifier.
+#[derive(Default)]
+struct Qualifier<'a> {
+    scope: Scope,
+    booleans: BTreeMap<&'a str, bool>,
+    strings: BTreeMap<&'a str, &'a str>,
+    go: bool,
+    conflict: bool,
+}
+
+impl<'a> Qualifier<'a> {
+    fn parse(q: &'a str) -> Result<Self, LoadError> {
+        let mut result = Self::default();
+        let sc = &mut result.scope;
+        for tag in q.split('+') {
+            let (name, value) = tag
+                .split_once('=')
+                .map_or((tag, None), |(n, v)| (n, Some(v)));
+            if matches!(name, "flavor" | "lang") {
+                let v = value.ok_or_else(|| {
+                    LoadError::new(format!("tag {name:?} must have value ({name}=<value>)"))
+                })?;
+                if let Some(old) = result.strings.insert(name, v)
+                    && old != v
+                {
+                    return Err(LoadError::new(format!(
+                        "conflicting values for tag {name:?}: {old:?} and {v:?}"
+                    )));
+                }
+                continue;
+            }
+            if matches!(name, "koala" | "compact" | "indentSequences")
+                || SchemaTags::default().set(name, true)
+            {
+                let on = match value {
+                    None => true,
+                    Some(v) => parse_bool(v).ok_or_else(|| {
+                        LoadError::new(format!("invalid boolean value for tag {name:?}"))
+                    })?,
+                };
+                result.booleans.insert(name, on);
+                continue;
+            }
+            // Top-level tags form a set. A duplicate selects the same
+            // property again, but two distinct encodings cannot coexist.
+            if let Some(i) = Interpretation::from_qualifier(name) {
+                result.conflict |= sc.interpretation.replace(i).is_some_and(|old| old != i);
+            } else if name == "pb" {
+                sc.protobuf = true;
+            } else if let Some(f) = Form::from_qualifier(name) {
+                result.conflict |= sc.form.replace(f).is_some_and(|old| old != f);
+            } else {
+                let k = match name {
+                    "go" | "code" => {
+                        result.go |= name == "go";
+                        FileKind::Unsupported("code")
+                    }
+                    _ => FileKind::from_qualifier(name)
+                        .ok_or_else(|| LoadError::new(format!("unknown filetype {name}")))?,
+                };
+                result.conflict |= sc.kind.replace(k).is_some_and(|old| old != k);
+            }
+            if value.is_some() {
+                return Err(LoadError::new(format!(
+                    "cannot specify value for tag {name:?}"
+                )));
+            }
+        }
+        Ok(result)
+    }
+
+    fn file<'f>(&self, name: &'f str) -> Result<FileArg<'f>, LoadError> {
+        let mut scope = self.scope;
+        // A scope can be well formed but select incompatible tags. Go
+        // checks compatibility when a file actually uses that scope.
+        let schema = scope.interpretation.is_some();
+        let data = matches!(scope.kind, Some(FileKind::Text | FileKind::Binary));
+        if self.conflict
+            || schema
+                && (scope.protobuf || data || matches!(scope.form, Some(Form::Data | Form::Dag)))
+            || data && scope.form.is_some_and(|f| f != Form::Data)
+            || scope.kind == Some(FileKind::Unsupported("code")) && (schema || scope.protobuf)
+        {
+            return Err(LoadError::new("invalid tag combination"));
+        }
+        let mut kind = match scope.kind {
             Some(k) => k,
             None if scope.interpretation.is_some() => FileKind::Json,
-            None if a == "-" => FileKind::Cue,
-            None => FileKind::of_path(a).ok_or_else(|| {
-                let ext = extension(a);
+            None if name == "-" => FileKind::Cue,
+            None => FileKind::of_path(name).ok_or_else(|| {
+                let ext = extension(name);
                 LoadError::new(if ext.is_empty() {
-                    format!("no encoding specified for file {a:?}")
+                    format!("no encoding specified for file {name:?}")
                 } else {
                     format!("unknown file extension {ext}")
                 })
             })?,
         };
-        // XML without a variant (`xml+koala:`) fails when it is decoded, as Go's decoder
-        // does (`internal/encoding`).
-        let kind = match kind {
-            FileKind::Ini(f) => FileKind::Ini(scope.flavor.or(f)),
-            k => k,
-        };
-        files.push(FileArg {
-            name: a,
-            scope,
-            kind,
-        });
+        if matches!(kind, FileKind::Text | FileKind::Binary)
+            && scope.form.is_some_and(|f| f != Form::Data)
+        {
+            return Err(LoadError::new(format!(
+                "could not determine file type for file {name:?}"
+            )));
+        }
+        let code = matches!(kind, FileKind::Unsupported("go" | "code"));
+        for (&tag, &value) in &self.strings {
+            match (tag, kind) {
+                ("flavor", FileKind::Ini(_)) if value.is_empty() => {}
+                ("flavor", FileKind::Ini(_)) => {
+                    let Some(&f) = cuecue_encoding::ini::FLAVORS.iter().find(|n| **n == value)
+                    else {
+                        return Err(LoadError::new(format!(
+                            "invalid value {value:?} for tag \"flavor\"; must be one of: {}",
+                            cuecue_encoding::ini::FLAVORS.join(", ")
+                        )));
+                    };
+                    kind = FileKind::Ini(Some(f));
+                }
+                ("lang", _) if code => {
+                    if (self.go || kind == FileKind::Unsupported("go")) && value != "go" {
+                        return Err(LoadError::new(format!(
+                            "conflict on lang; {value:?} provided but need \"go\""
+                        )));
+                    }
+                }
+                _ => {
+                    return Err(unexpected_tag(
+                        tag,
+                        code || matches!(kind, FileKind::Ini(_)),
+                    ));
+                }
+            }
+        }
+        // An implicit default encoding (standard input or a schema
+        // interpretation) does not declare any encoding-specific tags.
+        let encoding = scope
+            .kind
+            .or_else(|| (scope.interpretation.is_none() && name != "-").then_some(kind));
+        let xml = encoding == Some(FileKind::Unsupported("xml"));
+        let compact = matches!(encoding, Some(FileKind::Json | FileKind::Cue));
+        let yaml = encoding == Some(FileKind::Yaml);
+        let schema = matches!(
+            scope.interpretation,
+            Some(Interpretation::JsonSchema | Interpretation::OpenApi)
+        );
+        for (&tag, &value) in &self.booleans {
+            let allowed = match tag {
+                "koala" if xml => {
+                    if value {
+                        kind = FileKind::XmlKoala;
+                    }
+                    true
+                }
+                "compact" => compact,
+                "indentSequences" => yaml,
+                "allSchemas" => scope.interpretation == Some(Interpretation::OpenApi),
+                "openOnlyWhenExplicit" => scope.interpretation == Some(Interpretation::JsonSchema),
+                "strict" | "strictKeywords" | "strictFeatures" => schema,
+                _ => false,
+            };
+            if !allowed {
+                return Err(unexpected_tag(tag, xml || compact || yaml || schema));
+            }
+            scope.tags.set(tag, value);
+        }
+        Ok(FileArg { name, scope, kind })
     }
-    Ok(files)
 }
 
-/// A `qualifier:` scope: `+`-separated encoding, form and tag qualifiers (`json`, `data`,
-/// `cue+graph`, `xml+koala`, `ini+flavor=git`).
-fn qualifier(q: &str) -> Result<Scope, LoadError> {
-    let mut sc = Scope::default();
-    for t in q.split('+') {
-        if let Some(f) = t.strip_prefix("flavor=") {
-            let Some(&name) = cuecue_encoding::ini::FLAVORS.iter().find(|n| **n == f) else {
-                return Err(LoadError::new(format!(
-                    "invalid value {f:?} for tag \"flavor\"; must be one of: {}",
-                    cuecue_encoding::ini::FLAVORS.join(", ")
-                )));
-            };
-            if let Some(old) = sc.flavor.filter(|o| *o != name) {
-                return Err(LoadError::new(format!(
-                    "conflicting values for tag \"flavor\": {old:?} and {name:?}"
-                )));
-            }
-            sc.flavor = Some(name);
-            continue;
-        }
-        // Go's `TagSubsidiaryBool` tags: `strict`, `strictKeywords=0`.
-        let (name, val) = t.split_once('=').map_or((t, None), |(n, v)| (n, Some(v)));
-        if SchemaTags::default().set(name, true) {
-            let on = match val {
-                None => true,
-                Some(v) => parse_bool(v).ok_or_else(|| {
-                    LoadError::new(format!("invalid boolean value for tag {name:?}"))
-                })?,
-            };
-            sc.tags.set(name, on);
-            continue;
-        }
-        let dup = if let Some(i) = Interpretation::from_qualifier(t) {
-            sc.interpretation.replace(i).is_some()
-        } else if t == "pb" {
-            std::mem::replace(&mut sc.protobuf, true)
-        } else if let Some(k) = FileKind::from_qualifier(t) {
-            match (sc.kind, k) {
-                // `xml+koala`
-                (Some(FileKind::Unsupported("xml")), FileKind::XmlKoala)
-                | (Some(FileKind::XmlKoala), FileKind::Unsupported("xml")) => {
-                    sc.kind = Some(FileKind::XmlKoala);
-                    false
-                }
-                _ => sc.kind.replace(k).is_some(),
-            }
-        } else if let Some(f) = Form::from_qualifier(t) {
-            sc.form.replace(f).is_some()
-        } else {
-            // Go's `parseScope` names the tag without its `=value`.
-            let name = t.split_once('=').map_or(t, |(n, _)| n);
-            return Err(LoadError::new(format!("unknown filetype {name}")));
-        };
-        if dup {
-            return Err(LoadError::new("invalid tag combination"));
-        }
-    }
-    Ok(sc)
+/// Go distinguishes an unknown field in a defined tag schema from a
+/// qualifier that accepts no tags of this type at all.
+fn unexpected_tag(name: &str, has_schema: bool) -> LoadError {
+    LoadError::new(if has_schema {
+        format!("field {name:?} not allowed")
+    } else {
+        format!("tag {name} is not allowed in this context")
+    })
 }
 
 /// The file type a `qualifier:` sets for the files after it.
@@ -694,7 +802,6 @@ fn qualifier(q: &str) -> Result<Scope, LoadError> {
 struct Scope {
     kind: Option<FileKind>,
     form: Option<Form>,
-    flavor: Option<&'static str>,
     /// `pb`: the protobuf JSON interpretation.
     protobuf: bool,
     /// `auto`, `jsonschema`, `openapi`.

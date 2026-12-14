@@ -82,7 +82,7 @@ pub(crate) fn classify(env: &Env, args: &[String], cue: CueFiles) -> Result<Vec<
     }
     let mut cfg = LoadConfig::new(env.cwd.clone());
     if args.iter().any(|a| a == "-") {
-        cfg.stdin = Some(read_stdin()?);
+        cfg.stdin_bytes = Some(read_stdin_bytes()?);
     }
     let fs = OsFs::new(&env.root);
     let insts = Loader::with_config(&fs, cfg)
@@ -124,9 +124,13 @@ pub(crate) fn classify(env: &Env, args: &[String], cue: CueFiles) -> Result<Vec<
 }
 
 pub(crate) fn read_stdin() -> Result<String> {
-    let mut s = String::new();
+    String::from_utf8(read_stdin_bytes()?).map_err(|e| Fail::new(format!("read stdin: {e}")))
+}
+
+fn read_stdin_bytes() -> Result<Vec<u8>> {
+    let mut s = Vec::new();
     io::stdin()
-        .read_to_string(&mut s)
+        .read_to_end(&mut s)
         .map_err(|e| Fail::new(format!("read stdin: {e}")))?;
     Ok(s)
 }
@@ -165,6 +169,7 @@ impl DataFile {
 #[derive(Debug, Default)]
 pub(crate) struct LoadOpts<'a> {
     pub build: cuecue::ArgOptions,
+    pub file_mode: Option<&'static str>,
     /// `-t`
     pub tags: &'a [String],
     /// `-T`
@@ -338,6 +343,7 @@ pub(crate) fn instances(
 ) -> Result<(Vec<cuecue::Instance>, cuecue::Context)> {
     let mut cfg = LoadConfig::new(env.cwd.clone());
     cfg.embed_decoder = Some(cuecue_schema::embed_decoder());
+    cfg.file_mode = opts.file_mode;
     cfg.tags = opts.tags.to_vec();
     cfg.tools = opts.tools;
     cfg.proto_paths = opts.proto.0.to_vec();
@@ -354,7 +360,7 @@ pub(crate) fn instances(
     if let Some(s) = &opts.stdin {
         cfg.stdin = Some(s.clone());
     } else if args.iter().any(|a| a == "-") {
-        cfg.stdin = Some(read_stdin()?);
+        cfg.stdin_bytes = Some(read_stdin_bytes()?);
     }
     let fs = OsFs::new(&env.root);
     let deps = crate::deps::Deps::new(&env.root, &env.root.join(&env.cwd)).map_err(Fail::new)?;
@@ -380,7 +386,10 @@ pub(crate) fn data_labels(
     let fs = OsFs::new(&env.root);
     let mut cfg = LoadConfig::new(env.cwd.clone());
     if d.display == "-" {
-        cfg.stdin = Some(d.src().to_owned());
+        match &d.file.content {
+            cuecue_load::Content::Bytes(bytes) => cfg.stdin_bytes = Some(bytes.clone()),
+            _ => cfg.stdin = Some(d.src().to_owned()),
+        }
     }
     let loader = Loader::with_config(&fs, cfg);
     let insts = loader

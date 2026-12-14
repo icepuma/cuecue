@@ -144,15 +144,17 @@ pub(crate) fn write(sink: &Sink, files: &StatsFiles) -> Result<()> {
     let text = if sink.format == Format::Cue {
         let mut popts = cuecue::PrintOptions::default();
         popts.indent = "\t".into();
-        sink.cue(&[ctx.print(v, &popts)])
+        sink.cue(&[ctx.print(v, &popts)]).into_bytes()
     } else {
         sink.encode(&[(String::new(), ctx.export(v)?)])?
     };
     if sink.file.is_some() {
         sink.write(&text)
     } else {
-        eprint!("{text}");
-        Ok(())
+        use std::io::Write as _;
+        std::io::stderr()
+            .write_all(&text)
+            .map_err(|e| Fail::new(e.to_string()))
     }
 }
 

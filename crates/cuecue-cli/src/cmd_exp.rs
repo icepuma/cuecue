@@ -117,8 +117,7 @@ fn gengotypes(a: &GengotypesArgs) -> Result<()> {
     let mut write =
         |inst: &cuecue::Instance, data: &[u8]| -> std::result::Result<(), cuecue::Error> {
             if out == "-" {
-                return output::stdout(&String::from_utf8_lossy(data))
-                    .map_err(|f| io_err(std::io::Error::other(f.msg)));
+                return output::stdout(data).map_err(|f| io_err(std::io::Error::other(f.msg)));
             }
             if !out.is_empty() {
                 return std::fs::write(&out, data).map_err(io_err);
@@ -730,9 +729,9 @@ fn writefs() -> Result<()> {
                         ))
                     })?
                 };
-                let mut buf = String::new();
+                let mut buf = Vec::new();
                 if matches!(format, output::Format::Yaml | output::Format::Toml) {
-                    buf = format!("# Code generated {}; DO NOT EDIT.\n\n", todo.tool);
+                    buf = format!("# Code generated {}; DO NOT EDIT.\n\n", todo.tool).into_bytes();
                 }
                 let v = ctx
                     .compile_str("-", &f.contents)
@@ -748,15 +747,16 @@ fn writefs() -> Result<()> {
                         popts.indent = "\t".into();
                         popts.simplify = true;
                         let text = crate::cmd_eval::def_text(&mut ctx, v, &popts, |_, _| {})?;
-                        buf.push_str(&text);
-                        if !text.ends_with('\n') {
-                            buf.push('\n');
+                        buf.extend(text.into_bytes());
+                        if !buf.ends_with(b"\n") {
+                            buf.push(b'\n');
                         }
                     }
                     output::Format::Textproto => {
-                        buf.push_str(
-                            &ctx.textproto(v, &[])
-                                .map_err(|e| Fail::new(format!("failed to encode file: {e}")))?,
+                        buf.extend(
+                            ctx.textproto(v, &[])
+                                .map_err(|e| Fail::new(format!("failed to encode file: {e}")))?
+                                .into_bytes(),
                         );
                     }
                     _ => {
@@ -765,8 +765,8 @@ fn writefs() -> Result<()> {
                             .map_err(|e| Fail::new(format!("failed to encode file: {e}")))?;
                         let mut sink = output::Sink::new(None, None, false, false)?;
                         sink.format = format;
-                        buf.push_str(
-                            &sink.encode(&[(String::new(), exported)]).map_err(|e| {
+                        buf.extend(
+                            sink.encode(&[(String::new(), exported)]).map_err(|e| {
                                 Fail::new(format!("failed to encode file: {}", e.msg))
                             })?,
                         );

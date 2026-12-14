@@ -23,6 +23,8 @@ pub enum TagVar {
 pub struct LoadConfig {
     /// The working directory; arguments are relative to it. `""` is the filesystem root.
     pub dir: String,
+    /// Command mode reported for unsupported file forms. Defaults to `input`.
+    pub file_mode: Option<&'static str>,
     /// The module root (the directory holding `cue.mod`). `None` searches upwards from `dir`.
     pub module_root: Option<String>,
     /// The package to load from directories without an explicit `:pkg` qualifier: a name,
@@ -51,6 +53,9 @@ pub struct LoadConfig {
     /// The content of the file argument `-` (Go's `Config.Stdin`); positions name it `-`.
     /// Without it, `-` is read as a file named `-` in the loader's directory.
     pub stdin: Option<String>,
+    /// Raw input for `-` when the source can contain arbitrary bytes.
+    /// If both are set, the text in [`Self::stdin`] takes precedence.
+    pub stdin_bytes: Option<Vec<u8>>,
     /// Decodes embedded files of types the loader does not know (`@embed(type=jsonschema)`,
     /// `openapi`) to CUE source, so hosts can plug in schema converters.
     pub embed_decoder: Option<EmbedDecoder>,
@@ -125,6 +130,13 @@ impl LoadConfig {
     pub fn with_overlay(mut self, path: impl Into<String>, content: impl Into<String>) -> Self {
         self.overlay.insert(path.into(), content.into());
         self
+    }
+
+    pub(crate) fn stdin_data(&self) -> Option<&[u8]> {
+        self.stdin
+            .as_deref()
+            .map(str::as_bytes)
+            .or(self.stdin_bytes.as_deref())
     }
 
     #[must_use]
