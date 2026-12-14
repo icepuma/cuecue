@@ -165,6 +165,7 @@ impl<'ctx> Context<'ctx> {
                 nested.underlying().x,
                 Expr::ArrayType { .. } | Expr::MapType { .. } | Expr::StructType { .. }
             ) {
+                literal.check(self, value);
                 self.error(
                     value.pos(),
                     format!("invalid composite literal element type {}", want.text()),

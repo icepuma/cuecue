@@ -79,19 +79,25 @@ impl<'a> Checker<'a, '_> {
         }
         let mut operands = Operands::new();
         let ty = Ty::new(self.e, self.pkg, self.file, typ, None);
-        self.literal_inputs(&ty, elts, &mut operands);
+        self.literal_inputs(root, &ty, elts, &mut operands);
         self.defer(Check::Literal(root, operands));
     }
 
     pub(super) fn slice_bounds(&mut self, root: &'a Expr, bounds: [Option<&'a Expr>; 3]) {
         let mut operands = Operands::new();
         for bound in bounds.into_iter().flatten() {
-            self.operand_input(bound, &mut operands);
+            self.operand_input(bound, &mut operands, Self::initializer);
         }
         self.defer(Check::Slice(root, operands));
     }
 
-    fn literal_inputs(&mut self, ty: &Ty<'_>, elts: &'a [Expr], checks: &mut Operands<'a>) {
+    fn literal_inputs(
+        &mut self,
+        root: &'a Expr,
+        ty: &Ty<'_>,
+        elts: &'a [Expr],
+        checks: &mut Operands<'a>,
+    ) {
         let mut base = ty.underlying();
         if let Expr::Star { x, .. } = base.x {
             base = base.at(x).underlying();
@@ -122,7 +128,10 @@ impl<'a> Checker<'a, '_> {
                     }
                     self.literal_input(value, None, checks);
                 }
-                _ => self.initializer(value),
+                _ => {
+                    self.operand_input(root, checks, Self::use_literal_values);
+                    return;
+                }
             }
         }
     }
@@ -135,17 +144,22 @@ impl<'a> Checker<'a, '_> {
             },
         ) = (hint, x)
         {
-            self.literal_inputs(&ty, elts, checks);
+            self.literal_inputs(x, &ty, elts, checks);
             return;
         }
-        self.operand_input(x, checks);
+        self.operand_input(x, checks, Self::initializer);
     }
 
-    fn operand_input(&mut self, x: &'a Expr, checks: &mut Operands<'a>) {
+    fn operand_input(
+        &mut self,
+        x: &'a Expr,
+        checks: &mut Operands<'a>,
+        check: fn(&mut Self, &'a Expr),
+    ) {
         let start = self.delayed.len();
         let before = self.errors.len();
         let outer = std::mem::replace(&mut self.in_argument, true);
-        self.initializer(x);
+        check(self, x);
         self.in_argument = outer;
         self.defer_operand_errors(x, before);
         if self.delayed.len() > start {

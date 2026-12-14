@@ -1,4 +1,14 @@
 &[
+    // For an invalid composite type Go checks values before reporting the
+    // type error. A key can be a field name and is left unresolved.
+    ("var V=[...]map[int]int{{int{field:bad}:other}}", false),
+    ("var V=[...]map[int]int{{{field:bad}:other}}", false),
+    ("var V=[...]map[int]int{{1:{field:bad}}}", false),
+    ("var V=[...]map[*int]int{{{int,len,_}:other}}", false),
+    ("var V=[...]map[int]int{{1:2,1:{field:bad}}}", false),
+    ("var V=[...]any{int{field:bad}}", false),
+    ("var V=[...]any{Unknown{field:bad}}", false),
+    ("var V=[...]any{*int{1}}", false),
     // Go removes ordinary literal bodies before checking declarations.
     ("var A = map[int]string{\"s\":2}", true),
     ("var A = map[int]string{1:\"a\",1:\"b\"}", true),

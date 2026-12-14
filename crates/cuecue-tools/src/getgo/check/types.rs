@@ -936,26 +936,12 @@ impl<'a> Checker<'a, '_> {
                 Expr::Ident(id) if self.in_argument => self.constant_dependency(&id.name),
                 Expr::CompositeLit { typ, elts, .. } => {
                     if let Some(t) = typ {
-                        self.composite_type(t);
-                        self.literal(expr, t, elts);
+                        self.composite_literal(expr, t, elts);
                     } else {
-                        // Go still checks the values. A key might be a struct
-                        // field, so it cannot resolve as a variable here.
                         let before = self.errors.len();
                         self.error(expr.pos(), "missing type in composite literal");
                         self.defer_operand_errors(expr, before);
-                        for elt in elts {
-                            let value = if let Expr::KeyValue { key, value, .. } = elt {
-                                self.checks
-                                    .unused_args
-                                    .insert(std::ptr::from_ref(key.as_ref()));
-                                value.as_ref()
-                            } else {
-                                elt
-                            };
-                            self.use_operand(value);
-                            self.defer_operand_errors(value, before);
-                        }
+                        self.use_literal_values(expr);
                     }
                 }
                 Expr::FuncLit { typ, .. } => self.signature(typ),

@@ -126,7 +126,7 @@ impl<'a> Checker<'a, '_> {
         }
     }
 
-    pub(super) fn composite_type(&mut self, t: &'a Expr) {
+    pub(super) fn composite_literal(&mut self, root: &'a Expr, t: &'a Expr, elts: &'a [Expr]) {
         // Only the literal's outer array can infer its length from the elements.
         if let Expr::ArrayType {
             len: Some(len),
@@ -136,12 +136,10 @@ impl<'a> Checker<'a, '_> {
             && matches!(len.as_ref(), Expr::Ellipsis { .. })
         {
             self.var_type(elt);
-            return;
-        }
-        let before = self.errors.len();
-        self.var_type(t);
-        if self.errors.len() == before
-            && !matches!(
+        } else {
+            let before = self.errors.len();
+            self.var_type(t);
+            if !matches!(
                 super::constraints::underlying_expr(
                     self.e,
                     self.pkg,
@@ -150,16 +148,46 @@ impl<'a> Checker<'a, '_> {
                     &BTreeSet::new()
                 ),
                 Expr::ArrayType { .. } | Expr::StructType { .. } | Expr::MapType { .. }
-            )
-        {
-            self.error(
-                t.pos(),
-                format!(
-                    "invalid composite literal type {}",
-                    self.file.type_expression(t)
-                ),
-            );
+            ) {
+                let invalid = self.defer_operand_errors(root, before);
+                self.use_literal_values(root);
+                if !invalid {
+                    self.error(
+                        t.pos(),
+                        format!(
+                            "invalid composite literal type {}",
+                            self.file.type_expression(t)
+                        ),
+                    );
+                    self.defer_operand_errors(root, before);
+                }
+                return;
+            }
         }
+        self.literal(root, t, elts);
+    }
+
+    // Without a usable type a key might be a struct field. Go resolves
+    // only the values, before it reports an invalid literal type.
+    pub(super) fn use_literal_values(&mut self, root: &'a Expr) {
+        let Expr::CompositeLit { elts, .. } = root else {
+            unreachable!()
+        };
+        let outer = std::mem::replace(&mut self.in_argument, true);
+        for elt in elts {
+            let value = if let Expr::KeyValue { key, value, .. } = elt {
+                self.checks
+                    .unused_args
+                    .insert(std::ptr::from_ref(key.as_ref()));
+                value.as_ref()
+            } else {
+                elt
+            };
+            let before = self.errors.len();
+            self.use_operand(value);
+            self.defer_operand_errors(value, before);
+        }
+        self.in_argument = outer;
     }
 
     pub(super) fn new_arg(&mut self, arg: &'a Expr, call: &'a Expr) {
