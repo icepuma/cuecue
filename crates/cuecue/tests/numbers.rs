@@ -139,3 +139,21 @@ b: yaml.Marshal(a)"#,
     }
     Ok(())
 }
+
+#[test]
+fn negation_keeps_the_unsigned_operand() -> Result<(), Error> {
+    let mut ctx = Context::new();
+    for (source, operand) in [
+        ("-26", "26"),
+        ("-0xFF", "255"),
+        ("-(3K)", "3000"),
+        ("-1.50", "1.50"),
+    ] {
+        let v = ctx.compile_str("sign.cue", source)?;
+        let (op, args) = ctx.expr(v);
+        assert_eq!(op, cuecue::Op::Subtract, "{source}");
+        assert_eq!(args.len(), 1);
+        assert_eq!(ctx.export_json(args[0])?, operand, "{source}");
+    }
+    Ok(())
+}

@@ -245,21 +245,9 @@ impl Compiler<'_> {
             }
             _ => return self.err(pos, "unsupported unary operator"),
         };
-        // Keep the unary expression when folding would erase a sign.
-        // The compact printer displays unevaluated operands, including -0
-        // and both minus signs in -(-1).
+        // A sign is an operator, even for numeric literals. Keep it for
+        // Value.Expr and for the distinction between source and computed values.
         let xe = self.expr(x);
-        if let (UnOp::Neg, Ir::Num(n)) = (op, self.prog.ir(xe))
-            && n.value().sign() > 0
-        {
-            let n = n.neg();
-            let id = self.add(Ir::Num(n), pos);
-            if let Some(t) = self.prog.lit_texts.get(&xe) {
-                let t = Arc::from(format!("-{t}"));
-                self.prog.lit_texts.insert(id, t);
-            }
-            return id;
-        }
         self.add(Ir::Unary { op, x: xe }, pos)
     }
 

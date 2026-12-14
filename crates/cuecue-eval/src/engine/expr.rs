@@ -1483,6 +1483,12 @@ impl Engine {
     /// `xe` is the operand expression and `e` the unary expression (Go's `x.X` and `x`).
     fn unary(&mut self, op: UnOp, x: &Value, xe: ExprId, e: ExprId) -> Value {
         let c = self.concrete(x);
+        // Go resolves disjunctions before checking the operator's operand kind.
+        if let Value::Vertex(w) = c
+            && self.store.v(w).is_disjunction
+        {
+            return Value::bottom(self.unresolved_disjunction(&c, self.prog.pos(e)));
+        }
         match (op, &c) {
             (_, Value::Bottom(_)) => c,
             (UnOp::Neg, Value::Num(n)) => Value::Num(n.neg()),

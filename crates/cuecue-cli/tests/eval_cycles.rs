@@ -125,3 +125,61 @@ fn compare(source: &str, args: &[&str]) -> io::Result<()> {
     assert_eq!(rust, go, "{source} {args:?}");
     Ok(())
 }
+
+#[test]
+fn definitions_preserve_the_first_literal_and_evaluate_signs() -> io::Result<()> {
+    for number in [
+        "0xFF",
+        "0b110",
+        "0o35",
+        "1.5Ki",
+        "3K",
+        "1_000.0",
+        "1e-5",
+        "1e30",
+        "0.00000000000000000000100",
+    ] {
+        compare(
+            &format!("a: {number}\nb: -{number}\nc: -({number})\nd: +{number}\n"),
+            &["def", "-"],
+        )?;
+    }
+    for expr in [
+        "255 & 0xFF",
+        "0xFF & 255",
+        "(-255) & -0xFF",
+        "-0xFF & int",
+        "[-0xFF, 0xFF]",
+        "*-0xFF | int",
+    ] {
+        compare(&format!("a: {expr}\n"), &["def", "-"])?;
+    }
+    Ok(())
+}
+
+#[test]
+fn unary_operators_resolve_choices_before_checking_kind() -> io::Result<()> {
+    for op in ["-", "+", "!", ">", "!="] {
+        for choice in [
+            "1|2",
+            "*1|*2|3",
+            "*1|2",
+            "int|bool",
+            "true|false",
+            r#""a"|"b""#,
+            "null|{}",
+            "int|float",
+            "[1]|[2]",
+        ] {
+            for source in [
+                format!("x: {op}({choice})\n"),
+                format!("a: {choice}\nx: {op}a\n"),
+            ] {
+                for args in [&["export", "-"][..], &["eval", "-c", "-"], &["def", "-"]] {
+                    compare(&source, args)?;
+                }
+            }
+        }
+    }
+    Ok(())
+}

@@ -1779,23 +1779,6 @@ impl Syn<'_> {
             }
         }
         if !m.values.is_empty() {
-            // A number keeps its source text (Go's `extractBasic`): `0x0000FF`.
-            let texts: Vec<(Num, String)> = m
-                .values
-                .iter()
-                .filter_map(|c| match c.expr {
-                    ConjExpr::Expr(e) => match self.rt.eng.prog.ir(e) {
-                        Ir::Num(n) => self
-                            .rt
-                            .eng
-                            .prog
-                            .lit_text(e)
-                            .map(|t| (n.clone(), t.to_owned())),
-                        _ => None,
-                    },
-                    ConjExpr::Value(..) => None,
-                })
-                .collect();
             let t = self.rt.eng.store.new_vertex(Label::index(0), None);
             let tx = self.rt.eng.store.vm(t);
             tx.arc_type = ArcType::Member;
@@ -1804,9 +1787,7 @@ impl Syn<'_> {
             self.rt.eng.finalize(t);
             let mut e = self.value_syntax(t);
             if let Expr::Num(n) = &e
-                && let Some((_, text)) = texts
-                    .into_iter()
-                    .find(|(x, _)| x.compare(n) == std::cmp::Ordering::Equal)
+                && let Some(text) = self.rt.literal_text(t)
             {
                 e = Expr::NumText(n.clone(), text);
             }
