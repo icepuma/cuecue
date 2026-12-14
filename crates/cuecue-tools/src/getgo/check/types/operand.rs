@@ -13,16 +13,10 @@ fn declared_type<'a>(
     x: &Expr,
 ) -> Option<&'a Spec> {
     match x {
-        Expr::Ident(n) => pkg
+        Expr::Ident(n) => file
+            .dot_package(e, &n.name)
+            .unwrap_or(pkg)
             .type_spec(&n.name)
-            .or_else(|| {
-                if !exported(&n.name) {
-                    return None;
-                }
-                file.dot_imports(e)
-                    .into_iter()
-                    .find_map(|p| p.type_spec(&n.name))
-            })
             .map(|(_, spec)| spec),
         Expr::Selector { x, sel } => {
             let path = file.imports.get(file.text(x))?;

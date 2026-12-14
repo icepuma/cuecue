@@ -317,6 +317,18 @@ impl File {
             .filter_map(|(_, _, path)| e.packages.get(path))
             .collect()
     }
+
+    // Dot imports share the file scope. Resolve each exported identifier
+    // against all of them, in source order, before checking package scope.
+    pub(super) fn dot_package<'a>(&self, e: &'a Extractor<'_>, name: &str) -> Option<&'a Package> {
+        if !exported(name) {
+            return None;
+        }
+        self.dot_imports(e)
+            .into_iter()
+            .find(|pkg| pkg.declares(name))
+    }
+
     fn arity(&self, tok: Token, specs: &[Spec], errors: &mut Vec<String>) {
         if tok == Token::Const {
             for (spec, init) in const_specs(specs) {

@@ -729,10 +729,7 @@ impl<'a> Writer<'a> {
             }
             Expr::Binary { .. } => self.binary_chain(s, x, i, seen),
             Expr::Ident(_) | Expr::Selector { .. } => {
-                let (p, name) = match x {
-                    Expr::Ident(n) => (s.pkg, n.name.as_str()),
-                    _ => s.named(self.e, x)?,
-                };
+                let (p, name) = s.named(self.e, x)?;
                 let decl = p.value_decl(name)?;
                 let key = (p.import_path.as_str(), name);
                 if decl.token != Token::Const || !seen.insert(key) {

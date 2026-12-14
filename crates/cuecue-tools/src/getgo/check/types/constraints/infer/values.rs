@@ -123,16 +123,10 @@ impl<'a> Ty<'a> {
         }
         match expr {
             Expr::Ident(n) if self.bounds.contains_key(n.name.as_str()) => None,
-            Expr::Ident(n) => {
-                if crate::getgo::exported(&n.name) {
-                    for p in self.file.dot_imports(self.e) {
-                        if p.value_decl(&n.name).is_some() || function(p, &n.name).is_some() {
-                            return Some((p, &n.name));
-                        }
-                    }
-                }
-                Some((self.pkg, &n.name))
-            }
+            Expr::Ident(n) => Some((
+                self.file.dot_package(self.e, &n.name).unwrap_or(self.pkg),
+                &n.name,
+            )),
             Expr::Selector { x, sel } => Some((
                 self.e
                     .packages

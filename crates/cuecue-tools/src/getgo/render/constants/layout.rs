@@ -427,12 +427,6 @@ impl<'a> Measure<'_, 'a> {
                         Selection::Method(method) => Kind::Function(method),
                         Selection::Field(_, member) => return self.shape(&member),
                     },
-                    Expr::Index { x, .. } | Expr::IndexList { x, .. } if basic(x).is_some() => {
-                        return self.named(o, s.pkg, basic(x)?);
-                    }
-                    Expr::Ident(n) if s.pkg.declares(&n.name) => {
-                        return self.named(o, s.pkg, &n.name);
-                    }
                     Expr::Ident(n) if n.name == "iota" => return self.untyped(Token::Int),
                     Expr::Ident(n) if matches!(n.name.as_str(), "true" | "false") => {
                         return self.scalar("bool");
@@ -542,7 +536,9 @@ impl<'a> Measure<'_, 'a> {
             {
                 Constant
             }
-            Expr::Ident(n) => declaration_mode(s.pkg, &n.name),
+            Expr::Ident(_) => s
+                .named(self.writer.e, o.expr)
+                .map_or(Value, |(pkg, name)| declaration_mode(pkg, name)),
             Expr::Selector { x, .. } => {
                 if let Some((pkg, name)) = s.named(self.writer.e, o.expr) {
                     return declaration_mode(pkg, name);

@@ -354,17 +354,8 @@ impl<'a> Ty<'a> {
             Expr::Ident(n)
                 if n.name_pos != token::NO_POS && !self.bounds.contains_key(n.name.as_str()) =>
             {
-                if self.pkg.type_spec(&n.name).is_some() {
-                    return Some((self.pkg, &n.name));
-                }
-                if crate::getgo::exported(&n.name) {
-                    for p in self.file.dot_imports(self.e) {
-                        if p.type_spec(&n.name).is_some() {
-                            return Some((p, &n.name));
-                        }
-                    }
-                }
-                None
+                let pkg = self.file.dot_package(self.e, &n.name).unwrap_or(self.pkg);
+                pkg.type_spec(&n.name).map(|_| (pkg, n.name.as_str()))
             }
             Expr::Selector { x, sel } => Some((
                 self.e

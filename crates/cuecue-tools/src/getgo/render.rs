@@ -29,11 +29,11 @@ impl<'a> Scope<'a> {
             Expr::Ident(n) if n.name == "Pointer" && self.file.unsafe_member(x).is_some() => {
                 Some((e.packages.get("unsafe")?, "Pointer"))
             }
-            Expr::Ident(n) if self.pkg.decl(&n.name).is_some() => Some((self.pkg, &n.name)),
-            Expr::Ident(n) if exported(&n.name) => {
-                let pkg = e.packages.get(self.file.imports.get(".")?)?;
-                pkg.decl(&n.name).map(|_| (pkg, n.name.as_str()))
-            }
+            Expr::Ident(n) => self
+                .file
+                .dot_package(e, &n.name)
+                .or_else(|| self.pkg.declares(&n.name).then_some(self.pkg))
+                .map(|pkg| (pkg, n.name.as_str())),
             Expr::Selector { x, sel } => Some((
                 e.packages.get(self.file.imports.get(self.file.text(x))?)?,
                 &sel.name,
