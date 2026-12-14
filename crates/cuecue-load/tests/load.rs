@@ -82,13 +82,37 @@ fn parse_cache_is_shared() {
     assert!(Arc::ptr_eq(&a[0].files[0].parsed, &b[0].files[0].parsed));
     assert_eq!(cache.hits(), 1);
     // Bounded.
-    let small = ParseCache::new(1);
+    let small = Arc::new(ParseCache::new(1));
     let m3 = fs(&[("x.cue", "x: 1"), ("y.cue", "y: 1")]);
     let cfg = LoadConfig::new("");
     Loader::with_config(&m3, cfg)
-        .with_cache(Arc::new(small))
+        .with_cache(Arc::clone(&small))
         .load(&["x.cue".into(), "y.cue".into()])
         .unwrap();
+    assert_eq!(small.len(), 1);
+}
+
+#[test]
+fn zero_capacity_does_not_retain_parsed_files() {
+    let files = fs(&[
+        ("cue.mod/module.cue", MODULE),
+        ("a.cue", "package a\nx: 1\n"),
+    ]);
+    let cache = Arc::new(ParseCache::new(0));
+    let load = || {
+        Loader::new(&files, "")
+            .with_cache(Arc::clone(&cache))
+            .load(&[])
+            .unwrap()
+    };
+    let first = load();
+    let second = load();
+    assert!(cache.is_empty());
+    assert_eq!(cache.hits(), 0);
+    assert!(!Arc::ptr_eq(
+        &first[0].files[0].parsed,
+        &second[0].files[0].parsed
+    ));
 }
 
 #[test]

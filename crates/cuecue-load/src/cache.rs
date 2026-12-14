@@ -36,10 +36,10 @@ pub(crate) fn key(path: &str, src: &str, version: Option<&str>) -> u64 {
 }
 
 impl ParseCache {
-    /// A cache holding at most `capacity` files.
+    /// A cache holding at most `capacity` files. Zero disables retention.
     pub fn new(capacity: usize) -> ParseCache {
         ParseCache {
-            capacity: capacity.max(1),
+            capacity,
             inner: Mutex::default(),
         }
     }
@@ -60,6 +60,9 @@ impl ParseCache {
     }
 
     pub(crate) fn insert(&self, file: &Arc<File>) {
+        if self.capacity == 0 {
+            return;
+        }
         let mut g = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         if g.map.len() >= self.capacity {
             // ponytail: O(n) LRU scan per eviction; fine for thousands of files, use an

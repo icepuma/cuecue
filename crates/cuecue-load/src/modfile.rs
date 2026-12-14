@@ -10,7 +10,7 @@ use crate::error::LoadError;
 pub const LATEST_LANGUAGE_VERSION: &str = "v0.18.0";
 
 /// A module: its root directory and what `cue.mod/module.cue` declares.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct Module {
     /// The module root in the filesystem it was loaded from.

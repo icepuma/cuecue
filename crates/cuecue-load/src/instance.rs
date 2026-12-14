@@ -482,7 +482,7 @@ impl Instance {
         }
     }
 
-    /// Hash the current build inputs, including transitive imports.
+    /// Hash the current build inputs and package metadata, including transitive imports.
     /// Hosts can replace files or dependencies after loading an instance.
     pub fn fingerprint(&self) -> u64 {
         let graph = self.import_fingerprints();
@@ -517,10 +517,18 @@ impl Instance {
         let mut h = DefaultHasher::new();
         self.package.hash(&mut h);
         self.dir.hash(&mut h);
-        self.module
-            .as_ref()
-            .map(|m| m.resolved_module.as_ref().unwrap_or(&m.path))
-            .hash(&mut h);
+        // A cached import also supplies the public build instance. Keep
+        // changes to its module and directory listing visible after reload.
+        self.module.hash(&mut h);
+        self.other_files.hash(&mut h);
+        self.ignored_files.len().hash(&mut h);
+        for (path, reason, file) in &self.ignored_files {
+            path.hash(&mut h);
+            reason.hash(&mut h);
+            file.as_ref()
+                .map(|f| (&f.src, &f.language_version))
+                .hash(&mut h);
+        }
         self.package_id().hash(&mut h);
         self.language_version.hash(&mut h);
         for f in &self.files {

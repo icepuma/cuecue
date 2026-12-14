@@ -229,3 +229,51 @@ fn invalid_reference_indices_keep_the_root_and_all_errors() -> Result<(), Error>
     );
     Ok(())
 }
+
+#[test]
+fn imported_references_keep_metadata_from_their_own_load() -> Result<(), Error> {
+    let mut fs = cuecue::MemFs::new();
+    fs.insert(
+        "root.cue",
+        "package app\nimport \"example.org/app/lib\"\nx: lib.answer",
+    );
+    fs.insert("lib/lib.cue", "package lib\nanswer: 42");
+    let mut ctx = Context::new();
+    let mut versions = Vec::new();
+    // Change only one piece of metadata between consecutive loads.
+    for (n, notes, deps) in [
+        (1, false, false),
+        (2, false, false),
+        (2, true, false),
+        (2, true, true),
+    ] {
+        let module = "module: \"example.org/app\"\nlanguage: version: \"v0.18.0\"";
+        let extra = if deps { "\ndeps: {}" } else { "" };
+        fs.insert("cue.mod/module.cue", format!("{module}{extra}"));
+        let excluded = format!("@if(extra)\npackage lib\nextra: {n}");
+        fs.insert("lib/extra.cue", &excluded);
+        if notes {
+            fs.insert("lib/notes.txt", "notes");
+        }
+        let app = ctx.load(&fs, "", &[".".into()])?[0];
+        let field = ctx.lookup(app, "x").expect("import reference");
+        let (root, _) = ctx.reference_path(field).expect("library root");
+        versions.push((root, excluded, notes, deps));
+    }
+    for (root, excluded, notes, deps) in versions {
+        let lib = ctx.build_instance(root).expect("imported package");
+        let ignored = lib
+            .ignored_files
+            .iter()
+            .find(|(path, _, _)| path == "lib/extra.cue")
+            .and_then(|(_, _, file)| file.as_ref())
+            .expect("excluded source");
+        assert_eq!(ignored.src, excluded);
+        assert_eq!(
+            lib.other_files.iter().any(|name| name == "notes.txt"),
+            notes
+        );
+        assert_eq!(lib.module.as_ref().expect("module").declares_deps, deps);
+    }
+    Ok(())
+}
