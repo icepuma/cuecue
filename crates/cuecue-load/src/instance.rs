@@ -416,6 +416,9 @@ pub struct Dependencies {
     /// CUE files: the instance's own, its ancestor directories', and those of transitively
     /// imported packages. Sorted.
     pub files: Vec<String>,
+    /// Excluded CUE files in the same graph. Watch these too, since an edit
+    /// to a package clause or an `@if` can make a file active. Sorted.
+    pub ignored_files: Vec<String>,
     /// Embedded files that were read. Sorted.
     pub embedded: Vec<String>,
     /// `@embed` patterns, as `dir/pattern` paths. Sorted.
@@ -576,6 +579,7 @@ impl Instance {
     /// Every input of the instance, including transitive imports.
     pub fn dependencies(&self) -> Dependencies {
         let mut files = BTreeSet::new();
+        let mut ignored_files = BTreeSet::new();
         let mut embedded = BTreeSet::new();
         let mut patterns = BTreeSet::new();
         let mut seen = BTreeSet::new();
@@ -584,6 +588,7 @@ impl Instance {
             for f in &i.files {
                 files.insert(f.path.clone());
             }
+            ignored_files.extend(i.ignored_files.iter().map(|(path, _, _)| path.clone()));
             for e in &i.embeds {
                 let dir = i
                     .files
@@ -618,8 +623,12 @@ impl Instance {
                 }
             }
         }
+        // A file ignored in an ancestor directory of one package can
+        // already be active in another package of the same graph.
+        ignored_files.retain(|p| !files.contains(p));
         Dependencies {
             files: files.into_iter().collect(),
+            ignored_files: ignored_files.into_iter().collect(),
             embedded: embedded.into_iter().collect(),
             embed_patterns: patterns.into_iter().collect(),
             data: {

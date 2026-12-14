@@ -1395,6 +1395,48 @@ fn workspace_folder_watch_registration() {
 }
 
 #[test]
+fn embed_watches_follow_open_documents() {
+    use std::fs;
+    let dir = editor_workspace("embed watches", "v0.18.0");
+    fs::create_dir(dir.join("data")).unwrap();
+    fs::write(dir.join("data/value.txt"), "ok").unwrap();
+    let root = format!("file://{}", dir.display()).replace(' ', "%20");
+    let uri = format!("{root}/a.cue");
+    let src = r#"@extern(embed)
+package p
+v: _ @embed(file="data/value.txt")
+v: "ok"
+more: _ @embed(glob="data/extra*.txt", allowEmptyGlob)
+"#;
+    let replies = exchange(
+        &dir,
+        &[
+            open(&uri, src, 1),
+            json!({"method":"textDocument/didClose","params":{"textDocument":{"uri":uri}}}),
+        ],
+        &json!({"rootUri":root, "capabilities":{"workspace":{
+            "didChangeWatchedFiles":{"dynamicRegistration":true}}}}),
+    );
+    fs::remove_dir_all(&dir).unwrap();
+    let sets: Vec<_> = replies
+        .iter()
+        .filter(|r| r["method"] == "client/registerCapability")
+        .map(|r| &r["params"]["registrations"][0]["registerOptions"]["watchers"])
+        .collect();
+    let base = json!({"globPattern":"**/*.{cue,json,yaml,yml}","kind":7});
+    assert_eq!(sets.len(), 3);
+    assert_eq!(sets[0], &json!([base]));
+    assert_eq!(
+        sets[1],
+        &json!([base,
+            {"globPattern":dir.join("data/extra*.txt"),"kind":7},
+            {"globPattern":dir.join("data/value.txt"),"kind":7}
+        ])
+    );
+    assert_eq!(sets[2], sets[0]);
+}
+
+#[test]
 fn configured_watches_follow_module_dependencies() {
     use std::collections::BTreeSet;
     use std::fs;

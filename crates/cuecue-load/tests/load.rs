@@ -24,6 +24,31 @@ fn paths(i: &cuecue_load::Instance) -> Vec<&str> {
 }
 
 #[test]
+fn watch_excluded_files_across_imports() {
+    let mut m = fs(&[
+        ("cue.mod/module.cue", MODULE),
+        ("a.cue", "package app\nimport \"mod.com/lib\"\nx: lib.n"),
+        ("b.cue", "@if(dev)\npackage app\ny: 1"),
+        ("lib/a.cue", "package lib\nn: 2"),
+        ("lib/b.cue", "@if(dev)\npackage lib\nm: 3"),
+    ]);
+    let load = |m: &MemFs| {
+        Loader::new(m, "")
+            .load(&[])
+            .unwrap()
+            .remove(0)
+            .dependencies()
+    };
+    let before = load(&m);
+    assert_eq!(before.files, ["a.cue", "lib/a.cue"]);
+    assert_eq!(before.ignored_files, ["b.cue", "lib/b.cue"]);
+    m.insert("lib/b.cue", "package lib\nm: 3");
+    let after = load(&m);
+    assert_eq!(after.files, ["a.cue", "lib/a.cue", "lib/b.cue"]);
+    assert_eq!(after.ignored_files, ["b.cue"]);
+}
+
+#[test]
 fn dependencies_and_fingerprints() {
     let mut files = vec![
         ("cue.mod/module.cue", MODULE),
@@ -488,6 +513,22 @@ fn embeds_are_injected() {
     assert_eq!(
         Loader::new(&m, "y").load(&[]).unwrap_err().to_string(),
         "@embed attribute requires a file-level @extern(embed) declaration:\n    ./y.cue:2:6"
+    );
+}
+
+#[test]
+fn local_package_must_be_inside_the_declared_module() {
+    let m = fs(&[
+        (
+            "cue.mod/module.cue",
+            "module: \"foo.com/a@\"\nlanguage: version: \"v0.18.0\"\n",
+        ),
+        ("a.cue", "package a\n"),
+    ]);
+    let err = Loader::new(&m, "").load(&[".".to_owned()]).unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        r#"internal error: local import path "." in module "foo.com/a@" has resulted in non-internal package "foo.com/a@""#
     );
 }
 

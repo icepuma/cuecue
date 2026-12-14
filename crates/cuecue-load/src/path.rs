@@ -97,10 +97,9 @@ impl ImportPath {
             ip.explicit = true;
             p = &p[..i];
         }
-        if let Some(i) = p[last_slash.min(p.len())..].rfind('@') {
-            let i = last_slash + i;
-            p[i + 1..].clone_into(&mut ip.version);
-            p = &p[..i];
+        if let (path, version, true) = cuecue_syntax::module_path::split_path_version(p) {
+            version.clone_into(&mut ip.version);
+            p = path;
         }
         p.clone_into(&mut ip.path);
         if !ip.explicit {
@@ -110,6 +109,18 @@ impl ImportPath {
             }
         }
         ip
+    }
+
+    /// Go's cutModulePrefix accepts the module root or a subpackage with
+    /// a compatible major version.
+    pub(crate) fn in_module(&self, module: &str) -> bool {
+        let (base, version, _) = cuecue_syntax::module_path::split_path_version(module);
+        !base.is_empty()
+            && within(&self.path, base)
+            && (self.path == base
+                || self.version.is_empty()
+                || version.is_empty()
+                || self.version == version)
     }
 
     /// `path[@version]`.

@@ -97,16 +97,9 @@ impl Loader<'_> {
     /// The error for a wildcard pattern that is not a local path. Go's `cutModulePrefix`:
     /// a pattern inside the main module passes expansion but then matches nothing
     /// (`matchPackages` is a stub); any other is an external package path.
-    fn non_local_pattern(&self, a: &str, path: &str) -> LoadError {
+    fn non_local_pattern(&self, a: &str, ip: &ImportPath) -> LoadError {
         let mod_path = self.module.as_ref().map_or("", |m| m.path.as_str());
-        let (mp, mv) = mod_path.split_once('@').unwrap_or((mod_path, ""));
-        let (pp, pv) = path.split_once('@').unwrap_or((path, ""));
-        let inside = !mp.is_empty()
-            && pp
-                .strip_prefix(mp)
-                .is_some_and(|r| r.is_empty() || r.starts_with('/'))
-            && (pv.is_empty() || mv.is_empty() || pv == mv || pp == mp);
-        if inside {
+        if ip.in_module(mod_path) {
             LoadError::new(format!("cue: {a:?} matched no packages"))
         } else {
             LoadError::new(format!(
@@ -126,6 +119,20 @@ impl Loader<'_> {
             return Err(LoadError::new(format!(
                 "cannot determine import path for {orig:?} (dir outside of root)"
             )));
+        }
+        if !explicit
+            && let Some(module) = &self.module
+            && !module.path.is_empty()
+        {
+            let mut ip = ImportPath::parse(&module.path);
+            ip.path = join(&ip.path, rel(dir, &module.root));
+            if !ip.in_module(&module.path) {
+                return Err(LoadError::new(format!(
+                    "internal error: local import path {orig:?} in module {:?} has resulted in non-internal package {:?}",
+                    module.path,
+                    ip.unqualified()
+                )));
+            }
         }
         if !explicit && !self.fs.is_dir(dir) && self.fs.is_file(dir) {
             return Err(LoadError::new(format!(
@@ -168,7 +175,7 @@ impl Loader<'_> {
         };
         if !is_local(path) {
             if path.contains("...") {
-                return Err(self.non_local_pattern(a, path));
+                return Err(self.non_local_pattern(a, &ip));
             }
             let inst = self.import(a)?;
             let mut i = (*inst).clone();

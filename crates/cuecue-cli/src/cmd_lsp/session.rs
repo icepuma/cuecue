@@ -4,7 +4,10 @@ use super::{
     profile::Profile,
     validator::{self, Validators},
 };
-use super::{package::path, workspace::Workspace};
+use super::{
+    package::path,
+    workspace::{WatchInputs, Workspace},
+};
 use cuecue_format::{Node, NodeId};
 use cuecue_tools::{SourceFile, astutil};
 use serde_json::{Value, json};
@@ -374,17 +377,17 @@ impl Session {
     }
 
     fn refresh(&mut self, changed: Option<&str>) {
-        let mut files = Vec::new();
+        let mut inputs = WatchInputs::default();
         let updates = self
             .docs
             .iter()
             .filter_map(|(uri, doc)| {
-                let diagnostics = self.diagnostics(uri, &doc.text, &mut files);
+                let diagnostics = self.diagnostics(uri, &doc.text, &mut inputs);
                 (changed == Some(uri.as_str()) || diagnostics != doc.diagnostics)
                     .then(|| (uri.clone(), diagnostics))
             })
             .collect::<Vec<_>>();
-        self.workspace.track(files);
+        self.workspace.track(inputs);
         for (uri, diagnostics) in updates {
             if let Some(doc) = self.docs.get_mut(&uri) {
                 doc.diagnostics = diagnostics;
@@ -439,9 +442,9 @@ pub(super) fn range(src: &str, start: usize, end: usize) -> Value {
 }
 
 impl Session {
-    fn diagnostics(&self, uri: &str, src: &str, files: &mut Vec<PathBuf>) -> Vec<Value> {
+    fn diagnostics(&self, uri: &str, src: &str, inputs: &mut WatchInputs) -> Vec<Value> {
         if self.workspace.dynamic {
-            files.extend(path(uri));
+            inputs.files.extend(path(uri));
         }
         let parsed = self.parse_document(uri, src);
         if !parsed.diagnostics.is_empty() {
@@ -451,21 +454,20 @@ impl Session {
         let package = match self.package(uri, src) {
             Ok(p) => p,
             Err(err) => {
+                // A missing file or an empty glob can fail the build. The source
+                // loader retains those patterns so a later creation is observed.
+                if self.workspace.dynamic
+                    && let Ok(p) = self.source_package(uri, src)
+                {
+                    inputs.add_package(&p);
+                }
                 return vec![
                     json!({"severity":1,"source":"cue","message":err.message(),"range":range(src,0,0)}),
                 ];
             }
         };
-        if self.workspace.dynamic
-            && let Some(inst) = &package.instance
-        {
-            let deps = inst.dependencies();
-            files.extend(
-                deps.files
-                    .iter()
-                    .chain(&deps.embedded)
-                    .map(|p| package.root.join(p)),
-            );
+        if self.workspace.dynamic {
+            inputs.add_package(&package);
         }
         let display = if package.instance.is_some() {
             format!("./{}", package.key.rsplit('/').next().unwrap_or_default())

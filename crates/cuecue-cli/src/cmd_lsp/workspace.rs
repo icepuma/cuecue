@@ -1,11 +1,39 @@
 //! Workspace folders, per-folder client options and watched file registrations.
-use super::{package::path, settings::Settings};
+use super::{
+    package::{Package, path},
+    settings::Settings,
+};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 const WATCH: &str = "workspace/didChangeWatchedFiles";
 const CONFIG: &str = "workspace/didChangeConfiguration";
+
+/// Dependencies of the current set of open documents.
+#[derive(Default)]
+pub(super) struct WatchInputs {
+    pub files: Vec<PathBuf>,
+    pub embeds: BTreeSet<PathBuf>,
+}
+
+impl WatchInputs {
+    pub(super) fn add_package(&mut self, package: &Package) {
+        let Some(inst) = &package.instance else {
+            return;
+        };
+        let deps = inst.dependencies();
+        self.files.extend(
+            deps.files
+                .iter()
+                .chain(&deps.ignored_files)
+                .chain(&deps.embedded)
+                .map(|file| package.root.join(file)),
+        );
+        self.embeds
+            .extend(deps.embed_patterns.iter().map(|pat| package.root.join(pat)));
+    }
+}
 
 #[derive(Default)]
 pub(super) struct Workspace {
@@ -22,6 +50,7 @@ pub(super) struct Workspace {
     pending: BTreeMap<u64, Option<PathBuf>>,
     files: BTreeSet<PathBuf>,
     modules: BTreeSet<PathBuf>,
+    embeds: BTreeSet<PathBuf>,
     patterns: BTreeSet<String>,
     generation: u64,
     dirty: bool,
@@ -222,11 +251,15 @@ impl Workspace {
         self.dirty = true;
     }
 
-    pub(super) fn track(&mut self, files: impl IntoIterator<Item = PathBuf>) {
+    pub(super) fn track(&mut self, inputs: WatchInputs) {
         if !self.dynamic {
             return;
         }
-        for file in files {
+        if self.embeds != inputs.embeds {
+            self.embeds = inputs.embeds;
+            self.dirty = true;
+        }
+        for file in inputs.files {
             if !self.files.contains(&file) {
                 if let Some(root) = module_root(&file) {
                     self.modules.insert(root.to_owned());
@@ -292,7 +325,13 @@ impl Workspace {
     }
 
     fn update(&mut self) {
-        let mut patterns = BTreeSet::new();
+        // An embed can have any extension. Keep its original pattern so
+        // new matches also trigger a refresh.
+        let mut patterns: BTreeSet<_> = self
+            .embeds
+            .iter()
+            .map(|p| p.to_string_lossy().replace('\\', "/"))
+            .collect();
         if !self.folders.is_empty() {
             patterns.insert("**/*.{cue,json,yaml,yml}".to_owned());
         }

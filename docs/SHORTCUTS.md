@@ -56,10 +56,8 @@ index exceeds the identifier table. Rust keeps the reference in that case.
 
 ## Open differences from Go CUE v0.18.0
 
-- A trailing `@` in the main module path can pass module validation.
-  With `module: "foo.com/a@"`, Go reports an internal error for
-  `cue export .` and panics on `cue export ./sub`. Rust can load the package.
-  Check local package resolution separately from module file parsing.
+- With a trailing `@` in the main module path, both tools reject
+  `cue export .`. Go panics for a subdirectory. Rust reports an error.
 
 - The [standalone export checks](STATUS.md#standalone-export-checks) count
   every timeout as a failure. Go exceeds 10 seconds on all three issue 4603
