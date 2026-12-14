@@ -1,6 +1,8 @@
 //! Typed and textual paths, following Go CUE's cue/path.go.
 use crate::{Context, Error, Selector, Value};
-use cuecue_syntax::{Decl, ExprId, ExprKind, FileId, literal::unquote, parse_expr};
+use cuecue_syntax::{
+    Ast, Decl, ExprId, ExprKind, Field, FileId, Label, literal::unquote, parse_expr,
+};
 
 impl Context {
     /// The selectors from the root to this value. Field names are unquoted.
@@ -83,12 +85,65 @@ impl Path {
         Self(vec![(Step::Invalid(errors), Presence::Plain)])
     }
 
-    /// Return all errors from evaluating a reference's indices.
+    /// Return all errors in selector order, including errors from appended paths.
     pub fn error(&self) -> Option<Error> {
-        match self.0.as_slice() {
-            [(Step::Invalid(errors), _)] => Some(Error::messages(errors.iter().cloned())),
-            _ => None,
+        self.invalid_messages()
+            .map(|messages| Error::messages(messages.into_iter()))
+    }
+
+    fn invalid_messages(&self) -> Option<Vec<String>> {
+        let mut messages = None;
+        for (step, _) in &self.0 {
+            if let Step::Invalid(errors) = step {
+                messages
+                    .get_or_insert_with(Vec::new)
+                    .extend_from_slice(errors);
+            }
         }
+        messages
+    }
+
+    /// Convert a parsed field label to a one-step path, like Go's `cue.Label`.
+    /// Pass the syntax tree and source text that contain the field. The field
+    /// preserves prefix aliases, which are invalid labels. Postfix aliases and
+    /// optional or required field markers do not change the selector.
+    ///
+    /// Use [`Selector::Hidden`] with a package scope for hidden identifiers.
+    pub fn from_label(ast: &Ast, src: &str, field: &Field) -> Result<Self, Error> {
+        let step = match field.label {
+            Label::Ident(id) if field.alias.is_none() => {
+                let name = ast.name(id.name);
+                // The syntax tree stores keyword literals in identifier slots.
+                if matches!(name, "null" | "true" | "false") {
+                    return Err(Error::msg(format!("invalid literal {name}")));
+                }
+                ident(name, None)
+            }
+            Label::String(id) if field.alias.is_none() => {
+                return Self::from_label_expr(ast, src, id);
+            }
+            _ => Err(format!(
+                "invalid label {} ",
+                cuecue_format::debug_label(ast, src, field)
+            )),
+        };
+        Ok(Self(vec![(step.map_err(Error::msg)?, Presence::Plain)]))
+    }
+
+    /// Convert a single identifier or literal expression to a one-step path.
+    /// Integers select list elements. Unlike [`parse_path`], this does not
+    /// interpret compound expressions as paths.
+    pub fn from_label_expr(ast: &Ast, src: &str, id: ExprId) -> Result<Self, Error> {
+        let step = match ast[id].kind {
+            ExprKind::Ident(name) => ident(ast.name(name), None),
+            _ => literal(ast, src, id).unwrap_or_else(|| {
+                Err(format!(
+                    "invalid label {} ",
+                    cuecue_format::debug_expr(ast, src, id)
+                ))
+            }),
+        };
+        Ok(Self(vec![(step.map_err(Error::msg)?, Presence::Plain)]))
     }
 
     /// Own the selectors, rejecting out-of-range indices and unnamed patterns.
@@ -97,21 +152,13 @@ impl Path {
     }
 
     /// Return a new path with the given selectors appended.
+    /// Invalid selectors retain their positions. [`Self::error`] reports their errors.
     pub fn append<'a>(&self, selectors: impl IntoIterator<Item = Selector<'a>>) -> Option<Self> {
         let mut path = self.clone();
         for s in selectors {
-            if let [(Step::Invalid(existing), _)] = path.0.as_mut_slice() {
-                if let Selector::Invalid(errors) = s {
-                    existing.extend_from_slice(errors);
-                }
-                continue;
-            }
-            if let Selector::Invalid(errors) = s {
-                path = Self::invalid(errors.to_vec());
-                continue;
-            }
             let plain = s.unconstrained();
             let step = match plain {
+                Selector::Invalid(errors) => Step::Invalid(errors.to_vec()),
                 Selector::Field(name) => Step::Field(name.into()),
                 Selector::Definition(name) => Step::Definition(name.into()),
                 Selector::Hidden(name, pkg) => Step::Hidden(name.into(), pkg.into()),
@@ -121,12 +168,10 @@ impl Path {
                 Selector::Filter(p) => Step::Filter(p.clone()),
                 _ => return None,
             };
-            let presence = if s == plain {
-                Presence::Plain
-            } else if s == plain.optional() {
-                Presence::Optional
-            } else {
-                Presence::Required
+            let presence = match s.constraint_type() {
+                crate::SelectorType::OPTIONAL => Presence::Optional,
+                crate::SelectorType::REQUIRED => Presence::Required,
+                _ => Presence::Plain,
             };
             path.0.push((step, presence));
         }
@@ -136,11 +181,13 @@ impl Path {
     /// Make every selector optional, replacing any required constraints.
     #[must_use]
     pub fn optional(&self) -> Self {
+        // Go's Optional uses appendSelector to combine errors into one selector.
+        if let Some(messages) = self.invalid_messages() {
+            return Self::invalid(messages);
+        }
         let mut path = self.clone();
-        for (step, presence) in &mut path.0 {
-            if !matches!(step, Step::Invalid(_)) {
-                *presence = Presence::Optional;
-            }
+        for (_, presence) in &mut path.0 {
+            *presence = Presence::Optional;
         }
         path
     }
@@ -201,39 +248,7 @@ fn parse(path: &str, scope: Option<&str>) -> Result<Path, Error> {
     let [Decl::Embed(mut id)] = ast[ast.file.decls] else {
         unreachable!("parse_expr returns a single embedding");
     };
-    let ident = |name: &str| {
-        if name.starts_with('_') {
-            let pkg = scope.ok_or_else(|| format!("invalid path: hidden label {name} not allowed; use Hid to construct a selector for hidden fields"))?;
-            Ok(Step::Hidden(name.into(), pkg.into()))
-        } else if name.starts_with('#') {
-            Ok(Step::Definition(name.into()))
-        } else {
-            Ok(Step::Field(name.into()))
-        }
-    };
-    let quoted = |s: &str| {
-        if !s.trim_start_matches('#').starts_with('"') {
-            return Err(format!("invalid string index {s}"));
-        }
-        // basicLitSelector checks the quote kind, then uses Unquote's
-        // string result even on a decoding error (e.g. a lone surrogate).
-        let name = unquote(s)
-            .ok()
-            .and_then(|u| u.into_string().ok())
-            .unwrap_or_default();
-        Ok(Step::Field(name))
-    };
-    let literal = |id: ExprId| {
-        let text = ast[id].span.text(path);
-        Some(match ast[id].kind {
-            ExprKind::Int => index(text),
-            ExprKind::String => quoted(text),
-            ExprKind::Bool(_) | ExprKind::Null | ExprKind::Float => {
-                Err(format!("invalid literal {text}"))
-            }
-            _ => return None,
-        })
-    };
+    let literal = |id| literal(ast, path, id);
     let debug = |id| cuecue_format::debug_expr(ast, path, id);
     // Walk the chain iteratively. Go's appendSelector collects all invalid
     // selectors in source order, even after the first invalid index.
@@ -247,14 +262,21 @@ fn parse(path: &str, scope: Option<&str>) -> Result<Path, Error> {
                 quoted: is_string,
             } => {
                 let name = ast.name(sel.name);
-                (Some(x), if is_string { quoted(name) } else { ident(name) })
+                (
+                    Some(x),
+                    if is_string {
+                        quoted(name)
+                    } else {
+                        ident(name, scope)
+                    },
+                )
             }
             ExprKind::Index { x, index } => (
                 Some(x),
                 literal(index)
                     .unwrap_or_else(|| Err(format!("non-constant expression {}", debug(index)))),
             ),
-            ExprKind::Ident(name) => (None, ident(ast.name(name))),
+            ExprKind::Ident(name) => (None, ident(ast.name(name), scope)),
             kind => {
                 let step = match kind {
                     ExprKind::List { elems, .. } => match ast[elems] {
@@ -281,6 +303,42 @@ fn parse(path: &str, scope: Option<&str>) -> Result<Path, Error> {
     }
     steps.reverse();
     Ok(Path(steps))
+}
+
+fn ident(name: &str, scope: Option<&str>) -> Result<Step, String> {
+    if name.starts_with('_') {
+        let pkg = scope.ok_or_else(|| format!("invalid path: hidden label {name} not allowed; use Hid to construct a selector for hidden fields"))?;
+        Ok(Step::Hidden(name.into(), pkg.into()))
+    } else if name.starts_with('#') {
+        Ok(Step::Definition(name.into()))
+    } else {
+        Ok(Step::Field(name.into()))
+    }
+}
+
+fn quoted(s: &str) -> Result<Step, String> {
+    if !s.trim_start_matches('#').starts_with('"') {
+        return Err(format!("invalid string index {s}"));
+    }
+    // basicLitSelector checks the quote kind, then uses Unquote's
+    // string result even on a decoding error (e.g. a lone surrogate).
+    let name = unquote(s)
+        .ok()
+        .and_then(|u| u.into_string().ok())
+        .unwrap_or_default();
+    Ok(Step::Field(name))
+}
+
+fn literal(ast: &Ast, src: &str, id: ExprId) -> Option<Result<Step, String>> {
+    let text = ast[id].span.text(src);
+    Some(match ast[id].kind {
+        ExprKind::Int => index(text),
+        ExprKind::String => quoted(text),
+        ExprKind::Bool(_) | ExprKind::Null | ExprKind::Float => {
+            Err(format!("invalid literal {text}"))
+        }
+        _ => return None,
+    })
 }
 
 fn index(text: &str) -> Result<Step, String> {

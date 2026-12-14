@@ -19,6 +19,12 @@ impl Context {
         }
     }
 
+    /// Return the exact decimal value after applying the CUE default.
+    /// This preserves the sign of zero and the exponent of a float.
+    pub fn decimal(&mut self, v: Value) -> Result<crate::Decimal, Error> {
+        self.number(v, Kind::NUMBER).map(Num::into_value)
+    }
+
     /// The signed decimal coefficient and exponent, without normalization.
     pub fn mant_exp(&mut self, v: Value) -> Result<(Int, i32), Error> {
         self.number(v, Kind::NUMBER)?

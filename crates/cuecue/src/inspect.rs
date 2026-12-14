@@ -70,6 +70,46 @@ pub enum FieldEntry {
     Field(Field),
 }
 
+impl FieldEntry {
+    /// The typed selector, including field constraints and the package of a
+    /// hidden label. Use [`crate::Path::from_selectors`] to own the selector
+    /// before a mutable context operation such as [`Context::lookup_path`].
+    pub fn selector<'a>(&'a self, ctx: &'a Context) -> crate::Selector<'a> {
+        match self {
+            Self::Pattern(pattern) => pattern.selector(),
+            Self::Field(field) => {
+                let label = ctx.rt.label(field.value.vertex(ctx.id));
+                let selector = ctx.rt.path_selector(label);
+                if field.optional {
+                    selector.optional()
+                } else if field.required {
+                    selector.required()
+                } else {
+                    selector
+                }
+            }
+        }
+    }
+
+    /// The label and constraint flags for this entry.
+    pub fn field_type(&self, ctx: &Context) -> crate::SelectorType {
+        self.selector(ctx).selector_type()
+    }
+
+    /// The field value or the constraint applied to each matching label.
+    pub fn value(&self) -> Value {
+        match self {
+            Self::Pattern(pattern) => pattern.value,
+            Self::Field(field) => field.value,
+        }
+    }
+
+    /// Whether this entry is an optional field. Patterns are separate constraints.
+    pub fn is_optional(&self) -> bool {
+        matches!(self, Self::Field(field) if field.optional)
+    }
+}
+
 /// Options applied in order by [`Context::fields_with`], as in Go CUE's `Value.Fields`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FieldOption {

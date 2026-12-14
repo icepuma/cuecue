@@ -53,6 +53,17 @@ raw: *'\xffa' | bytes
     assert_eq!(ctx.value_bytes(text).expect("UTF-8"), "é".as_bytes());
     let raw = ctx.lookup(root, "raw").expect("raw");
     assert_eq!(ctx.value_bytes(raw).expect("bytes"), [0xff, b'a']);
+    for v in [text, raw] {
+        use std::io::Read;
+        let mut reader = ctx.value_reader(v).expect("reader");
+        let mut buf = [0; 1];
+        reader.read_exact(&mut buf).expect("first byte");
+        let fresh = ctx.value_reader(v).expect("new reader");
+        assert_eq!(fresh.position(), 0);
+        assert_eq!(fresh.get_ref()[0], buf[0]);
+        assert_eq!(fresh.into_inner(), ctx.value_bytes(v).expect("bytes"));
+        assert_eq!(reader.position(), 1);
+    }
     let err = ctx.value_string(raw).expect_err("bytes are not a string");
     let err = ctx.task_error(&err);
     assert_eq!(err.diagnostics[0].path, "raw");

@@ -12,6 +12,7 @@ pub(crate) mod trim;
 
 pub use dep::{Dependency, DependencyVisitor};
 pub use expr::Op;
+pub use selector::SelectorType;
 pub use subsume::SubsumeOptions;
 pub use syntax::{Clause, Decl, Elem, Expr, Hoisted, LinkTarget, PivotSession};
 

@@ -27,7 +27,8 @@ pub struct ParsedAttr {
 }
 
 impl ParsedAttr {
-    /// Go's `Attr.Lookup(pos, key)`: the value of the first field from `pos` on with `key`.
+    /// Return the first value with this key at or after `pos`.
+    /// An empty key selects a positional argument.
     ///
     /// # Errors
     ///
@@ -173,7 +174,7 @@ pub(crate) fn lookup<'a>(fields: &'a [AttrField], from: usize, key: &str) -> Opt
     fields
         .iter()
         .skip(from)
-        .find(|f| f.key.as_deref() == Some(key))
+        .find(|f| f.key.as_deref().unwrap_or_default() == key)
         .map(|f| f.value.as_str())
 }
 
@@ -367,6 +368,9 @@ mod tests {
         // Go's `ParseAttr`: `=` and `,` inside brackets do not split; `MaybeUnquote` needs
         // matching quotes.
         let a = parse_attr(r#",tag="!T", k=f(a=1, b), x=#y"#);
+        assert_eq!(a.lookup(0, ""), Ok(Some("")));
+        assert_eq!(a.lookup(1, ""), Ok(None));
+        assert_eq!(parse_attr(r#"k=x, "a=b""#).lookup(0, ""), Ok(Some("a=b")));
         assert_eq!(a.lookup(1, "tag"), Ok(Some("!T")));
         assert_eq!(a.lookup(1, "k"), Ok(Some("f(a=1, b)")));
         assert_eq!(a.lookup(1, "x"), Ok(Some("#y")));

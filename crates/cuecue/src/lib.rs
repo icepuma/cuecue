@@ -92,7 +92,7 @@ pub use cuecue_eval::builtin::Registry;
 pub use cuecue_eval::{
     Attr, CancelToken, Clause, Conjunct, Constraint, Decl, Elem, Exported, Expr, Hoisted, Int,
     Kind, Limits, LinkTarget, Literal, Num, NumKind, Op, PatternLabel, Pos, Reference, Selector,
-    SizeLimits, SrcKind, Stats, SubsumeOptions, ValidateOptions,
+    SelectorType, SizeLimits, SrcKind, Stats, SubsumeOptions, ValidateOptions,
 };
 #[cfg(feature = "registry")]
 pub use cuecue_load::RegistryResolver;
@@ -103,6 +103,7 @@ pub use cuecue_load::{
     LoadError, Loader, MemFs, Module, ModuleResolver, OsFs, ParseCache, ResolvedPackage,
     SchemaTags, SkipReason, SkippedDir, TagVar,
 };
+pub use cuecue_num::Decimal;
 pub use cuecue_pkg::builtin_source;
 pub use cuecue_pkg::encoding::yaml::{YamlMetadata, exported_data};
 #[cfg(feature = "registry")]

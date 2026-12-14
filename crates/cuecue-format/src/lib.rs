@@ -43,7 +43,7 @@ mod style;
 pub mod tree;
 mod v1;
 
-pub use debug::debug_expr;
+pub use debug::{debug_expr, debug_label};
 pub use simplify::doc_comments;
 pub use tree::{Comment, Constraint, FieldData, Node, NodeId, Pos, RelPos, Str, Tree};
 

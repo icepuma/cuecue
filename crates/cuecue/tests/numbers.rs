@@ -35,6 +35,27 @@ fn integer_ranges() -> Result<(), Error> {
 }
 
 #[test]
+fn exact_decimal_selects_defaults_and_keeps_scale() -> Result<(), Error> {
+    let mut ctx = Context::new();
+    for (input, expected, exponent) in [
+        ("*1.2300 | number", "1.2300", -4),
+        ("-0.00", "0.00", -2),
+        ("-1 * 0.00", "-0.00", -2),
+        ("18446744073709551616", "18446744073709551616", 0),
+    ] {
+        let v = ctx.compile_str("test.cue", input)?;
+        let d = ctx.decimal(v)?;
+        assert_eq!(d.to_string(), expected);
+        assert_eq!(d.exponent(), exponent);
+    }
+    for input in ["number", "false"] {
+        let v = ctx.compile_str("test.cue", input)?;
+        assert!(ctx.decimal(v).is_err());
+    }
+    Ok(())
+}
+
+#[test]
 fn decimal_ranges() -> Result<(), Error> {
     let mut ctx = Context::new();
     for (input, expected, direction) in [

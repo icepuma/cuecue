@@ -4,7 +4,15 @@ use cuecue_syntax::{Ast, ExprId};
 
 /// Render a parameter term using the compiler's compact diagnostic syntax.
 pub fn debug_expr(ast: &Ast, src: &str, expr: ExprId) -> String {
-    let (tree, root) = crate::lower::expression(ast, src, expr);
+    debug_node(crate::lower::expression(ast, src, expr))
+}
+
+/// Render a field label, including a prefix alias, in diagnostic syntax.
+pub fn debug_label(ast: &Ast, src: &str, field: &cuecue_syntax::Field) -> String {
+    debug_node(crate::lower::field_label(ast, src, field))
+}
+
+fn debug_node((tree, root): (Tree<'_>, NodeId)) -> String {
     let mut out = String::new();
     node(&tree, root, &mut out);
     out

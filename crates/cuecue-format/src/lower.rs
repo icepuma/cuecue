@@ -23,6 +23,10 @@ pub(crate) fn expression<'a>(ast: &Ast, src: &'a str, id: ExprId) -> (Tree<'a>, 
     lower_root(ast, src, |lower| lower.expr(id))
 }
 
+pub(crate) fn field_label<'a>(ast: &Ast, src: &'a str, field: &Field) -> (Tree<'a>, NodeId) {
+    lower_root(ast, src, |lower| lower.field_label(field).0)
+}
+
 fn lower_root<'s, 'a>(
     ast: &'s Ast,
     src: &'a str,
@@ -345,12 +349,17 @@ impl Lower<'_, '_> {
         }
     }
 
-    fn field(&mut self, f: &Field) -> NodeId {
+    fn field_label(&mut self, f: &Field) -> (NodeId, u32) {
         let (mut label, end) = self.label(f.label);
         if let Some(a) = f.alias {
             let ident = self.ident(a);
             label = self.tree.push(Node::Alias { ident, expr: label });
         }
+        (label, end)
+    }
+
+    fn field(&mut self, f: &Field) -> NodeId {
+        let (label, end) = self.field_label(f);
         // The `:` before the value: Go's parser takes it after all it read as the label,
         // which is more than the label kept when it recovers from an error (`X=a:` as of
         // v0.18.0 keeps `X`).

@@ -125,3 +125,40 @@ fn append_and_optional_preserve_the_original_path() -> Result<(), Error> {
     assert!(path.append([Index(u32::MAX)]).is_none());
     Ok(())
 }
+
+#[test]
+fn append_retains_invalid_selectors_and_optional_combines_their_errors() {
+    let first = [
+        "non-constant expression z".to_owned(),
+        "invalid literal true".to_owned(),
+    ];
+    let last = ["non-constant expression a".to_owned()];
+    let base = Path::from_selectors([Field("x"), Invalid(&first)]).expect("path");
+    let path = base
+        .append([Index(3), Invalid(&last), Field("y")])
+        .expect("appended path");
+    assert_eq!(base.selectors(), [Field("x"), Invalid(&first)]);
+    assert_eq!(
+        path.selectors(),
+        [
+            Field("x"),
+            Invalid(&first),
+            Index(3),
+            Invalid(&last),
+            Field("y")
+        ]
+    );
+    assert!(base.compare(&path).is_lt());
+    assert_eq!(Path::from_selectors(path.selectors()).as_ref(), Some(&path));
+    let optional = path.optional();
+    let messages = [first.as_slice(), last.as_slice()].concat();
+    assert_eq!(optional.selectors(), [Invalid(&messages)]);
+    assert_eq!(optional.optional(), optional);
+    for p in [&path, &optional] {
+        assert_eq!(p.to_string(), "_|_");
+        assert_eq!(
+            p.error().expect("invalid path").to_string(),
+            messages.join("\n")
+        );
+    }
+}

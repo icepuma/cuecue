@@ -181,10 +181,6 @@ impl Attribute {
 
     /// Find the first matching key at or after `pos`. An empty key selects a positional argument.
     pub fn lookup(&self, pos: usize, key: &str) -> Result<Option<&str>, String> {
-        Ok(self
-            .fields_from(pos)?
-            .iter()
-            .find(|f| f.key.as_deref().unwrap_or_default() == key)
-            .map(|f| f.value.as_str()))
+        self.parsed.lookup(pos, key)
     }
 }

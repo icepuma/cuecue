@@ -342,6 +342,12 @@ impl Context {
         }
     }
 
+    /// Read bytes or UTF-8 text from the start of the selected value.
+    /// Each reader owns its data and has an independent position.
+    pub fn value_reader(&mut self, v: Value) -> Result<std::io::Cursor<Vec<u8>>, TaskError> {
+        self.value_bytes(v).map(std::io::Cursor::new)
+    }
+
     /// Go's `Value.Bool`.
     pub fn value_bool(&mut self, v: Value) -> Result<bool, TaskError> {
         let v = self.check_kind(v, Kind::BOOL)?;

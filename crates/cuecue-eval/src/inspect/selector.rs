@@ -1,5 +1,76 @@
 use super::{ArcType, Selector};
 
+/// A label kind and its constraint, as in Go CUE's `SelectorType`.
+/// Combine flags with `|`. An invalid selector has no flags.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct SelectorType(u8);
+
+impl SelectorType {
+    pub const INVALID: Self = Self(0);
+    pub const STRING: Self = Self(1);
+    pub const INDEX: Self = Self(2);
+    pub const DEFINITION: Self = Self(4);
+    pub const HIDDEN: Self = Self(8);
+    pub const HIDDEN_DEFINITION: Self = Self(16);
+    pub const OPTIONAL: Self = Self(32);
+    pub const REQUIRED: Self = Self(64);
+    pub const PATTERN: Self = Self(128);
+
+    #[must_use]
+    pub fn label_type(self) -> Self {
+        Self(self.0 & 0x1f)
+    }
+
+    #[must_use]
+    pub fn constraint_type(self) -> Self {
+        Self(self.0 & 0xe0)
+    }
+
+    pub fn is_hidden(self) -> bool {
+        matches!(self.label_type(), Self::HIDDEN | Self::HIDDEN_DEFINITION)
+    }
+
+    pub fn is_definition(self) -> bool {
+        matches!(
+            self.label_type(),
+            Self::DEFINITION | Self::HIDDEN_DEFINITION
+        )
+    }
+}
+
+impl std::ops::BitOr for SelectorType {
+    type Output = Self;
+
+    fn bitor(self, rhs: Self) -> Self {
+        Self(self.0 | rhs.0)
+    }
+}
+
+impl std::fmt::Display for SelectorType {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if *self == Self::INVALID {
+            return f.write_str("NoLabels");
+        }
+        let mut separator = "";
+        for (flag, name) in [
+            (Self::STRING, "StringLabel"),
+            (Self::INDEX, "IndexLabel"),
+            (Self::DEFINITION, "DefinitionLabel"),
+            (Self::HIDDEN, "HiddenLabel"),
+            (Self::HIDDEN_DEFINITION, "HiddenDefinitionLabel"),
+            (Self::OPTIONAL, "OptionalConstraint"),
+            (Self::REQUIRED, "RequiredConstraint"),
+            (Self::PATTERN, "PatternConstraint"),
+        ] {
+            if self.0 & flag.0 != 0 {
+                write!(f, "{separator}{name}")?;
+                separator = "|";
+            }
+        }
+        Ok(())
+    }
+}
+
 impl<'a> Selector<'a> {
     /// Largest list index. Go's adt.Feature reserves four tag bits and the wildcard.
     pub const MAX_INDEX: u32 = (1 << 28) - 2;
@@ -13,37 +84,54 @@ impl<'a> Selector<'a> {
             .ok_or_else(|| format!("int label out of range ({i} not >=0 and <= {last})"))
     }
 
+    /// The label and constraint flags for this selector.
+    pub fn selector_type(self) -> SelectorType {
+        self.label_type() | self.constraint_type()
+    }
+
+    pub fn label_type(self) -> SelectorType {
+        use SelectorType as T;
+        match self.unconstrained() {
+            Self::Field(_) | Self::AnyString | Self::Pattern => T::STRING,
+            Self::Index(i) if i <= Self::MAX_INDEX => T::INDEX,
+            Self::AnyIndex => T::INDEX,
+            Self::Definition(_) => T::DEFINITION,
+            Self::Hidden(name, _) if name.starts_with("_#") => T::HIDDEN_DEFINITION,
+            Self::Hidden(..) => T::HIDDEN,
+            Self::Filter(p) if p.is_index => T::INDEX,
+            Self::Filter(_) => T::STRING,
+            _ => T::INVALID,
+        }
+    }
+
+    pub fn constraint_type(self) -> SelectorType {
+        match self.arc_type() {
+            ArcType::Optional => SelectorType::OPTIONAL,
+            ArcType::Required => SelectorType::REQUIRED,
+            _ if matches!(
+                self,
+                Self::Pattern | Self::Filter(_) | Self::AnyIndex | Self::AnyString
+            ) =>
+            {
+                SelectorType::PATTERN
+            }
+            _ => SelectorType::INVALID,
+        }
+    }
+
     /// Reports whether this selector specifies a constraint, including a pattern.
     pub fn is_constraint(self) -> bool {
-        !matches!(
-            self,
-            Self::Field(_)
-                | Self::Definition(_)
-                | Self::Hidden(..)
-                | Self::Index(_)
-                | Self::Invalid(_)
-        )
+        self.constraint_type() != SelectorType::INVALID
     }
 
     /// Reports whether this selects a regular string label, including optional and required fields.
     pub fn is_string(self) -> bool {
-        matches!(
-            self,
-            Self::Field(_)
-                | Self::Optional(_)
-                | Self::Required(_)
-                | Self::OptionalAnyString
-                | Self::RequiredAnyString
-        ) || matches!(self, Self::OptionalFilter(p) | Self::RequiredFilter(p) if !p.is_index)
+        self.label_type() == SelectorType::STRING && self.constraint_type() != SelectorType::PATTERN
     }
 
     /// Reports whether this selects a definition, including a hidden definition.
     pub fn is_definition(self) -> bool {
-        match self.unconstrained() {
-            Self::Definition(_) => true,
-            Self::Hidden(name, _) => name.starts_with("_#"),
-            _ => false,
-        }
+        self.label_type().is_definition()
     }
 
     /// The unquoted name of a concrete string selector.

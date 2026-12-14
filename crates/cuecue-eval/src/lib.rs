@@ -46,7 +46,7 @@ pub use inspect::trim::{Conjunct, ConjunctInfo, Src, SrcKind, ValueSource};
 pub use inspect::{
     Attr, Clause, Constraint, Decl, Dependency, DependencyVisitor, Disjunction, Elem, Expr,
     FieldInfo, Hoisted, LinkTarget, Literal, Op, PatternLabel, PivotSession, Reference,
-    ReferencePath, Selector, SubsumeOptions,
+    ReferencePath, Selector, SelectorType, SubsumeOptions,
 };
 pub use ir::{PkgId, Pos};
 pub use kind::{DefaultMode, Kind};
