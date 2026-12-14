@@ -219,6 +219,12 @@ impl Package {
     }
 }
 
+pub(super) fn predeclared(e: &Extractor<'_>, name: &str) -> bool {
+    matches!(name, "true" | "false" | "nil" | "iota" | "comparable")
+        || is_builtin(name)
+        || e.target.basic(name).is_some()
+}
+
 // Diagnose identifiers that are not declared in the file or package.
 pub(super) fn name_error(
     e: &Extractor<'_>,
@@ -234,7 +240,6 @@ pub(super) fn name_error(
     let message = match name {
         "_" => "cannot use _ as value or type".to_owned(),
         "iota" if !constant => "cannot use iota outside constant declaration".to_owned(),
-        "true" | "false" | "nil" | "iota" => return None,
         n if is_builtin(n) => {
             if !value {
                 return None;
@@ -244,7 +249,7 @@ pub(super) fn name_error(
                 format!("{} (built-in) must be called", file.operand_text(expr)),
             ));
         }
-        n if e.target.basic(n).is_some() || n == "comparable" => return None,
+        n if predeclared(e, n) => return None,
         _ => format!("undefined: {name}"),
     };
     Some((id.pos(), message))

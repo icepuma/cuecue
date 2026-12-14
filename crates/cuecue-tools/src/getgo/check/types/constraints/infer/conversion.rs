@@ -69,13 +69,9 @@ impl Context<'_> {
                 return false;
             }
             if let Some(kind) = value.untyped
-                && let Some((text, Some(_))) = self.e.argument_constant(
-                    self.pkg,
-                    self.iota,
-                    self.file,
-                    arg,
-                    Some(&value.ty.key()),
-                )
+                && let Some((text, Some(_))) =
+                    self.e
+                        .argument_constant(&target, arg, Some(&value.ty.key()))
             {
                 let desc =
                     assign::constant(&self.file.expression(arg), &text, Some(kind), &value.ty);
@@ -107,10 +103,7 @@ impl Context<'_> {
                 cause = failure.unwrap_or_default();
             }
             let source = assign::source(&target, arg);
-            if let Some((text, _)) = self
-                .e
-                .argument_constant(self.pkg, self.iota, self.file, arg, None)
-            {
+            if let Some((text, _)) = self.e.argument_constant(&target, arg, None) {
                 assign::constant(&source, &text, value.untyped, actual)
             } else {
                 format!("{source} ({})", value.description())

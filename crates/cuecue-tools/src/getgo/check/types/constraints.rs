@@ -29,7 +29,7 @@ pub(in crate::getgo) fn render_constraint(
 #[derive(Clone)]
 pub(in crate::getgo) struct Ty<'a> {
     inferred_length: Option<u64>,
-    iota: usize,
+    pub(in crate::getgo) iota: usize,
     origin: &'a Package,
     scope: Option<usize>,
     signature: Option<&'a crate::go::ast::FuncType>,
@@ -269,6 +269,10 @@ impl<'a> Ty<'a> {
 
     fn bound(&self) -> Option<Self> {
         let Expr::Ident(n) = self.x else { return None };
+        // Synthetic identifiers already denote a predeclared type.
+        if n.name_pos == token::NO_POS {
+            return None;
+        }
         let &(pkg, file, x) = self.bounds.get(n.name.as_str())?;
         Some(Self {
             pkg,
@@ -483,6 +487,12 @@ impl<'a> Ty<'a> {
                 );
             }
             if let Expr::Ident(n) = x {
+                if !mode.canonical()
+                    && t.bound().is_some()
+                    && let Some(text) = crate::getgo::check::parameter_annotation(self.e, &n.name)
+                {
+                    return Some(text);
+                }
                 return Some(n.name.clone());
             }
             None
@@ -547,7 +557,7 @@ impl<'a> Ty<'a> {
     fn interface(&self) -> bool {
         // A method expression retains its receiver's syntax for name lookup.
         // Its type is the method signature, even for an interface receiver.
-        if self.signature.is_some() {
+        if self.signature.is_some() || self.bound().is_some() {
             return false;
         }
         matches!(self.x, Expr::InterfaceType { .. })
@@ -662,16 +672,21 @@ impl Set<'_> {
 impl<'a> Ty<'a> {
     // Go's commonUnder permits a mix of bidirectional and restricted
     // channels only when all elements agree and the directions agree.
-    fn common_under(&self, check: impl Fn(Self) -> Result<Self, String>) -> Result<Self, String> {
+    fn common_under(
+        &self,
+        check: impl Fn(Option<(&Self, &Self)>) -> Result<(), String>,
+    ) -> Result<Self, String> {
         use crate::go::ast::{RECV, SEND};
-        let terms = match self.bound() {
-            Some(bound) => bound.set().terms.ok_or("no specific type")?,
-            None => return check(self.underlying()),
+        let Some(bound) = self.bound() else {
+            let u = self.underlying();
+            check(Some((self, &u)))?;
+            return Ok(u);
         };
         let mut common: Option<(Ty<'_>, Ty<'_>)> = None;
-        for term in terms {
+        for term in bound.set().terms.into_iter().flatten() {
             let t = term.ty;
-            let u = check(t.underlying())?;
+            let u = t.underlying();
+            check(Some((&t, &u)))?;
             if let Some((first, base)) = &common {
                 if let (
                     Expr::ChanType {
@@ -711,9 +726,11 @@ impl<'a> Ty<'a> {
             }
             common = Some((t, u));
         }
-        common
-            .map(|(_, u)| u)
-            .ok_or_else(|| "no specific type".into())
+        if let Some((_, u)) = common {
+            return Ok(u);
+        }
+        check(None)?;
+        Err("no specific type".into())
     }
 
     // go/types.typeset visits the underlying type of every permitted term.
@@ -839,10 +856,11 @@ impl<'a> Checker<'a, '_> {
     pub(super) fn make_arity(&self, x: &'a Expr) -> Result<usize, String> {
         let mut ty = Ty::new(self.e, self.pkg, self.file, x, Some(&self.checks.invalid));
         ty.bounds = self.bounds.clone();
-        let base = ty.common_under(|u| match u.x {
-            Expr::ArrayType { len: None, .. } | Expr::MapType { .. } | Expr::ChanType { .. } => {
-                Ok(u)
-            }
+        let base = ty.common_under(|pair| match pair.map(|(_, u)| u.x) {
+            None
+            | Some(
+                Expr::ArrayType { len: None, .. } | Expr::MapType { .. } | Expr::ChanType { .. },
+            ) => Ok(()),
             _ => Err("type must be slice, map, or channel".into()),
         })?;
         Ok(if matches!(base.x, Expr::ArrayType { .. }) {

@@ -1494,6 +1494,42 @@ fn get_go_constant_errors() -> std::io::Result<()> {
 }
 
 #[test]
+fn get_go_channel_constraints_report_the_unsupported_type() -> std::io::Result<()> {
+    let dir = std::env::temp_dir().join(format!("cuecue-channel-{}", std::process::id()));
+    fs::create_dir(&dir)?;
+    fs::write(dir.join("go.mod"), "module mod.test/app\n\ngo 1.25\n")?;
+    for (decl, channel) in [
+        ("type A[T ~chan int] []T", "chan int"),
+        ("type A[T ~chan int] struct{Val T}", "chan int"),
+        (
+            "import \"unsafe\"; type A[byte ~chan uint16] [unsafe.Sizeof(<-[]byte{}[0])]byte",
+            "chan uint16",
+        ),
+        (
+            "import \"unsafe\"; type A[byte ~<-chan float64] [unsafe.Sizeof(<-[]byte{}[0])]byte",
+            "<-chan float64",
+        ),
+    ] {
+        fs::write(dir.join("p.go"), format!("package p\n{decl}\n"))?;
+        let col = decl.find(channel).expect("channel type") + 1;
+        let output = Command::new(env!("CARGO_BIN_EXE_cuecue"))
+            .current_dir(&dir)
+            .args(["get", "go", "--outfile", "-", "."])
+            .output()?;
+        assert_eq!(output.status.code(), Some(1), "{decl}");
+        assert_eq!(output.stdout, b"");
+        let err = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            err.ends_with(&format!(
+                "p.go:2:{col}: cannot represent channel type {channel} in CUE\n"
+            )),
+            "{err}"
+        );
+    }
+    fs::remove_dir_all(dir)
+}
+
+#[test]
 fn get_go_complex_dependencies() -> std::io::Result<()> {
     let dir = std::env::temp_dir().join(format!("cuecue-complex-{}", std::process::id()));
     fs::create_dir(&dir)?;

@@ -550,7 +550,7 @@ impl<'a> Writer<'a> {
                 ))
             })
             .ok_or_else(|| {
-                if let Some(err) = self.constant_error.take() {
+                if let Some(err) = self.render_error.take() {
                     return err;
                 }
                 format!(
@@ -853,8 +853,8 @@ impl<'a> Writer<'a> {
         keyed: bool,
     ) -> Option<u64> {
         let Some((constant, typ)) = self.evaluate(s, x, i, seen) else {
-            if self.constant_error.is_none() {
-                self.constant_error = Some(format!(
+            if self.render_error.is_none() {
+                self.render_error = Some(format!(
                     "{}: invalid array length {}",
                     self.constant_position(s, x.pos()),
                     s.file.expression(x)
@@ -866,8 +866,7 @@ impl<'a> Writer<'a> {
         match self.e.checked_bound(s.file, x, &constant, typ, bound) {
             Ok(value) => u64::try_from(value).ok(),
             Err(msg) => {
-                self.constant_error =
-                    Some(format!("{}: {msg}", self.constant_position(s, x.pos())));
+                self.render_error = Some(format!("{}: {msg}", self.constant_position(s, x.pos())));
                 None
             }
         }
@@ -901,7 +900,7 @@ impl<'a> Writer<'a> {
             iota,
             &mut BTreeSet::new(),
         );
-        self.constant_error.map_or(Ok(value), Err)
+        self.render_error.map_or(Ok(value), Err)
     }
 }
 
@@ -949,7 +948,7 @@ impl super::Extractor<'_> {
             &mut BTreeSet::new(),
             &mut origin,
         )?;
-        if writer.constant_error.is_some() {
+        if writer.render_error.is_some() {
             return None;
         }
         let real_key = |n: &Number| {
@@ -1228,14 +1227,15 @@ impl super::Extractor<'_> {
     // constants. Only untyped constants undergo implicit numeric conversion.
     pub(in crate::getgo) fn argument_constant(
         &self,
-        pkg: &crate::getgo::Package,
-        iota: usize,
-        file: &crate::getgo::File,
+        site: &crate::getgo::check::Ty<'_>,
         x: &Expr,
         target: Option<&str>,
     ) -> Option<(String, Option<&'static str>)> {
-        let mut writer = Writer::empty_for(self, pkg);
-        let (v, _) = writer.evaluate(Scope { pkg, file }, x, iota, &mut BTreeSet::new())?;
+        let mut writer = Writer::empty_for(self, site.pkg);
+        writer.params = site.parameters();
+        let (v, _) = writer
+            .check_constant(site.iota, None, site.file, x)
+            .ok()??;
         let (kind, text) = v.diagnostic();
         let reason = target.and_then(|name| {
             if matches!(name, "float32" | "float64" | "complex64" | "complex128") {
@@ -1329,7 +1329,7 @@ impl<'a> Writer<'a> {
                 } => (*op_pos, "bitwise complement "),
                 _ => (x.pos(), ""),
             };
-            self.constant_error = Some(format!(
+            self.render_error = Some(format!(
                 "{}: constant {operation}overflow",
                 self.constant_position(s, pos)
             ));
@@ -1364,7 +1364,7 @@ impl<'a> Writer<'a> {
         }
         let source = s.file.expression(x);
         let reason = if negative { "negative" } else { "invalid" };
-        self.constant_error = Some(format!(
+        self.render_error = Some(format!(
             "{}: invalid operation: {reason} shift count {source} ({})",
             self.constant_position(s, x.pos()),
             v.description(t, &source)
@@ -1397,7 +1397,7 @@ impl<'a> Writer<'a> {
                 if shift {
                     if !left.integer() {
                         let source = s.file.expression(x);
-                        self.constant_error = Some(format!(
+                        self.render_error = Some(format!(
                             "{}: invalid operation: shifted operand {source} ({}) must be integer",
                             self.constant_position(s, x.pos()),
                             left.description(t, &source)
@@ -1412,7 +1412,7 @@ impl<'a> Writer<'a> {
                     if let (Some(a), Some(b)) = (t, u)
                         && a.identity(self.e) != b.identity(self.e)
                     {
-                        self.constant_error = Some(format!(
+                        self.render_error = Some(format!(
                             "{}: invalid operation: {} (mismatched types {} and {})",
                             self.constant_position(s, x.pos()),
                             s.file.expression(call),
@@ -1429,7 +1429,7 @@ impl<'a> Writer<'a> {
                     }
                 }
                 if matches!(op, Token::Quo | Token::Rem) && right.is_zero() {
-                    self.constant_error = Some(format!(
+                    self.render_error = Some(format!(
                         "{}: invalid operation: division by zero",
                         self.constant_position(s, y.pos())
                     ));

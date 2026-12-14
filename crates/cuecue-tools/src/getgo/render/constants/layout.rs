@@ -29,6 +29,9 @@ struct Argument<'a> {
 struct Operand<'a> {
     scope: Scope<'a>,
     expr: &'a Expr,
+    // Uninstantiated type parameters shadow package and predeclared names.
+    // Instantiation arguments below retain the bounds of their own caller.
+    bounds: Rc<BTreeMap<&'a str, &'a Expr>>,
     params: Rc<BTreeMap<&'a str, Argument<'a>>>,
     is_type: bool,
 }
@@ -126,6 +129,7 @@ impl<'a> Writer<'a> {
         let o = Operand {
             scope: s,
             expr: x,
+            bounds: Rc::new(self.params.clone()),
             params: Rc::default(),
             is_type: false,
         };
@@ -158,7 +162,7 @@ impl<'a> Writer<'a> {
         if value.is_none() {
             let pos = self.constant_position(s, operand.pos());
             let desc = self.e.layout_operand(s.pkg, s.file, operand, iota);
-            self.constant_error = Some(format!("{pos}: {desc} is too large"));
+            self.render_error = Some(format!("{pos}: {desc} is too large"));
         }
         value
     }
@@ -189,6 +193,25 @@ impl<'a> Measure<'_, 'a> {
             layout: self.writer.e.target.word().array(3),
             kind: Kind::Slice(elem),
         }
+    }
+
+    fn checked_element(&self, o: &Operand<'a>) -> Option<Operand<'a>> {
+        let ty = crate::getgo::check::Ty::for_render(
+            self.writer.e,
+            o.scope.pkg,
+            o.scope.file,
+            o.expr,
+            &o.bounds,
+        )
+        .layout_element()?;
+        Some(Operand {
+            scope: Scope {
+                pkg: ty.pkg,
+                file: ty.file,
+            },
+            bounds: Rc::new(ty.parameters()),
+            ..o.typ(ty.x)
+        })
     }
 
     fn operand(&mut self, o: &Operand<'a>) -> Option<Shape<'a>> {
@@ -223,10 +246,12 @@ impl<'a> Measure<'_, 'a> {
                 op: Token::Arrow,
                 ..
             } => {
-                let (Kind::Pointer(t) | Kind::Channel(t)) = self.shape(&o.at(x))?.kind else {
-                    return None;
+                let elem = match self.shape(&o.at(x)).map(|s| s.kind) {
+                    Some(Kind::Pointer(t) | Kind::Channel(t)) => t,
+                    None if !o.bounds.is_empty() => self.checked_element(o)?,
+                    _ => return None,
                 };
-                return self.shape(&t);
+                return self.shape(&elem);
             }
             Expr::Index { x, .. } | Expr::Slice { x, .. } if !o.is_type => {
                 let mut base = self.shape(&o.at(x))?;
@@ -261,22 +286,8 @@ impl<'a> Measure<'_, 'a> {
                 }
                 // The result of unsafe.Slice or unsafe.SliceData has a
                 // fixed layout even if its argument is a type parameter.
-                Some(name @ ("Slice" | "SliceData")) if !self.writer.params.is_empty() => {
-                    let site = crate::getgo::check::Ty::for_render(
-                        self.writer.e,
-                        s.pkg,
-                        s.file,
-                        o.expr,
-                        &self.writer.params,
-                    );
-                    let ty = site.unsafe_element(name, args, &mut BTreeSet::new())?;
-                    let elem = Operand {
-                        scope: Scope {
-                            pkg: ty.pkg,
-                            file: ty.file,
-                        },
-                        ..o.typ(ty.x)
-                    };
+                Some(name @ ("Slice" | "SliceData")) if !o.bounds.is_empty() => {
+                    let elem = self.checked_element(o)?;
                     if name == "Slice" {
                         return Some(self.slice(elem));
                     }
@@ -305,7 +316,7 @@ impl<'a> Measure<'_, 'a> {
                             self.writer.e,
                             s.pkg,
                             s.file,
-                            &self.writer.params,
+                            &o.bounds,
                             arg,
                         ),
                         ..o.at(arg)
@@ -346,6 +357,7 @@ impl<'a> Measure<'_, 'a> {
             Expr::Ident(n) if n.name_pos == crate::go::token::NO_POS => {
                 return self.scalar(&n.name);
             }
+            Expr::Ident(n) if o.bounds.contains_key(n.name.as_str()) => return None,
             Expr::Ident(n) if o.params.contains_key(n.name.as_str()) => {
                 // Resolve T in the caller's scope, before entering this
                 // declaration. Box[Box[int]] is not a recursive definition.
@@ -406,14 +418,7 @@ impl<'a> Measure<'_, 'a> {
     ) -> Option<Shape<'a>> {
         if matches!(
             op,
-            Token::Eql
-                | Token::Neq
-                | Token::Lss
-                | Token::Leq
-                | Token::Geq
-                | Token::Gtr
-                | Token::Land
-                | Token::Lor
+            Token::Eql | Token::Neq | Token::Lss | Token::Leq | Token::Geq | Token::Gtr
         ) {
             return self.scalar("bool");
         }
@@ -462,7 +467,7 @@ impl<'a> Measure<'_, 'a> {
                         _ => "variable of type string".into(),
                     };
                     let pos = self.writer.constant_position(s, x.pos());
-                    self.writer.constant_error = Some(format!(
+                    self.writer.render_error = Some(format!(
                         "{pos}: invalid argument: {arg} ({desc}) for built-in cap"
                     ));
                     return None;
@@ -477,7 +482,7 @@ impl<'a> Measure<'_, 'a> {
             return None;
         }
         let pos = self.writer.constant_position(s, call.pos());
-        self.writer.constant_error = Some(format!(
+        self.writer.render_error = Some(format!(
             "{pos}: {op}({}) (value of type int) is not constant",
             source()
         ));
@@ -529,9 +534,9 @@ impl<'a> Measure<'_, 'a> {
             Expr::Call { fun, args, .. } => {
                 // Checking a nested len or cap already visits its operand.
                 if matches!(s.pkg.builtin(fun), Some("len" | "cap")) {
-                    let saved = self.writer.constant_error.take();
+                    let saved = self.writer.render_error.take();
                     let value = self.writer.evaluate(s, o.expr, self.iota, self.seen);
-                    self.writer.constant_error = saved;
+                    self.writer.render_error = saved;
                     return if value.is_some() {
                         Constant
                     } else {
@@ -686,7 +691,7 @@ impl<'a> Measure<'_, 'a> {
                         t.scope.file.expression(n)
                     });
                     let pos = self.writer.constant_position(o.scope, o.expr.pos());
-                    self.writer.constant_error = Some(format!(
+                    self.writer.render_error = Some(format!(
                         "{pos}: invalid argument: field {name} is embedded via a pointer in {base}"
                     ));
                     return None;
@@ -759,6 +764,7 @@ impl<'a> Measure<'_, 'a> {
                     {
                         let callee = Operand {
                             scope: Scope { pkg, file },
+                            bounds: Rc::default(),
                             params: Rc::default(),
                             ..o.clone()
                         };
@@ -782,6 +788,7 @@ impl<'a> Measure<'_, 'a> {
             scope: Scope { pkg, file },
             expr,
             is_type,
+            bounds: Rc::default(),
             params: Rc::new(params),
         };
         let shape = if let Some(index) = result_index {

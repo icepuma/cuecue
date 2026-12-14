@@ -71,6 +71,7 @@ impl<'a> Ty<'a> {
 
     fn symbol(&self, expr: &'a Expr) -> Option<(&'a Package, &'a str)> {
         match expr {
+            Expr::Ident(n) if self.bounds.contains_key(n.name.as_str()) => None,
             Expr::Ident(n) => {
                 if crate::getgo::exported(&n.name) {
                     for p in self.file.dot_imports(self.e) {
@@ -369,30 +370,18 @@ impl<'a> Ty<'a> {
                 op: Token::Add | Token::Sub | Token::Xor | Token::Tilde | Token::Not,
                 ..
             } => self.at(x).single(seen)?,
-            Expr::Star { x, .. } => {
-                let u = self.at(x).single(seen)?.ty.underlying();
-                let Expr::Star { x, .. } = u.x else {
-                    return None;
-                };
-                Actual {
-                    mode: Mode::Variable,
-                    ..typed(u.at(x))
-                }
-            }
+            Expr::Star { x, .. } => Actual {
+                mode: Mode::Variable,
+                ..typed(self.at(x).single(seen)?.pointer_base(self).ok()?)
+            },
             Expr::Unary {
                 x,
                 op: Token::Arrow,
                 ..
-            } => {
-                let u = self.at(x).single(seen)?.ty.underlying();
-                let Expr::ChanType { value, .. } = u.x else {
-                    return None;
-                };
-                Actual {
-                    mode: Mode::CommaOk,
-                    ..typed(u.at(value))
-                }
-            }
+            } => Actual {
+                mode: Mode::CommaOk,
+                ..typed(self.at(x).single(seen)?.received_type(self).ok()?)
+            },
             Expr::Index { x, .. } | Expr::IndexList { x, .. } | Expr::Slice { x, .. } => {
                 let base = self.at(x).single(seen)?;
                 self.subscript_type(&base).ok()?.0

@@ -1,6 +1,60 @@
 //! go/types.unary and the pointer indirection case of go/types.expr.
 use super::binary;
-use super::{Context, Expr, Mode, Token};
+use super::{Actual, Context, Expr, Mode, Token, Ty};
+
+impl<'a> Actual<'a> {
+    // All pointer terms must have identical base types, even when the
+    // pointers themselves have different defined types.
+    pub(super) fn pointer_base(&self, site: &Ty<'_>) -> Result<Ty<'a>, String> {
+        let mut base: Option<Ty<'a>> = None;
+        for u in self.ty.underlying_types() {
+            let Expr::Star { x, .. } = u.x else {
+                return Err(format!("cannot indirect {}", self.operand(site)));
+            };
+            let next = u.at(x);
+            if base.as_ref().is_some_and(|prev| prev.key() != next.key()) {
+                return Err(format!(
+                    "pointers of {} must have identical base types",
+                    self.operand(site)
+                ));
+            }
+            base = Some(next);
+        }
+        Ok(base.expect("underlying types always includes at least one type"))
+    }
+
+    pub(super) fn received_type(&self, site: &Ty<'_>) -> Result<Ty<'a>, String> {
+        let generic = self.ty.bound().is_some();
+        let channel = self
+            .ty
+            .common_under(|pair| {
+                let Some((t, u)) = pair else {
+                    return Err("no specific channel type".into());
+                };
+                let cause = match u.x {
+                    Expr::ChanType { dir, .. } if *dir == crate::go::ast::SEND => {
+                        "send-only channel"
+                    }
+                    Expr::ChanType { .. } => return Ok(()),
+                    _ => "non-channel",
+                };
+                let name = if generic { t.text() } else { self.type_name() };
+                Err(format!("{cause} {name}"))
+            })
+            .map_err(|cause| {
+                let operand = self.operand(site);
+                if generic {
+                    format!("cannot receive from {operand}: {cause}")
+                } else {
+                    format!("cannot receive from {cause} {operand}")
+                }
+            })?;
+        let Expr::ChanType { value, .. } = channel.x else {
+            unreachable!("checked channel term")
+        };
+        Ok(channel.at(value))
+    }
+}
 
 impl Context<'_> {
     pub(in super::super) fn unary(&mut self, expr: &Expr) -> bool {
@@ -20,36 +74,25 @@ impl Context<'_> {
         if arg.ty.invalid_type() {
             return false;
         }
-        let u = arg.ty.underlying();
-        let kind = match u.x {
-            Expr::Ident(n) => n.name.as_str(),
-            _ => "",
-        };
-        let integer = binary::integer(kind);
+        let site = self.ty(expr);
         let reason = match op {
             Token::And => {
                 if arg.mode == Mode::Variable || matches!(x.unparen(), Expr::CompositeLit { .. }) {
                     return true;
                 }
-                "cannot take address of".to_owned()
+                format!("cannot take address of {}", arg.operand(&site))
             }
-            Token::Mul => {
-                if matches!(u.x, Expr::Star { .. }) {
-                    return true;
-                }
-                "cannot indirect".into()
-            }
-            Token::Arrow => {
-                let cause = match u.x {
-                    Expr::ChanType { dir, .. } if *dir == crate::go::ast::SEND => {
-                        "send-only channel"
-                    }
-                    Expr::ChanType { .. } => return true,
-                    _ => "non-channel",
+            Token::Mul | Token::Arrow => {
+                let elem = if op == Token::Mul {
+                    arg.pointer_base(&site)
+                } else {
+                    arg.received_type(&site)
                 };
-                format!("cannot receive from {cause} {}", arg.type_name())
+                let Err(reason) = elem else { return true };
+                reason
             }
             Token::Tilde => {
+                let integer = arg.ty.all_integer();
                 let hint = if integer {
                     " (use ^ for bitwise complement)"
                 } else {
@@ -61,15 +104,18 @@ impl Context<'_> {
                 );
                 return integer;
             }
-            Token::Not if kind == "bool" => return true,
-            Token::Xor if integer => return true,
-            Token::Add | Token::Sub if binary::number(kind) => {
+            Token::Not if arg.ty.all_basic(|k| k == "bool") => return true,
+            Token::Xor if arg.ty.all_integer() => return true,
+            Token::Add | Token::Sub if arg.ty.all_basic(binary::number) => {
                 return true;
             }
-            _ => format!("operator {} not defined on", op.as_str()),
+            _ => format!(
+                "operator {} not defined on {}",
+                op.as_str(),
+                arg.operand(&site)
+            ),
         };
-        let operand = arg.operand(&self.ty(expr));
-        self.error(x.pos(), format!("invalid operation: {reason} {operand}"));
+        self.error(x.pos(), format!("invalid operation: {reason}"));
         false
     }
 }

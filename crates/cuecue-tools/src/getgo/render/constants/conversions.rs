@@ -135,7 +135,7 @@ impl<'a> Writer<'a> {
         } else {
             to.name()
         };
-        self.constant_error = Some(
+        self.render_error = Some(
             if mode == Conversion::Explicit
                 && reason == "overflows"
                 && numeric_target

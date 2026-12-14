@@ -2,14 +2,24 @@
 use super::{Actual, BTreeSet, Context, Diagnostic, Expr, Ty, assign, values::basic};
 
 impl<'a> Ty<'a> {
-    pub(in crate::getgo) fn unsafe_element(
+    // A parameter has no fixed size, but its pointer, channel or slice
+    // element can be concrete. Use the same type as the checker.
+    pub(in crate::getgo) fn layout_element(&self) -> Option<Self> {
+        let mut seen = BTreeSet::new();
+        if let Expr::Call { fun, args, .. } = self.x {
+            return self.unsafe_element(self.file.unsafe_builtin(fun)?, args, &mut seen);
+        }
+        Some(self.single(&mut seen)?.ty)
+    }
+
+    fn unsafe_element(
         &self,
         name: &str,
         args: &'a [Expr],
         seen: &mut BTreeSet<*const Expr>,
     ) -> Option<Self> {
         let first = self.at(args.first()?).values(seen)?.into_iter().next()?;
-        let u = first.ty.common_under(Ok).ok()?;
+        let u = first.ty.common_under(|_| Ok(())).ok()?;
         match (name, u.x) {
             ("Slice", Expr::Star { x, .. }) => Some(u.at(x)),
             ("SliceData", Expr::ArrayType { len: None, elt, .. }) => Some(u.at(elt)),
@@ -50,7 +60,7 @@ impl<'a> Ty<'a> {
                 return assign::check_value(self, arg, &arg.ty, context);
             }
             "Slice" | "SliceData" => {
-                let u = arg.ty.common_under(Ok).ok();
+                let u = arg.ty.common_under(|_| Ok(())).ok();
                 let expected = match (name, u.as_ref().map(|t| t.x)) {
                     ("Slice", Some(Expr::Star { .. }))
                     | ("SliceData", Some(Expr::ArrayType { len: None, .. })) => None,

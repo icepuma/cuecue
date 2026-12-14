@@ -110,9 +110,7 @@ impl Actual<'_> {
         if values::rank(kind).is_some()
             && (numeric(target) || matches!(target, "complex64" | "complex128"))
         {
-            let (text, reason) =
-                site.e
-                    .argument_constant(site.pkg, site.iota, site.file, self.x, Some(target))?;
+            let (text, reason) = site.e.argument_constant(site, self.x, Some(target))?;
             reason?;
             let reason = if matches!(kind, "float" | "complex")
                 && numeric(target)

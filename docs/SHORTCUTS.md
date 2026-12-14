@@ -34,6 +34,12 @@ Go CUE v0.18.0 panics when it converts a complex constant directly to
 CUE. Rust reports the source position and the value. CUE has no imaginary
 literal. The real and imaginary parts are valid outputs.
 
+Go CUE v0.18.0 panics in `makeType2` when a type parameter expands
+to a channel during generation. Examples include `type A[T ~chan int] []T`
+and `type A[T ~chan int] struct{Val T}`. Rust returns a CLI error with
+the position and channel type. It keeps the usual Go filtering rules
+for fields declared directly as channels.
+
 Performance-only notes (`ponytail:` on O(n·m) diff, ancestor walks, per-call
 allocations) are not correctness shortcuts and stay until a benchmark says otherwise.
 

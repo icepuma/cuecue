@@ -219,6 +219,7 @@ impl<'a> Named<'a> {
                         pkg: self.pkg,
                         file,
                     },
+                    bounds: Rc::default(),
                     params: Rc::new(params),
                     ..owner.clone()
                 };
@@ -357,6 +358,7 @@ impl<'a> Inference<'a> {
                         scope: Scope { pkg, file },
                         expr: typ,
                         is_type: true,
+                        bounds: Rc::default(),
                         params: Rc::new(params),
                     };
                 }

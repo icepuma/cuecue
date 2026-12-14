@@ -442,6 +442,11 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 - [x] Preserve inferred types in Go 1.26 new expressions. Distinguish
       pointer types from dereferences during layout calculations. Resolve
       package variables before predeclared names. Add 84 declaration cases.
+- [x] Check arithmetic, comparisons, shifts, pointer dereferences and
+      channel receives across generic type sets. Preserve shadowed names
+      when computing sizes, formatting diagnostics and generating Go tags.
+      Of 986 declarations, 984 matched. Go panicked on two channel types.
+      Four regression cases check the Rust diagnostic for channel types.
 - [x] Apply generic constraints to min, max and integer sizes. Keep
       the result type of generic complex, real and imag calls after Go's
       diagnostic. Resolve slice element types for constant layout checks

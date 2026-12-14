@@ -134,13 +134,7 @@ pub(super) fn check_value(
         if arg.conversion_error(call, want).is_some() {
             return Err(error(arg.operand(call), want, ""));
         }
-        return Ok(want
-            .underlying_types()
-            .find_map(|ty| {
-                let diagnostics = call.update_expr_type(arg.x, &ty);
-                (!diagnostics.is_empty()).then_some(diagnostics)
-            })
-            .unwrap_or_default());
+        return Ok(call.update_expr_type(arg.x, want));
     }
     if arg.untyped == Some("nil") {
         return if nilable(&u) {
@@ -181,10 +175,7 @@ pub(super) fn check_value(
                 && (crate::getgo::render::numeric(name)
                     || matches!(name, "complex64" | "complex128"))
             {
-                if let Some((text, reason)) =
-                    call.e
-                        .argument_constant(call.pkg, call.iota, call.file, arg.x, Some(name))
-                {
+                if let Some((text, reason)) = call.e.argument_constant(call, arg.x, Some(name)) {
                     if let Some(reason) = reason {
                         let s = arg.source(call);
                         let desc = constant(&s, &text, Some(kind), actual);
@@ -218,11 +209,9 @@ pub(super) fn check_value(
 
     let s = arg.source(call);
     let kind = if u.interface() { None } else { arg.untyped };
-    let desc = if let Some(text) = value.or_else(|| {
-        call.e
-            .argument_constant(call.pkg, call.iota, call.file, arg.x, None)
-            .map(|p| p.0)
-    }) {
+    let desc = if let Some(text) =
+        value.or_else(|| call.e.argument_constant(call, arg.x, None).map(|p| p.0))
+    {
         constant(&s, &text, kind, actual)
     } else {
         format!("{s} ({})", arg.description())

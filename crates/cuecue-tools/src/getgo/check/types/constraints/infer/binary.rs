@@ -6,7 +6,7 @@ pub(super) fn number(kind: &str) -> bool {
     numeric(kind) || matches!(kind, "complex64" | "complex128")
 }
 
-pub(super) fn integer(kind: &str) -> bool {
+fn integer(kind: &str) -> bool {
     numeric(kind) && !matches!(kind, "float32" | "float64")
 }
 
@@ -48,6 +48,19 @@ impl Context<'_> {
 }
 
 impl Ty<'_> {
+    // Go's allBasic checks each term separately. For example, int|string
+    // permits addition but cannot take an untyped numeric operand.
+    pub(super) fn all_basic(&self, test: impl Fn(&str) -> bool) -> bool {
+        self.underlying_types().all(|u| {
+            u.signature.is_none()
+                && matches!(u.x, Expr::Ident(n) if u.bound().is_none() && test(&n.name))
+        })
+    }
+
+    pub(super) fn all_integer(&self) -> bool {
+        self.all_basic(integer)
+    }
+
     fn match_operands<'a>(
         &self,
         a: &mut Actual<'a>,
@@ -75,16 +88,14 @@ impl Ty<'_> {
         if kind == "nil" {
             return None;
         }
-        let u = other.ty.underlying();
-        let target = u.text();
         let is_number = values::rank(kind).is_some();
-        if is_number != number(&target) {
+        if is_number != other.ty.all_basic(number) {
             return None;
         }
-        if u.interface() {
+        if other.ty.underlying().interface() {
             val.untyped = None;
-        } else if is_number || target == kind {
-            if let Some(error) = val.implicit_error(self, &target) {
+        } else if is_number || other.ty.all_basic(|k| k == kind) {
+            if let Some(error) = val.conversion_error(self, &other.ty) {
                 return Some(error);
             }
             errors.extend(self.update_expr_type(val.x, &other.ty));
@@ -135,10 +146,19 @@ impl Ty<'_> {
                 }
             } else {
                 for arg in [a, b] {
-                    let u = arg.ty.underlying();
-                    let kind = u.text();
-                    if !numeric(&kind) && kind != "string" {
-                        let what = u
+                    if !arg.ty.all_basic(|k| numeric(k) || k == "string") {
+                        if arg.ty.bound().is_some() {
+                            return Some(error(
+                                arg,
+                                format!(
+                                    "type parameter {} cannot use operator {op_text}",
+                                    arg.type_name()
+                                ),
+                            ));
+                        }
+                        let what = arg
+                            .ty
+                            .underlying()
                             .composite_kind()
                             .map_or_else(|| arg.type_name(), str::to_owned);
                         return Some(error(
@@ -156,13 +176,12 @@ impl Ty<'_> {
             );
             return None;
         }
-        let kind = a.ty.underlying().text();
-        let valid = match op {
-            Token::Add => number(&kind) || kind == "string",
-            Token::Sub | Token::Mul | Token::Quo => number(&kind),
+        let valid = a.ty.all_basic(|kind| match op {
+            Token::Add => number(kind) || kind == "string",
+            Token::Sub | Token::Mul | Token::Quo => number(kind),
             Token::Land | Token::Lor => kind == "bool",
-            _ => integer(&kind),
-        };
+            _ => integer(kind),
+        });
         if !valid {
             return Some((
                 a.x.pos(),
@@ -173,7 +192,7 @@ impl Ty<'_> {
             ));
         }
         if matches!(op, Token::Quo | Token::Rem)
-            && integer(&kind)
+            && a.ty.all_integer()
             && self.e.zero_constant(self.pkg, self.iota, self.file, b.x)
         {
             return Some((b.x.pos(), "invalid operation: division by zero".into()));
@@ -187,7 +206,7 @@ impl Ty<'_> {
         b: &Actual<'_>,
         errors: &mut Vec<Diagnostic>,
     ) -> Option<Diagnostic> {
-        if !(integer(&a.ty.underlying().text())
+        if !(a.ty.all_integer()
             || a.untyped.is_some() && self.e.integer_constant(self.pkg, self.iota, self.file, a.x))
         {
             return Some((
@@ -213,13 +232,13 @@ impl Ty<'_> {
             ));
         }
         if b.untyped.is_some() {
-            if negative.is_none() && !integer(&b.ty.underlying().text()) {
+            if negative.is_none() && !b.ty.all_integer() {
                 let uint = self.at(values::basic("uint").expect("predeclared uint"));
                 errors.extend(self.update_expr_type(b.x, &uint));
             }
             return b.implicit_error(self, "uint");
         }
-        if negative.is_none() && !integer(&b.ty.underlying().text()) {
+        if negative.is_none() && !b.ty.all_integer() {
             return Some((
                 b.x.pos(),
                 format!(
@@ -236,7 +255,6 @@ impl Ty<'_> {
     // right operand of a shift already has its own type.
     pub(super) fn update_expr_type(&self, x: &Expr, target: &Ty<'_>) -> Vec<Diagnostic> {
         let mut errors = Vec::new();
-        let kind = target.underlying().text();
         if !matches!(
             self.e.is_constant(self.pkg, self.iota, None, self.file, x),
             Ok(false)
@@ -246,7 +264,7 @@ impl Ty<'_> {
         let mut pending = vec![(x, false, false)];
         while let Some((expr, lhs, finalize)) = pending.pop() {
             if finalize {
-                if lhs && !integer(&kind) {
+                if lhs && !target.all_integer() {
                     errors.push((
                         expr.pos(),
                         format!(
@@ -257,7 +275,7 @@ impl Ty<'_> {
                     ));
                 } else if let Some(mut arg) = self.at(expr).single(&mut BTreeSet::new()) {
                     arg.x = expr;
-                    if let Some(err) = arg.implicit_error(self, &kind) {
+                    if let Some(err) = arg.conversion_error(self, target) {
                         errors.push(err);
                     }
                 }
@@ -319,6 +337,13 @@ impl Ty<'_> {
         if self.comparable(false, &mut BTreeSet::new()) {
             return None;
         }
+        if let Some(bound) = self.bound() {
+            return Some(if bound.set().terms.as_ref().is_some_and(Vec::is_empty) {
+                "empty type set".into()
+            } else {
+                "incomparable types in type set".into()
+            });
+        }
         let u = self.underlying();
         if let Some(kind @ ("func" | "map" | "slice")) = u.composite_kind() {
             return Some(format!("{kind} can only be compared to nil"));
@@ -341,7 +366,8 @@ impl Ty<'_> {
 impl Actual<'_> {
     fn assignable_for_comparison(&self, other: &Self) -> bool {
         if self.untyped == Some("nil") {
-            return assign::nilable(&other.ty.underlying()) || other.ty.signature.is_some();
+            return other.ty.signature.is_some()
+                || other.ty.underlying_types().all(|u| assign::nilable(&u));
         }
         other.untyped != Some("nil") && assign::failure(&self.ty, &other.ty).is_none()
     }

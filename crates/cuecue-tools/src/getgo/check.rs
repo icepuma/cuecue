@@ -3,6 +3,10 @@
 mod cycles;
 mod initializers;
 mod types;
+// Go's types.TypeString marks parameters that shadow a universe object.
+pub(super) fn parameter_annotation(e: &Extractor<'_>, name: &str) -> Option<String> {
+    initializers::predeclared(e, name).then(|| format!("{name}/* type parameter */"))
+}
 pub(super) use types::{Ty, is_type, render_constraint};
 
 use super::{

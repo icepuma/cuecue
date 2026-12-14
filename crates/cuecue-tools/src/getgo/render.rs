@@ -74,7 +74,7 @@ pub(super) struct Writer<'a> {
     constants: BTreeMap<&'a str, (String, Option<constants::ConstantType<'a>>)>,
     literal_spellings: BTreeMap<String, &'a crate::go::ast::BasicLit>,
     enum_members: BTreeMap<&'a str, Vec<&'a str>>,
-    constant_error: Option<String>,
+    render_error: Option<String>,
     inherited: Option<token::Position>,
     require_constant: bool,
 }
@@ -301,7 +301,7 @@ impl<'a> Writer<'a> {
             constants: BTreeMap::new(),
             literal_spellings: BTreeMap::new(),
             enum_members: BTreeMap::new(),
-            constant_error: None,
+            render_error: None,
             inherited: None,
             require_constant: true,
         }
@@ -556,7 +556,7 @@ impl<'a> Writer<'a> {
                 }
             }
         }
-        self.constant_error.take().map_or(Ok(()), Err)
+        self.render_error.take().map_or(Ok(()), Err)
     }
 
     fn excluded(&self, pkg: &Package, name: &str) -> bool {
@@ -565,13 +565,27 @@ impl<'a> Writer<'a> {
     }
 
     fn typ(&mut self, s: Scope<'a>, x: &'a Expr) -> Option<String> {
+        if let Expr::Ident(n) = x.unparen()
+            && let Some(t) = self.params.remove(n.name.as_str())
+        {
+            let v = if super::check::render_constraint(self.e, s.pkg, s.file, t, &self.params) {
+                self.typ(s, t)
+            } else {
+                Some("_".into())
+            };
+            self.params.insert(&n.name, t);
+            return v;
+        }
         if let Some((pkg, name)) = s.named(self.e, x) {
             if let Some((file, expr, true)) = pkg.decl(name) {
                 let key = (pkg.import_path.as_str(), name);
                 if !self.aliases.insert(key) {
                     return None;
                 }
+                // An alias resolves in the defining file, outside the user's type parameters.
+                let params = std::mem::take(&mut self.params);
                 let result = self.typ(Scope { pkg, file }, expr);
+                self.params = params;
                 self.aliases.remove(&key);
                 return result;
             }
@@ -605,16 +619,6 @@ impl<'a> Writer<'a> {
             ));
         }
         match x {
-            Expr::Ident(n) if self.params.contains_key(n.name.as_str()) => {
-                let t = self.params.remove(n.name.as_str())?;
-                let v = if super::check::render_constraint(self.e, s.pkg, s.file, t, &self.params) {
-                    self.typ(s, t)
-                } else {
-                    Some("_".into())
-                };
-                self.params.insert(&n.name, t);
-                v
-            }
             Expr::Binary {
                 x,
                 op: token::Token::Or,
@@ -644,7 +648,10 @@ impl<'a> Writer<'a> {
                 } else {
                     None
                 };
-                if basic(elt) == Some("byte") {
+                if basic(elt.unparen()) == Some("byte")
+                    && !self.params.contains_key("byte")
+                    && s.pkg.decl("byte").is_none()
+                {
                     return Some("bytes".into());
                 }
                 let elem = self.typ(s, elt)?;
@@ -679,6 +686,18 @@ impl<'a> Writer<'a> {
                 } else {
                     terms.join(" | ")
                 })
+            }
+            // Ordinary unsupported fields are filtered by supported_type.
+            // A type parameter can still expand to a channel here.
+            Expr::ChanType { .. } => {
+                self.render_error.get_or_insert_with(|| {
+                    format!(
+                        "{}: cannot represent channel type {} in CUE",
+                        s.file.positions.position(x.pos()),
+                        s.file.text(x)
+                    )
+                });
+                None
             }
             _ => None,
         }
@@ -962,6 +981,7 @@ impl<'a> Writer<'a> {
         let source = self.source.unwrap_or(r.scope.file);
         let pkg = self.pkg;
         let e = self.e;
+        let params: Vec<_> = self.params.keys().copied().collect();
         let go_name = tags::qualified_name(
             r.scope.file,
             r.expr,
@@ -970,6 +990,11 @@ impl<'a> Writer<'a> {
                     .map_or_else(String::new, |v| v.to_string())
             },
             &|x| {
+                if let Some(name) = basic(x)
+                    && params.contains(&name)
+                {
+                    return super::check::parameter_annotation(e, name);
+                }
                 // Qualify the base and each type argument separately.
                 if matches!(x, Expr::Index { .. } | Expr::IndexList { .. }) {
                     return None;

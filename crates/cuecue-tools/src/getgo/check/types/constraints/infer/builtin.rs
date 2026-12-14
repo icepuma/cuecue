@@ -285,7 +285,7 @@ impl<'a> Ty<'a> {
         }
         if name == "copy" {
             let src = &args[1];
-            let other = if src.is_string() {
+            let other = if src.ty.all_basic(|k| k == "string") {
                 "byte".to_owned()
             } else {
                 let other = src.slice_element(self, name)?;
@@ -318,12 +318,6 @@ impl<'a> Ty<'a> {
 }
 
 impl<'a> Actual<'a> {
-    fn is_string(&self) -> bool {
-        self.ty
-            .underlying_types()
-            .all(|u| matches!(u.x, Expr::Ident(n) if n.name == "string"))
-    }
-
     fn byte_source(&self, spread: bool) -> bool {
         let mut has_string = false;
         for u in self.ty.underlying_types() {
@@ -370,10 +364,7 @@ impl<'a> Actual<'a> {
             return "nil".into();
         }
         let s = self.source(site);
-        if let Some((text, _)) = site
-            .e
-            .argument_constant(site.pkg, site.iota, site.file, self.x, None)
-        {
+        if let Some((text, _)) = site.e.argument_constant(site, self.x, None) {
             return assign::constant(&s, &text, self.untyped, &self.ty);
         }
         format!("{s} ({})", self.description())
