@@ -157,7 +157,7 @@ type R<T> = Result<T, String>;
 
 /// Converts `src`, the contents of `filename`, adding it to `x`; the index of its [`Conv`].
 pub(super) fn convert(x: &mut Extractor<'_>, filename: &str, src: &str) -> R<usize> {
-    let elems = parser::parse(src).map_err(|e| format!("protobuf: {filename}:{e}"))?;
+    let elems = parser::parse(filename, src).map_err(|e| format!("protobuf: {e}"))?;
     let mut g = G {
         x,
         conv: Conv {

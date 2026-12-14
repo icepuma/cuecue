@@ -106,3 +106,39 @@ fn import_modes() -> io::Result<()> {
     check(&["invalid.cue", "v.json"], "", false)?;
     fs::remove_dir_all(dir)
 }
+
+#[test]
+fn protobuf_diagnostics_use_the_source_path_and_token_column() -> io::Result<()> {
+    let dir = std::env::temp_dir().join(format!("cuecue-proto-errors-{}", std::process::id()));
+    fs::create_dir(&dir)?;
+    for src in [
+        r#"{"x":1}"#,
+        "syntax = \"proto3\";\n/* μ */  unexpected",
+        "/* comment\n  */ !",
+        "message M {\n",
+        "message M { string a; }",
+        "message M { @ }",
+        "enum E { ! }",
+        "message M { map<string, > bad = 1; }",
+        "message M { map<string,>bad = 1; }",
+        "message M { string a = -1; }",
+        "enum E { A=; }",
+        "syntax = foo;",
+        "import public ;",
+        "  /*",
+        "syntax = \"abc\\",
+    ] {
+        fs::write(dir.join("input.json"), src)?;
+        let run = |bin: &str| {
+            Command::new(bin)
+                .current_dir(&dir)
+                .env("CUE_REGISTRY", "none")
+                .args(["export", "proto+proto:", "input.json"])
+                .output()
+        };
+        let go = run("cue")?;
+        assert!(!go.status.success(), "{src:?}");
+        assert_eq!(run(env!("CARGO_BIN_EXE_cuecue"))?, go, "{src:?}");
+    }
+    fs::remove_dir_all(dir)
+}

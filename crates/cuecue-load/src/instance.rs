@@ -231,6 +231,17 @@ impl DataFile {
             b.document(root);
             return Ok(b.finish());
         }
+        if let FileKind::Unsupported("binarypb" | "go" | "code") = self.kind {
+            let name = if self.kind == FileKind::Unsupported("go") {
+                "code"
+            } else {
+                self.kind.encoding()
+            };
+            return Err(decode_error(
+                file,
+                &format!("unsupported encoding {name:?}"),
+            ));
+        }
         let Some(src) = self.text() else {
             return Err(decode_error(file, "not a text file"));
         };
@@ -245,9 +256,6 @@ impl DataFile {
                 &f.and_then(ini::Config::flavor).unwrap_or_default(),
             ),
             FileKind::XmlKoala => xml::decode_koala(src, file),
-            FileKind::Unsupported("go" | "code") => {
-                Err(decode_error(file, "unsupported encoding \"code\""))
-            }
             FileKind::Unsupported("xml") => Err(decode_error(
                 file,
                 "xml requires a variant, such as: xml+koala",

@@ -74,6 +74,14 @@ pub(crate) fn absolute(p: &std::path::Path) -> std::io::Result<std::path::PathBu
     std::path::absolute(getwd()?.join(p))
 }
 
+impl From<cuecue_load::LoadError> for Fail {
+    fn from(error: cuecue_load::LoadError) -> Self {
+        // Go prints a complete line for each load diagnostic. A decoder's
+        // own trailing newline is part of the message, including at EOF.
+        Self::new(format!("{error}\n"))
+    }
+}
+
 /// Load the data files and handle CUE sources separately.
 pub(crate) fn classify(env: &Env, args: &[String], cue: CueFiles) -> Result<Vec<DataFile>> {
     let mut inp = Vec::new();
@@ -85,9 +93,7 @@ pub(crate) fn classify(env: &Env, args: &[String], cue: CueFiles) -> Result<Vec<
         cfg.stdin_bytes = Some(read_stdin_bytes()?);
     }
     let fs = OsFs::new(&env.root);
-    let insts = Loader::with_config(&fs, cfg)
-        .load(args)
-        .map_err(|e| Fail::new(e.to_string()))?;
+    let insts = Loader::with_config(&fs, cfg).load(args)?;
     let mut ctx = cuecue::Context::with_registry(cuecue_schema::registry());
     ctx.set_dir(&env.cwd, Some(&env.root.display().to_string()));
     for mut inst in insts {
@@ -365,7 +371,7 @@ pub(crate) fn instances(
     let fs = OsFs::new(&env.root);
     let deps = crate::deps::Deps::new(&env.root, &env.root.join(&env.cwd)).map_err(Fail::new)?;
     let loader = Loader::with_config(&fs, cfg).with_resolver(&deps);
-    let insts = loader.load(args).map_err(|e| Fail::new(e.to_string()))?;
+    let insts = loader.load(args)?;
     Ok((insts, context(env)))
 }
 
@@ -392,9 +398,7 @@ pub(crate) fn data_labels(
         }
     }
     let loader = Loader::with_config(&fs, cfg);
-    let insts = loader
-        .load(&[d.qualifier(), d.display.clone()])
-        .map_err(|e| Fail::new(e.to_string()))?;
+    let insts = loader.load(&[d.qualifier(), d.display.clone()])?;
     let mut ctx = cuecue::Context::with_registry(cuecue_schema::registry());
     ctx.set_dir(&env.cwd, Some(&env.root.display().to_string()));
     let mut out = Vec::new();

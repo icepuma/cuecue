@@ -77,6 +77,29 @@ fn import_decls(ast: &Ast, src: &str) -> Vec<u32> {
     out
 }
 
+fn issue(form: Form, what: &str, at: u32) -> (String, u32) {
+    (format!("{what} not allowed in {} mode", form.name()), at)
+}
+
+/// Go's `parser.ImportsOnly` includes the package clause and imports.
+pub(crate) fn validate_header(ast: &Ast, src: &str, form: Form) -> Vec<(String, u32)> {
+    let mut errs = Vec::new();
+    if form == Form::Data
+        && let Some(package) = ast.file.package
+    {
+        errs.push(issue(form, "references", package.span.start));
+    }
+    if form != Form::Schema {
+        for at in import_decls(ast, src) {
+            if errs.len() > 10 {
+                break;
+            }
+            errs.push(issue(form, "imports", at));
+        }
+    }
+    errs
+}
+
 enum Node {
     Expr(cuecue_syntax::ExprId),
     Decl(Decl),
@@ -89,27 +112,17 @@ pub(crate) fn validate(ast: &Ast, src: &str, form: Form) -> Vec<(String, u32)> {
         return Vec::new();
     }
     let refs = form != Form::Data;
-    let mut errs: Vec<(String, u32)> = Vec::new();
-    let mut err = |what: &str, at: u32| {
-        errs.push((format!("{what} not allowed in {} mode", form.name()), at));
-    };
-    for at in import_decls(ast, src) {
-        err("imports", at);
-    }
+    let mut errs = validate_header(ast, src, form);
     let mut stack: Vec<Node> = ast[ast.file.decls]
         .iter()
         .rev()
         .map(|&d| Node::Decl(d))
         .collect();
-    let mut count = 0;
     while let Some(n) = stack.pop() {
-        if count > 10 {
+        if errs.len() > 10 {
             break;
         }
-        let mut fail = |what: &str, at: u32| {
-            err(what, at);
-            count += 1;
-        };
+        let mut fail = |what: &str, at: u32| errs.push(issue(form, what, at));
         match n {
             Node::Decl(d) => match d {
                 Decl::Field(f) => {

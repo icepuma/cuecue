@@ -46,7 +46,6 @@ pub(super) struct Opt {
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct Field {
-    pub(super) line: usize,
     pub(super) name: String,
     pub(super) typ: String,
     /// The key type of a map field.
@@ -104,22 +103,84 @@ enum Tok {
 struct Token {
     tok: Tok,
     line: usize,
+    column: usize,
+    followed_by_space: bool,
 }
 
-fn lex(src: &str) -> Result<Vec<Token>, String> {
+// Like Go's text/scanner, report string errors at the opening quote.
+fn quoted_end(bytes: &[u8], start: usize, location: impl Fn() -> String) -> Result<usize, String> {
+    let quote = bytes[start];
+    let mut i = start + 1;
+    let mut errors = Vec::new();
+    loop {
+        match bytes.get(i).copied() {
+            None | Some(b'\n') => {
+                errors.push(format!("{} = literal not terminated", location()));
+                break;
+            }
+            Some(c) if c == quote => break,
+            Some(b'\\') => {
+                i += 1;
+                let digits = match bytes.get(i).copied() {
+                    Some(c) if c == quote || b"abfnrtv\\".contains(&c) => {
+                        i += 1;
+                        continue;
+                    }
+                    Some(b'0'..=b'7') => (3, 8),
+                    Some(b'x') => {
+                        i += 1;
+                        (2, 16)
+                    }
+                    Some(b'u') => {
+                        i += 1;
+                        (4, 16)
+                    }
+                    Some(b'U') => {
+                        i += 1;
+                        (8, 16)
+                    }
+                    _ => (1, 0),
+                };
+                for _ in 0..digits.0 {
+                    if !bytes.get(i).is_some_and(|&c| match digits.1 {
+                        8 => matches!(c, b'0'..=b'7'),
+                        16 => c.is_ascii_hexdigit(),
+                        _ => false,
+                    }) {
+                        errors.push(format!("{} = invalid char escape", location()));
+                        break;
+                    }
+                    i += 1;
+                }
+            }
+            Some(_) => i += 1,
+        }
+    }
+    if errors.is_empty() {
+        Ok(i)
+    } else {
+        Err(errors.join("\n") + "\n")
+    }
+}
+
+fn lex(filename: &str, src: &str) -> Result<Vec<Token>, String> {
     let b = src.as_bytes();
-    let (mut i, mut line) = (0, 1);
+    let (mut i, mut line, mut column) = (0, 1, 1);
     let mut out = Vec::new();
     while i < b.len() {
         let c = b[i];
         let start_line = line;
         let start = i;
+        let start_column = column;
+        let location = || format!("go scanner error at {filename}:{start_line}:{start_column}");
         if c == b'\n' {
             line += 1;
+            column = 1;
             i += 1;
             continue;
         }
         if c.is_ascii_whitespace() {
+            column += 1;
             i += 1;
             continue;
         }
@@ -130,27 +191,15 @@ fn lex(src: &str) -> Result<Vec<Token>, String> {
             Tok::Comment(src[start..i].to_owned())
         } else if b[i..].starts_with(b"/*") {
             let Some(end) = src[i + 2..].find("*/") else {
-                return Err(format!("{line}: comment not terminated"));
+                return Err(format!("{} = comment not terminated\n", location()));
             };
             i += end + 4;
             line += src[start..i].matches('\n').count();
             Tok::Comment(src[start..i].to_owned())
         } else if c == b'"' || c == b'\'' {
-            i += 1;
-            while i < b.len() && b[i] != c {
-                if b[i] == b'\\' {
-                    i += 1;
-                }
-                if b.get(i) == Some(&b'\n') {
-                    return Err(format!("{line}: literal not terminated"));
-                }
-                i += 1;
-            }
-            i += 1;
-            Tok::Str(
-                src[start + 1..(i - 1).max(start + 1)].to_owned(),
-                char::from(c),
-            )
+            let end = quoted_end(b, i, location)?;
+            i = end + 1;
+            Tok::Str(src[start + 1..end].to_owned(), char::from(c))
         } else if c.is_ascii_alphabetic()
             || c == b'_'
             || c == b'.' && b.get(i + 1).is_some_and(|n| !n.is_ascii_digit())
@@ -166,16 +215,31 @@ fn lex(src: &str) -> Result<Vec<Token>, String> {
             Tok::Num(src[start..i].to_owned())
         } else {
             i += src[i..].chars().next().map_or(1, char::len_utf8);
-            Tok::Punct(src[start..i].chars().next().unwrap_or(' '))
+            let ch = src[start..i].chars().next().unwrap_or(' ');
+            // emicklei/proto classifies other symbols as identifiers.
+            if ";:=(){}[]<>,.-+".contains(ch) {
+                Tok::Punct(ch)
+            } else {
+                Tok::Ident(ch.to_string())
+            }
+        };
+        column = if let Some((_, tail)) = src[start..i].rsplit_once('\n') {
+            1 + tail.chars().count()
+        } else {
+            start_column + src[start..i].chars().count()
         };
         out.push(Token {
             tok,
             line: start_line,
+            column: start_column,
+            followed_by_space: b.get(i).is_some_and(u8::is_ascii_whitespace),
         });
     }
     out.push(Token {
         tok: Tok::Eof,
         line,
+        column,
+        followed_by_space: false,
     });
     Ok(out)
 }
@@ -245,15 +309,25 @@ impl P {
         self.peek().line
     }
 
-    fn unexpected<T>(&self, what: &str) -> R<T> {
-        let t = self.peek();
-        let found = match &t.tok {
+    fn token_text(&self) -> String {
+        match &self.peek().tok {
             Tok::Ident(s) | Tok::Num(s) | Tok::Comment(s) => s.clone(),
             Tok::Str(s, q) => format!("{q}{s}{q}"),
             Tok::Punct(c) => c.to_string(),
             Tok::Eof => String::new(),
-        };
-        Err(format!("{}: found {found:?} but expected [{what}]", t.line))
+        }
+    }
+
+    fn unexpected<T>(&self, what: &str) -> R<T> {
+        self.expected(&self.token_text(), what)
+    }
+
+    fn expected<T>(&self, found: &str, what: &str) -> R<T> {
+        let t = self.peek();
+        Err(format!(
+            "{}:{}: found {found:?} but expected [{what}]",
+            t.line, t.column
+        ))
     }
 
     fn is_punct(&self, c: char) -> bool {
@@ -411,9 +485,14 @@ impl P {
         self.comments(&mut f.inline);
         self.expect('=', "field =")?;
         self.comments(&mut f.inline);
-        let n = self.literal()?;
-        f.seq = parse_int(&n.source)
-            .ok_or_else(|| format!("{}: invalid field sequence number", f.line))?;
+        let Tok::Num(n) = &self.peek().tok else {
+            return self.unexpected("field sequence number");
+        };
+        let Some(seq) = parse_int(n) else {
+            return self.unexpected("field sequence number");
+        };
+        f.seq = seq;
+        self.pos += 1;
         self.comments(&mut f.inline);
         if self.is_punct('[') {
             self.pos += 1;
@@ -434,7 +513,6 @@ impl P {
 
     fn field(&mut self, doc: Option<Comment>) -> R<Field> {
         let mut f = Field {
-            line: self.line(),
             doc,
             ..Field::default()
         };
@@ -453,17 +531,28 @@ impl P {
         Ok(f)
     }
 
+    fn map_type(&mut self, what: &str) -> R<String> {
+        // Go's nextTypeName consumes whitespace looking for a dot.
+        // scanner.Next clears the current token position in that case.
+        if self.peek().followed_by_space && !matches!(self.peek().tok, Tok::Ident(_)) {
+            return Err(format!(
+                " found {:?} but expected [{what}]",
+                self.token_text()
+            ));
+        }
+        self.ident(what)
+    }
+
     fn map_field(&mut self, doc: Option<Comment>) -> R<Field> {
         let mut f = Field {
-            line: self.line(),
             doc,
             ..Field::default()
         };
         self.pos += 1; // map
         self.expect('<', "map keyType <")?;
-        f.key = Some(self.ident("map identifier")?);
+        f.key = Some(self.map_type("map identifier")?);
         self.expect(',', "map type separator ,")?;
-        f.typ = self.ident("map valueType identifier")?;
+        f.typ = self.map_type("map valueType identifier")?;
         self.expect('>', "map valueType >")?;
         self.field_rest(&mut f)?;
         Ok(f)
@@ -486,8 +575,23 @@ impl P {
         Ok(m)
     }
 
+    fn syntax(&mut self, word: &str) -> R<Elem> {
+        self.pos += 1;
+        self.expect('=', &format!("{word} ="))?;
+        if !matches!(self.peek().tok, Tok::Str(..)) {
+            return self.unexpected(&format!("{word} string constant"));
+        }
+        self.literal()?;
+        Ok(Elem::Syntax)
+    }
+
     /// The elements of a message, oneof or file (`file`: top level), up to `}` or EOF.
     fn body(&mut self, elems: &mut Vec<Elem>, kind: &str) -> R<()> {
+        let expected = match kind {
+            "file" => ".proto element {comment|option|import|syntax|enum|service|package|message}",
+            "message" => "message element",
+            _ => "oneof element",
+        };
         loop {
             let line = self.line();
             let word = match &self.peek().tok {
@@ -504,7 +608,11 @@ impl P {
                     if kind == "file" {
                         return Ok(());
                     }
-                    return self.unexpected(&format!("{kind} closing }}"));
+                    return self.unexpected(if kind == "message" {
+                        "extend|message|group closing }"
+                    } else {
+                        "oneof closing }"
+                    });
                 }
                 Tok::Punct(';') => {
                     self.pos += 1;
@@ -512,7 +620,7 @@ impl P {
                     continue;
                 }
                 Tok::Ident(w) => w.clone(),
-                _ => return self.unexpected(&format!("{kind} element")),
+                _ => return self.unexpected(expected),
             };
             let doc = take_doc(elems, line.wrapping_sub(1));
             let e = match (kind, word.as_str()) {
@@ -530,12 +638,7 @@ impl P {
                     self.enum_body(&mut m.elems)?;
                     Elem::Enum(m)
                 }
-                ("file", "syntax" | "edition") => {
-                    self.pos += 1;
-                    self.expect('=', "=")?;
-                    self.literal()?;
-                    Elem::Syntax
-                }
+                ("file", "syntax" | "edition") => self.syntax(&word)?,
                 ("file", "package") => {
                     self.pos += 1;
                     Elem::Package(self.ident("package identifier")?, doc)
@@ -546,6 +649,9 @@ impl P {
                         && (w == "public" || w == "weak")
                     {
                         self.pos += 1;
+                    }
+                    if !matches!(self.peek().tok, Tok::Ident(_) | Tok::Str(..)) {
+                        return self.unexpected("import classifier weak|public|quoted");
                     }
                     Elem::Import(self.literal()?.source)
                 }
@@ -568,7 +674,7 @@ impl P {
                     Elem::Map(self.map_field(doc)?)
                 }
                 ("message" | "oneof", _) => Elem::Field(self.field(doc)?),
-                _ => return self.unexpected(&format!("{kind} element")),
+                _ => return self.unexpected(expected),
             };
             elems.push(e);
         }
@@ -610,9 +716,24 @@ impl P {
                         ..EnumValue::default()
                     };
                     self.expect('=', "enum field =")?;
-                    let n = self.literal()?;
-                    v.value = parse_int(&n.source)
-                        .ok_or_else(|| format!("{line}: invalid enum value"))?;
+                    let neg = self.is_punct('-');
+                    self.pos += usize::from(neg);
+                    let Tok::Num(n) = &self.peek().tok else {
+                        return self.expected("non integer", "enum field integer");
+                    };
+                    let Some(value) = parse_int(n) else {
+                        let reason = if n.bytes().all(|c| c.is_ascii_digit()) {
+                            "value out of range"
+                        } else {
+                            "invalid syntax"
+                        };
+                        return self.expected(
+                            &format!("strconv.Atoi: parsing {n:?}: {reason}"),
+                            "enum field integer",
+                        );
+                    };
+                    v.value = if neg { -value } else { value };
+                    self.pos += 1;
                     if self.is_punct('[') {
                         self.pos += 1;
                         self.skip_block('[', ']')?;
@@ -626,25 +747,24 @@ impl P {
 }
 
 fn parse_int(s: &str) -> Option<i64> {
-    let (neg, s) = s.strip_prefix('-').map_or((false, s), |r| (true, r));
-    let v = if let Some(h) = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
-        i64::from_str_radix(h, 16).ok()?
+    if let Some(h) = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
+        i64::from_str_radix(h, 16).ok()
     } else if s.len() > 1 && s.starts_with('0') {
-        i64::from_str_radix(&s[1..], 8).ok()?
+        i64::from_str_radix(&s[1..], 8).ok()
     } else {
-        s.parse().ok()?
-    };
-    Some(if neg { -v } else { v })
+        s.parse().ok()
+    }
 }
 
 /// Parses a `.proto` file into its top-level elements.
-pub(super) fn parse(src: &str) -> Result<Vec<Elem>, String> {
+pub(super) fn parse(filename: &str, src: &str) -> Result<Vec<Elem>, String> {
     let mut p = P {
-        toks: lex(src)?,
+        toks: lex(filename, src)?,
         pos: 0,
     };
     let mut elems = Vec::new();
-    p.body(&mut elems, "file")?;
+    p.body(&mut elems, "file")
+        .map_err(|e| format!("{filename}:{e}"))?;
     Ok(elems)
 }
 
@@ -656,7 +776,7 @@ mod tests {
     fn comments_attach() {
         let src =
             "// a\n// b\nmessage M {\n  int32 x = 1; // x\n\n  // c\n  map<string, M> m = 2;\n}\n";
-        let elems = parse(src).unwrap();
+        let elems = parse("x.proto", src).unwrap();
         let [Elem::Message(m)] = elems.as_slice() else {
             panic!("{elems:?}")
         };

@@ -950,3 +950,107 @@ fn binary_files_and_stdin_decode_to_bytes() {
         );
     }
 }
+
+#[test]
+fn data_form_checks_package_names_in_files_and_modules() {
+    let source = "package p\nx: 1\n";
+    let files = fs(&[("main.cue", source)]);
+    let loader = Loader::new(&files, "");
+    for scope in ["data:", "cue+data:", "pb:", "cue+pb+data:"] {
+        let err = loader.load(&[scope.into(), "main.cue".into()]).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "references not allowed in data mode:\n    ./main.cue:1:9",
+            "{scope}"
+        );
+    }
+    for scope in ["graph:", "dag:", "schema:"] {
+        assert!(loader.load(&[scope.into(), "main.cue".into()]).is_ok());
+    }
+    let module = format!("package p\n{MODULE}");
+    let files = fs(&[("cue.mod/module.cue", &module), ("main.cue", source)]);
+    let err = Loader::new(&files, "").load(&[".".into()]).unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "invalid module file syntax: references not allowed in data mode:\n    ./cue.mod/module.cue:1:9"
+    );
+}
+
+#[test]
+fn protobuf_interpretation_depends_on_the_input_decoder() {
+    use cuecue_load::FileKind;
+    let files = fs(&[
+        ("a.json", r#"{"a":1}"#),
+        ("b.txt", "hello"),
+        ("schema.cue", "package p\nx: int\n"),
+        ("data.cue", "x: 1\n"),
+    ]);
+    let loader = Loader::new(&files, "");
+    for (scope, path, kind, protobuf) in [
+        ("text+pb+data:", "a.json", FileKind::Text, false),
+        ("pb+binary:", "a.json", FileKind::Binary, false),
+        ("pb:", "b.txt", FileKind::Text, false),
+        ("pb:", "a.json", FileKind::Json, true),
+    ] {
+        let inst = loader.load(&[scope.into(), path.into()]).unwrap();
+        let data = &inst[0].data[0];
+        assert_eq!(
+            (data.kind, data.protobuf),
+            (kind, protobuf),
+            "{scope} {path}"
+        );
+    }
+    for args in [
+        &["pb:", "data.cue"][..],
+        &["schema.cue", "cue+pb:", "data.cue"],
+        &["cue+pb+graph:", "schema.cue"],
+    ] {
+        let args = args.iter().map(|a| (*a).to_owned()).collect::<Vec<_>>();
+        assert_eq!(
+            loader.load(&args).unwrap_err().to_string(),
+            "no schema specified for protobuf interpretation.",
+            "{args:?}"
+        );
+    }
+}
+
+#[test]
+fn module_checks_only_package_and_imports_in_first_pass() {
+    let files = fs(&[
+        ("cue.mod/module.cue", MODULE),
+        ("main.cue", "package p\nx:int"),
+        ("body.cue", "x:int"),
+        ("both.cue", "package p\nimport \"strings\"\nx:int"),
+    ]);
+    let loader = Loader::new(&files, "");
+    for (name, want) in [
+        (
+            "main.cue",
+            "cannot get syntax for \"main.cue\": references not allowed in data mode:\n    ./main.cue:1:9",
+        ),
+        (
+            "body.cue",
+            "references not allowed in data mode:\n    ./body.cue:1:3",
+        ),
+        (
+            "both.cue",
+            "references not allowed in data mode:\n    ./both.cue:1:9\nimports not allowed in data mode:\n    ./both.cue:2:1",
+        ),
+    ] {
+        let err = loader.load(&["data:".into(), name.into()]).unwrap_err();
+        assert_eq!(err.to_string(), want, "{name}");
+    }
+}
+
+#[test]
+fn cue_form_validation_does_not_apply_to_generated_proto_declarations() {
+    let files = fs(&[(
+        "a.proto",
+        "syntax = \"proto3\";\npackage p;\nmessage M { int32 a = 1; }\n",
+    )]);
+    let loader = Loader::new(&files, "");
+    for scope in ["proto+pb+data:", "proto+pb+dag:", "proto+pb+graph:"] {
+        let inst = loader.load(&[scope.into(), "a.proto".into()]).unwrap();
+        assert!(inst[0].files[0].src.contains("#M: {"), "{scope}");
+    }
+}

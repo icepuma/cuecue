@@ -407,6 +407,50 @@ impl Loader<'_> {
         }
     }
 
+    fn check_cue_form(
+        &self,
+        loc: &Loc<'_>,
+        file: &crate::File,
+        scope: Scope,
+    ) -> Result<(), LoadError> {
+        // The protobuf JSON interpretation defaults to the data form.
+        let Some(form) = scope.form.or(scope.protobuf.then_some(Form::Data)) else {
+            return Ok(());
+        };
+        let check = |issues: Vec<(String, u32)>| {
+            let errs = issues
+                .into_iter()
+                .map(|(m, off)| LoadError::at(m, self.pos(loc, file, off)))
+                .collect();
+            // Go's getCUESyntax interprets a CUE file before the instance
+            // exists. Its decoder cannot use another file as a schema yet.
+            LoadError::join(errs).or_else(|| {
+                scope
+                    .protobuf
+                    .then(|| LoadError::new("no schema specified for protobuf interpretation."))
+            })
+        };
+        let ast = &file.parsed.ast;
+        // A module resolves imports before loading full file bodies. Go's
+        // loadPackagesFromArgs wraps a single error from this first pass.
+        if !self.cfg.skip_imports && self.module.as_ref().is_some_and(|m| !m.path.is_empty()) {
+            let header = crate::form::validate_header(ast, &file.src, form);
+            let multiple = header.len() > 1;
+            if let Some(mut error) = check(header) {
+                if !multiple {
+                    let path = if file.path == "-" {
+                        file.path.clone()
+                    } else {
+                        self.fs.display_path(&file.path)
+                    };
+                    error.0 = format!("cannot get syntax for {path:?}: {}", error.0);
+                }
+                return Err(error);
+            }
+        }
+        check(crate::form::validate(ast, &file.src, form)).map_or(Ok(()), Err)
+    }
+
     /// Files named on the command line: one instance of the CUE files, plus the data files
     /// (Go's `cueFilesPackage`).
     #[allow(clippy::too_many_lines)] // mirrors Go's cueFilesPackage
@@ -468,23 +512,20 @@ impl Loader<'_> {
             }
             if schema || !matches!(kind, FileKind::Cue | FileKind::Unsupported("proto")) {
                 let display = self.display(&loc, &path);
-                let content = if kind == FileKind::Binary {
-                    if path == "-"
-                        && let Some(bytes) = self.cfg.stdin_data()
-                    {
-                        Ok(Content::Bytes(bytes.to_vec()))
+                let content =
+                    if matches!(kind, FileKind::Binary | FileKind::Unsupported("binarypb")) {
+                        self.read_bytes(&self.fs, &path).map(Content::Bytes)
                     } else {
-                        self.fs.read_bytes(&path).map(Content::Bytes)
+                        self.read_text(&self.fs, &path).map(Content::Text)
                     }
-                } else {
-                    self.read_text(&self.fs, &path).map(Content::Text)
-                }
-                .map_err(|e| LoadError::new(format!("open {display}: {e}")))?;
+                    .map_err(|e| LoadError::new(format!("open {display}: {e}")))?;
                 data.push(DataFile {
                     path,
                     kind,
                     content,
-                    protobuf: scope.protobuf,
+                    // Go decodes text and binary directly to scalar literals.
+                    // Neither passes through Decoder.doInterpret.
+                    protobuf: scope.protobuf && !matches!(kind, FileKind::Text | FileKind::Binary),
                     interpretation,
                     tags: scope.tags,
                 });
@@ -493,18 +534,12 @@ impl Loader<'_> {
             let file = if kind == FileKind::Cue {
                 self.parse_file(&loc, &path)?
             } else {
-                self.parse_proto(&loc, &path, a)?
+                self.parse_proto(&loc, &path)?
             };
             // Go's `fileProcessor.add`: a named file is checked like those of a directory.
             self.check_version_attr(&loc, &path, &file)?;
-            if let Some(f) = form {
-                let errs = crate::form::validate(&file.parsed.ast, &file.src, f)
-                    .into_iter()
-                    .map(|(m, off)| LoadError::at(m, self.pos(&loc, &file, off)))
-                    .collect();
-                if let Some(e) = LoadError::join(errs) {
-                    return Err(e);
-                }
+            if kind == FileKind::Cue {
+                self.check_cue_form(&loc, &file, scope)?;
             }
             let display = self.display(&loc, &path);
             match self.should_build(&file, &loc) {
@@ -705,6 +740,12 @@ impl<'a> Qualifier<'a> {
         let mut kind = match scope.kind {
             Some(k) => k,
             None if scope.interpretation.is_some() => FileKind::Json,
+            None if name == "-" && scope.protobuf => {
+                // With no filename or explicit encoding, pb selects the
+                // binary encoding instead of the JSON interpretation.
+                scope.protobuf = false;
+                FileKind::Unsupported("binarypb")
+            }
             None if name == "-" => FileKind::Cue,
             None => FileKind::of_path(name).ok_or_else(|| {
                 let ext = extension(name);

@@ -593,38 +593,57 @@ impl<'a> Loader<'a> {
     }
 
     /// A `.proto` file read as CUE (Go's `protobuf.Extract`), with the imports it names found
-    /// through [`LoadConfig::proto_paths`]; `arg` is the path as given, for messages.
-    pub(crate) fn parse_proto(
-        &self,
-        loc: &Loc<'_>,
-        path: &str,
-        arg: &str,
-    ) -> Result<Arc<File>, LoadError> {
+    /// through [`LoadConfig::proto_paths`].
+    pub(crate) fn parse_proto(&self, loc: &Loc<'_>, path: &str) -> Result<Arc<File>, LoadError> {
         use cuecue_encoding::proto;
         let cfg = proto::Config {
             paths: self.cfg.proto_paths.clone(),
             pkg_name: self.cfg.proto_package.clone().unwrap_or_default(),
             ..Default::default()
         };
+        let filename = loc.fs.display_path(path);
         let mut read = |p: &str| {
+            if p == filename {
+                return self.read_text(loc.fs, path).ok();
+            }
             let p = resolve(&self.dir, p)?;
             self.read_text(loc.fs, &p).ok()
         };
         let src = proto::Extractor::new(cfg, &mut read)
-            .extract(arg)
+            .extract(&filename)
             .map_err(LoadError::new)?;
         Ok(self.parse_src(path.to_owned(), src, loc.version.clone()))
     }
 
-    /// Reads a file; `-` is the configured stdin, if any.
-    pub(crate) fn read_text(&self, fs: &dyn FileSystem, path: &str) -> std::io::Result<String> {
+    /// Reads a file, including configured standard input.
+    pub(crate) fn read_bytes(&self, fs: &dyn FileSystem, path: &str) -> std::io::Result<Vec<u8>> {
         if path == "-"
             && let Some(src) = self.cfg.stdin_data()
         {
-            return String::from_utf8(src.to_vec())
-                .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e));
+            return Ok(src.to_vec());
         }
-        fs.read_file(path)
+        fs.read_bytes(path)
+    }
+
+    /// Go applies Unicode BOM detection before decoding nonbinary input.
+    pub(crate) fn read_text(&self, fs: &dyn FileSystem, path: &str) -> std::io::Result<String> {
+        let bytes = self.read_bytes(fs, path)?;
+        let word = match bytes.as_slice() {
+            [0xfe, 0xff, ..] => u16::from_be_bytes,
+            [0xff, 0xfe, ..] => u16::from_le_bytes,
+            _ => {
+                let text = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
+                return Ok(String::from_utf8_lossy(text).into_owned());
+            }
+        };
+        let (pairs, tail) = bytes[2..].as_chunks::<2>();
+        let mut text: String = char::decode_utf16(pairs.iter().copied().map(word))
+            .map(|r| r.unwrap_or(char::REPLACEMENT_CHARACTER))
+            .collect();
+        if !tail.is_empty() {
+            text.push(char::REPLACEMENT_CHARACTER);
+        }
+        Ok(text)
     }
 
     pub(crate) fn parse_src(

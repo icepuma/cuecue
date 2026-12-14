@@ -358,3 +358,40 @@ fn input_forms_report_the_command_mode() -> io::Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn protobuf_stdin_distinguishes_encoding_and_interpretation() -> io::Result<()> {
+    for tag in ["pb:", "pb+data:", "pb+schema:", "pb+json:", "binarypb:"] {
+        let args = ["export", tag, "-"];
+        for input in [b"{}".as_slice(), b"\x00\xff"] {
+            let go = run_with_experiment("cue", &args, input, "")?;
+            assert_eq!(
+                run_with_experiment(RUST, &args, input, "")?,
+                go,
+                "{tag} {input:?}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn text_input_honors_the_byte_order_mark() -> io::Result<()> {
+    for data in [
+        b"\xfe\xff\x001".as_slice(),
+        b"\xff\xfe1\x00",
+        b"\xef\xbb\xbf1",
+        b"\xff",
+    ] {
+        for tag in ["cue:", "json:", "text:", "yaml:"] {
+            let args = ["export", tag, "-"];
+            let go = run_with_experiment("cue", &args, data, "")?;
+            assert_eq!(
+                run_with_experiment(RUST, &args, data, "")?,
+                go,
+                "{tag} {data:?}"
+            );
+        }
+    }
+    Ok(())
+}
