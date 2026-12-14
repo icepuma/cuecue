@@ -214,7 +214,13 @@ fn frozen_edit_releases_obsolete_bound_sources() -> Result<(), Box<dyn std::erro
     let first = ctx.build_incremental(&old, None)?;
     let edited = source(10000)?;
     let second = ctx.build_incremental(&edited, Some(&first))?;
-    assert!(second.reused_fields().iter().any(|field| field == "direct"));
+    for expected in ["direct", "ref", "selected"] {
+        assert!(
+            second.reused_fields().iter().any(|field| field == expected),
+            "{expected}: {:?}",
+            second.reused_fields()
+        );
+    }
     let frozen = ctx.freeze(second.value());
     drop(old);
     drop(ctx);
@@ -227,6 +233,40 @@ fn frozen_edit_releases_obsolete_bound_sources() -> Result<(), Box<dyn std::erro
     assert_eq!(
         worker.export_json(result)?,
         r#"{"pad":10000,"base":2,"direct":3,"ref":2,"selected":18}"#
+    );
+    Ok(())
+}
+
+#[test]
+fn referenced_bounds_follow_edits_after_reuse() -> Result<(), Box<dyn std::error::Error>> {
+    let source = |pad, base| {
+        package(&format!(
+            "pad: {pad}, base: {base}, let limit = base + 1, n: <base & >0, m: <limit"
+        ))
+    };
+    let mut ctx = Context::new();
+    let first = ctx.build_incremental(&source(0, 5)?, None)?;
+    let second = ctx.build_incremental(&source(10000, 5)?, Some(&first))?;
+    let edited = source(10000, 2)?;
+    let third = ctx.build_incremental(&edited, Some(&second))?;
+    for name in ["n", "m"] {
+        assert!(second.reused_fields().iter().any(|field| field == name));
+        assert!(!third.reused_fields().iter().any(|field| field == name));
+    }
+    let fill = |ctx: &mut Context, root| -> Result<_, cuecue::Error> {
+        let data = ctx.compile_str("extra.cue", "n: 2, m: 3")?;
+        let result = ctx.unify(&[root, data]);
+        ctx.export_json(result)
+    };
+    let mut cold = ctx.fresh();
+    let expected = cold.build(&edited)?;
+    assert_eq!(
+        fill(&mut ctx, third.value()).expect_err("new limits"),
+        fill(&mut cold, expected).expect_err("fresh limits")
+    );
+    assert_eq!(
+        fill(&mut ctx, second.value())?,
+        r#"{"pad":10000,"base":5,"n":2,"m":3}"#
     );
     Ok(())
 }

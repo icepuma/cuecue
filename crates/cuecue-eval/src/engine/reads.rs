@@ -375,6 +375,65 @@ impl Engine {
         self.static_fields(v)
     }
 
+    // Follow lexical references without running tasks. Only a single
+    // declaration identifies its source unambiguously in both generations.
+    fn source_binding(&self, expr: ExprId, env: EnvId) -> Option<(ExprId, EnvId)> {
+        match *self.prog.ir(expr) {
+            Ir::FieldRef { up, label } => {
+                let scope = self.store.env(self.env_up(env, up)).vertex;
+                let arc = self.store.arc(self.store.deref(scope), label)?;
+                let [c] = self.store.v(arc).conjuncts.as_slice() else {
+                    return None;
+                };
+                let ConjExpr::Expr(x) = c.expr else {
+                    return None;
+                };
+                Some((x, c.env))
+            }
+            Ir::LetRef { up, id } => Some((self.prog.let_expr(id), self.env_up(env, up))),
+            _ => None,
+        }
+    }
+
+    // Follow the same syntax in the new generation, including the exact
+    // selected alternative when two literals have the same numeric value.
+    fn remap_source(
+        &self,
+        old: (ExprId, EnvId),
+        new: (ExprId, EnvId),
+        supplied: impl Fn(ExprId) -> bool,
+    ) -> Option<ExprId> {
+        let mut work = vec![(old, new)];
+        let mut seen = crate::hash::FxSet::default();
+        while let Some(((x, from), (y, to))) = work.pop() {
+            if supplied(x) {
+                return Some(y);
+            }
+            match (self.prog.ir(x), self.prog.ir(y)) {
+                (Ir::Unary { x: a, .. }, Ir::Unary { x: b, .. }) => {
+                    work.push(((*a, from), (*b, to)));
+                }
+                (Ir::Unify(a, b), Ir::Unify(c, d)) => {
+                    work.push(((*a, from), (*c, to)));
+                    work.push(((*b, from), (*d, to)));
+                }
+                (Ir::Disjunction { elems: a, .. }, Ir::Disjunction { elems: b, .. })
+                    if a.len() == b.len() =>
+                {
+                    work.extend(a.iter().zip(b).map(|(a, b)| ((a.0, from), (b.0, to))));
+                }
+                _ if seen.insert((x, from))
+                    && let Some(a) = self.source_binding(x, from)
+                    && let Some(b) = self.source_binding(y, to) =>
+                {
+                    work.push((a, b));
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+
     // Rebuild containers in the new generation so that environments, closure
     // groups and positions stay local. Expanding static declarations creates
     // arcs without running the leaf expressions. Finalization still checks
@@ -426,33 +485,83 @@ impl Engine {
             return false;
         };
         if src.kind_expr != KindExpr::Scalar
-            || src.pos != [self.prog.pos(*x)]
-            || src.scalar_pos != self.prog.pos(*x)
+            || src.pos != [src.scalar_pos]
             || src.kind_pos != src.scalar_pos
             || src.kind_def != from.close.def.id
             || src.scalar_def != from.close.def.id
         {
             return false;
         }
-        // A selected literal can belong to another declaration. Let the
-        // scheduler resolve it unless the new conjunct supplies it directly.
-        let literal = src.extra.as_ref().and_then(|extra| extra.literal);
-        if literal.is_some_and(|lit| lit != *x) {
+        let literal = if let Some(lit) = src.extra.as_ref().and_then(|extra| extra.literal) {
+            let Some(mapped) = self.remap_source((*x, from.env), (*y, to.env), |e| e == lit) else {
+                return false;
+            };
+            Some((lit, mapped))
+        } else {
+            None
+        };
+        let pos = if src.scalar_pos == self.prog.pos(*x) {
+            self.prog.pos(*y)
+        } else if let Some((lit, mapped)) = literal
+            && src.scalar_pos == self.prog.pos(lit)
+        {
+            self.prog.pos(mapped)
+        } else {
             return false;
-        }
-        let literal = literal.map(|_| *y);
+        };
         let known = src.fields_known;
-        self.meet(field, value.clone(), self.prog.pos(*y), to.close.def.id);
+        self.meet(field, value.clone(), pos, to.close.def.id);
         if self.stop_reason().is_some() {
             return false;
         }
         let fresh = self.store.vm(field);
-        if let Some(lit) = literal {
-            fresh.extra().literal = Some(lit);
+        if let Some((_, mapped)) = literal {
+            fresh.extra().literal = Some(mapped);
         }
         fresh.fields_known = known;
         fresh.status = Status::Final;
         true
+    }
+
+    fn saved_term(
+        &self,
+        value: &Value,
+        (x, from): (ExprId, EnvId),
+        (y, to): (ExprId, EnvId),
+        same_definition: bool,
+    ) -> Option<Value> {
+        let (a, b) = (self.prog.ir(x), self.prog.ir(y));
+        if let Value::Bound(op, inner, source) = value {
+            let (Ir::Bound { op: left, x }, Ir::Bound { op: right, x: next }) = (a, b) else {
+                return None;
+            };
+            if left != op || right != op {
+                return None;
+            }
+            let origin =
+                self.remap_source((*x, from), (*next, to), |e| self.prog.pos(e) == *source)?;
+            return Some(Value::Bound(*op, inner.clone(), self.prog.pos(origin)));
+        }
+        (same_definition
+            && std::mem::discriminant(a) == std::mem::discriminant(b)
+            && matches!(
+                a,
+                Ir::Null
+                    | Ir::Bool(_)
+                    | Ir::Num(_)
+                    | Ir::Str(_)
+                    | Ir::Bytes(_)
+                    | Ir::Binary { .. }
+                    | Ir::Interpolation { .. }
+                    | Ir::Slice { .. }
+                    | Ir::Call { .. }
+                    | Ir::Unary {
+                        op: crate::ir::UnOp::Neg | crate::ir::UnOp::Not,
+                        ..
+                    }
+            )
+            && self.closing_call(x).is_none())
+        .then(|| value.clone())
     }
 
     // Pair source and destination terms in declaration order. Positions are
@@ -509,41 +618,14 @@ impl Engine {
                     }
                     (Ir::Unify(..) | Ir::Disjunction { .. }, _)
                     | (_, Ir::Unify(..) | Ir::Disjunction { .. }) => return,
-                    (a, b) if self.prog.pos(x) == pos => {
-                        let saved = match (value, a, b) {
-                            // A reference can supply a position outside this
-                            // term. Resolve it again in the new environment.
-                            (
-                                Value::Bound(op, inner, source),
-                                Ir::Bound { op: left, x },
-                                Ir::Bound { op: right, x: next },
-                            ) if left == op && right == op && self.prog.pos(*x) == *source => {
-                                Value::Bound(*op, inner.clone(), self.prog.pos(*next))
-                            }
-                            (Value::Bound(..), _, _) => return,
-                            _ if src.scalar_def == from.close.def.id
-                                && std::mem::discriminant(a) == std::mem::discriminant(b)
-                                && matches!(
-                                    a,
-                                    Ir::Null
-                                        | Ir::Bool(_)
-                                        | Ir::Num(_)
-                                        | Ir::Str(_)
-                                        | Ir::Bytes(_)
-                                        | Ir::Binary { .. }
-                                        | Ir::Interpolation { .. }
-                                        | Ir::Slice { .. }
-                                        | Ir::Call { .. }
-                                        | Ir::Unary {
-                                            op: crate::ir::UnOp::Neg | crate::ir::UnOp::Not,
-                                            ..
-                                        }
-                                )
-                                && self.closing_call(x).is_none() =>
-                            {
-                                value.clone()
-                            }
-                            _ => return,
+                    _ if self.prog.pos(x) == pos => {
+                        let Some(saved) = self.saved_term(
+                            value,
+                            (x, from.env),
+                            (y, to.env),
+                            src.scalar_def == from.close.def.id,
+                        ) else {
+                            return;
                         };
                         if target.replace(((field, y, to.env), saved)).is_some() {
                             return;
