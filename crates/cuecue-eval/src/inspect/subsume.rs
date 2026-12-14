@@ -303,6 +303,9 @@ impl Runtime {
         if left.is_concrete_scalar() {
             return scalar_eq(&left, &right);
         }
+        // Preserve the validator arguments when unification checks the
+        // right operand. Replaying its source would create a new schema.
+        let right = self.eng.unwrap_validator(right);
         self.constraints_subsume(wa, wb, &right, s)
     }
 

@@ -3,11 +3,10 @@
 
 use std::collections::HashSet;
 
-use crate::inspect::FieldInfo;
-use crate::ir::BoundOp;
+use crate::ir::{ArcType, BoundOp};
 use crate::kind::{DefaultMode, Kind};
 use crate::runtime::Runtime;
-use crate::store::VertexId;
+use crate::store::{Status, VertexId};
 use crate::value::{Value, scalar_eq};
 
 /// One comparison: the pairs in progress and Go's `RegularOnly` flag.
@@ -15,6 +14,8 @@ use crate::value::{Value, scalar_eq};
 struct Walk {
     pairs: HashSet<(VertexId, VertexId)>,
     regular_only: bool,
+    // Go compares the currently available value of an inline schema.
+    validator_argument: bool,
 }
 
 impl Runtime {
@@ -42,11 +43,28 @@ impl Runtime {
         if self.eng.store.v(x).arc_type != self.eng.store.v(y).arc_type {
             return false;
         }
-        let (x, y) = (self.resolved(x), self.resolved(y));
+        // A raw validator can have a known field set before its inline
+        // arguments have a base value. Reading those arcs must not evaluate
+        // their children. Named fields are ordinary package values.
+        let pending = |id| {
+            let v = self.eng.store.v(self.eng.store.deref(id));
+            seen.validator_argument && v.in_temp && v.status == Status::Unprocessed
+        };
+        let (x, y, pending) = match (pending(x), pending(y)) {
+            (true, true) => (self.eng.store.deref(x), self.eng.store.deref(y), true),
+            (false, false) => (self.resolved(x), self.resolved(y), false),
+            _ => return false,
+        };
         if x == y || !seen.pairs.insert((x, y)) {
             return true;
         }
-        let r = crate::grow_stack(|| self.equal_resolved(x, y, seen));
+        let r = crate::grow_stack(|| {
+            if pending {
+                self.equal_arcs(x, y, seen)
+            } else {
+                self.equal_resolved(x, y, seen)
+            }
+        });
         seen.pairs.remove(&(x, y));
         r
     }
@@ -72,22 +90,8 @@ impl Runtime {
                 return false;
             }
         }
-        let (fx, fy) = (self.fields(x), self.fields(y));
-        let regular_only = seen.regular_only;
-        let compared = |f: &&FieldInfo| !f.optional && (!regular_only || f.label.is_regular());
-        for a in fx.iter().filter(compared) {
-            let Some(b) = fy.iter().find(|b| b.label == a.label) else {
-                return false;
-            };
-            if a.required != b.required || b.optional || !self.equal_vertex(a.value, b.value, seen)
-            {
-                return false;
-            }
-        }
-        for b in fy.iter().filter(compared) {
-            if !fx.iter().any(|a| a.label == b.label && !a.optional) {
-                return false;
-            }
+        if !self.equal_arcs(x, y, seen) {
+            return false;
         }
         if !dx.is_empty() {
             return dx
@@ -104,6 +108,33 @@ impl Runtime {
             (false, false) => self.equal_terminal(x, y, seen),
             _ => false,
         }
+    }
+
+    /// Compare only the arcs already present. The recursive comparison
+    /// checks the arc type before following either reference.
+    fn equal_arcs(&mut self, x: VertexId, y: VertexId, seen: &mut Walk) -> bool {
+        let visible = |id| {
+            self.eng
+                .store
+                .v(id)
+                .arcs
+                .iter()
+                .filter_map(|&child| {
+                    let arc = self.eng.store.v(child);
+                    (arc.arc_type <= ArcType::Required
+                        && (!seen.regular_only || arc.label.is_data()))
+                    .then_some((arc.label, child))
+                })
+                .collect::<Vec<_>>()
+        };
+        let (left, right) = (visible(x), visible(y));
+        left.len() == right.len()
+            && left.into_iter().all(|(label, a)| {
+                right
+                    .iter()
+                    .find(|(other, _)| *other == label)
+                    .is_some_and(|&(_, b)| self.equal_vertex(a, b, seen))
+            })
     }
 
     fn default_or_self(&mut self, v: VertexId) -> VertexId {
@@ -172,12 +203,15 @@ impl Runtime {
             (Value::Basic(x), Value::Basic(y)) => x == y,
             (Value::Bound(o, x), Value::Bound(p, y)) => o == p && self.equal_value(x, y, seen),
             (Value::Validator(x), Value::Validator(y)) => {
-                x.func == y.func
+                let outer = std::mem::replace(&mut seen.validator_argument, true);
+                let equal = x.func == y.func
                     && x.args.len() == y.args.len()
                     && x.args
                         .iter()
                         .zip(&y.args)
-                        .all(|(a, b)| self.equal_value(a, b, seen))
+                        .all(|(a, b)| self.equal_value(a, b, seen));
+                seen.validator_argument = outer;
+                equal
             }
             _ => scalar_eq(a, b),
         })

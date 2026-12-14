@@ -613,3 +613,97 @@ fn incomplete_validator_arguments_keep_the_validation_context() -> Result<(), cu
     }
     Ok(())
 }
+
+#[test]
+fn validator_equality_observes_the_current_argument_values() -> Result<(), cuecue::Error> {
+    // Go v0.18 compares the list shape until a check evaluates its elements.
+    // The two arguments can be at different stages after subsumption.
+    for (lhs, rhs, before, after) in [
+        (
+            "list.MatchN(1,{a:{x:1}})",
+            "list.MatchN(1,{a:{y:1}})",
+            true,
+            false,
+        ),
+        (
+            "list.MatchN(1,{a:1})",
+            "list.MatchN(1,{a!:1})",
+            false,
+            false,
+        ),
+        ("list.MatchN(1,{a?:1})", "list.MatchN(1,{b?:1})", true, true),
+        (
+            "list.MatchN(1,{a:1})",
+            "list.MatchN(1,{a:1,b?:2})",
+            true,
+            false,
+        ),
+        ("list.MatchN(1,[1])", "list.MatchN(1,{a:1})", false, false),
+        ("matchN(1,[int])", "matchN(1,[int])", true, false),
+        ("matchN(1,[int])", "matchN(1,[string])", true, false),
+        ("matchN(1,[1])", "matchN(1,[1])", true, true),
+        ("matchN(1,[1])", "matchN(1,[2])", true, false),
+        ("matchN(1,[int])", "matchN(1,[int,int])", false, false),
+        ("matchN(1,[int])", "matchN(2,[int])", false, false),
+        ("matchN(1,[int])", "matchN(1,L)", false, true),
+        ("matchN(1,L)", "matchN(1,M)", false, false),
+        (
+            "matchIf(int,{a:1},string)",
+            "matchIf(int,{a:2},string)",
+            true,
+            true,
+        ),
+        (
+            "matchIf(int,{a:1},string)",
+            "matchIf(int,{b:1},string)",
+            false,
+            false,
+        ),
+        ("list.MatchN(1,int)", "list.MatchN(1,int)", true, true),
+        ("list.MatchN(1,int)", "list.MatchN(1,X)", false, false),
+        ("list.MatchN(1,int)", "list.MatchN(1,string)", false, false),
+        (
+            "list.MatchN(1,[int])",
+            "list.MatchN(1,[string])",
+            true,
+            false,
+        ),
+        ("list.MatchN(1,{a:1})", "list.MatchN(1,{a:2})", true, false),
+        ("list.MatchN(1,{a:1})", "list.MatchN(1,{b:1})", false, false),
+    ] {
+        let mut ctx = Context::new();
+        let root = ctx.compile_str(
+            "eq.cue",
+            &format!(
+                "import \"list\"\n_l: list.MinItems(1)\nX:int\nL:[int]\nM:[string]\na: {lhs}\nb: {rhs}"
+            ),
+        )?;
+        let a = ctx.lookup(root, "a").expect("left");
+        let b = ctx.lookup(root, "b").expect("right");
+        assert_eq!(ctx.equals(a, b), before, "before {lhs} vs {rhs}");
+        assert_eq!(ctx.equals(b, a), before, "before {rhs} vs {lhs}");
+        let _ = ctx.subsumes(a, b);
+        assert_eq!(ctx.equals(a, b), after, "after {lhs} vs {rhs}");
+        assert_eq!(ctx.equals(b, a), after, "after {rhs} vs {lhs}");
+    }
+    Ok(())
+}
+
+#[test]
+fn unique_items_compares_nested_indices_and_ignores_definitions() -> Result<(), cuecue::Error> {
+    let mut ctx = Context::new();
+    let root = ctx.compile_str(
+        "unique.cue",
+        r#"import "list"
+a: list.UniqueItems([[1], [2]])
+b: list.UniqueItems([[1], [1]])
+c: list.UniqueItems([{x: [1]}, {x: [2]}])
+d: list.UniqueItems([{x: [1], #D: 1}, {x: [1], #D: 2}])
+e: list.UniqueItems([[], [1]])"#,
+    )?;
+    assert_eq!(
+        ctx.export_json(root)?,
+        r#"{"a":true,"b":false,"c":true,"d":false,"e":true}"#
+    );
+    Ok(())
+}

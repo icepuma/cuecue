@@ -14,6 +14,23 @@ use crate::store::{CallPart, CloseCtx, ConjExpr, Conjunct, EnvId, VertexId};
 use crate::value::{FuncType, Validator, Value};
 
 impl Engine {
+    /// Go's getValidators returns a sole validator directly, unless a
+    /// narrower kind is also needed to describe the value.
+    pub(crate) fn unwrap_validator(&self, value: Value) -> Value {
+        if let Value::Vertex(w) = value {
+            let x = self.store.v(w);
+            if !x.is_struct
+                && !x.is_list
+                && !x.is_disjunction
+                && let [(check @ Value::Validator(_), _)] = x.constraints()
+                && x.kind == self.constraint_kind(check)
+            {
+                return check.clone();
+            }
+        }
+        value
+    }
+
     /// Evaluates the call `call`, `func(args)`, at `src`.
     pub(super) fn call(
         &mut self,
@@ -50,20 +67,8 @@ impl Engine {
                 );
             }
         }
-        // getValidators returns a sole validator directly, unless a narrower
-        // kind is also needed to describe the value.
-        let mut callee = self.concrete(&fv);
-        if let Value::Vertex(w) = callee {
-            let x = self.store.v(w);
-            if !x.is_struct
-                && !x.is_list
-                && !x.is_disjunction
-                && let [(check @ Value::Validator(_), _)] = x.constraints()
-                && x.kind == self.constraint_kind(check)
-            {
-                callee = check.clone();
-            }
-        }
+        let callee = self.concrete(&fv);
+        let callee = self.unwrap_validator(callee);
         let f = match callee {
             Value::Fn(fv) => return self.call_fn(&fv, call, env, src),
             Value::Func(..) if partial => {
@@ -483,6 +488,17 @@ impl Engine {
             for v in &vals {
                 if let Value::Bottom(_) = v {
                     return v.clone();
+                }
+            }
+            // NonConcrete arguments are evaluated with evalState. A
+            // reference contributes its vertex even for a scalar schema.
+            if func.raw {
+                for ((value, origin), &expr) in vals.iter_mut().zip(&origins).zip(exprs) {
+                    if let Some(w) = origin.source
+                        && self.is_resolver(expr)
+                    {
+                        *value = Value::Vertex(w);
+                    }
                 }
             }
             return Value::Validator(Arc::new(Validator {

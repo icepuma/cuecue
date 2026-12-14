@@ -898,18 +898,27 @@ impl Call<'_> {
 
     /// The elements of a list.
     pub fn as_list(&mut self, v: &Val) -> Result<Vec<Val>, CallError> {
-        let c = self.eng.concrete(&v.0);
-        // Go's cue.Value.List finalizes the selected value before iteration.
+        let c = self.finalized_list(v);
         if let Value::Vertex(w) = c
+            && self.eng.store.v(w).is_list
+            && let Some((_, mut b)) = self.eng.fault(w)
+        {
+            self.eng.render_error(&mut b);
+            return Err(CallError::from_bottom(&b));
+        }
+        self.list_values(&c)
+    }
+
+    /// Go's `OpContext.List` finalizes the selected list before iteration.
+    /// Schema validators inspect errors on individual elements themselves.
+    fn finalized_list(&mut self, v: &Val) -> Value {
+        let value = self.eng.concrete(&v.0);
+        if let Value::Vertex(w) = value
             && self.eng.store.v(w).is_list
         {
             self.eng.finalize(w);
-            if let Some((_, mut b)) = self.eng.fault(w) {
-                self.eng.render_error(&mut b);
-                return Err(CallError::from_bottom(&b));
-            }
         }
-        self.list_values(&c)
+        value
     }
 
     /// Core operations read the list shape without evaluating its elements.

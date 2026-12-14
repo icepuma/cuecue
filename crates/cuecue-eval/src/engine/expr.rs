@@ -1725,7 +1725,8 @@ impl Engine {
     /// as they stand. Reading it must not evaluate pending list elements.
     pub(crate) fn argument_kind(&mut self, value: &Value, form: ArgumentForm) -> Kind {
         let Value::Vertex(w) = value else {
-            return value.scalar_kind();
+            // A standalone validator has the kind of its first parameter.
+            return self.constraint_kind(value);
         };
         let node = self.store.v(*w);
         match form {

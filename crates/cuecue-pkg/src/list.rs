@@ -211,11 +211,12 @@ fn unique_items(c: &mut Call<'_>) -> R {
 }
 
 fn match_n(c: &mut Call<'_>) -> R {
-    let l = c.list(0)?;
-    let n = c.arg(1);
-    let m = c.arg(2);
+    // Go reads both schemas before checking whether the list is available.
+    let items = c.list(0);
+    let n = c.schema(1);
+    let m = c.schema(2);
     let mut count = 0i64;
-    for e in l {
+    for e in items? {
         let u = c.unify(vec![m.clone(), e]);
         if c.check_final(&u).is_ok() {
             count += 1;

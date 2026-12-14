@@ -96,7 +96,8 @@ fn match_n(c: &mut Call<'_>) -> Result<Val, CallError> {
         return Ok(Val::bool(false));
     };
     let n = c.arg(1);
-    let schemas = c.list_shape(2)?;
+    let list = c.finalized_list(&c.arg(2));
+    let schemas = c.list_values(&list)?;
     let (mut count, mut possible) = (0i64, 0i64);
     let mut errs = Vec::new();
     for s in schemas {
