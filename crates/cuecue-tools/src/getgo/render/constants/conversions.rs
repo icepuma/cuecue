@@ -18,6 +18,21 @@ impl Constant {
         constant_description(typ, kind, &text, source)
     }
 
+    // go/constant stores runes as integers. Their type distinguishes
+    // them in diagnostics, including through references and arithmetic.
+    pub(super) fn operand_diagnostic(
+        &self,
+        typ: Option<ConstantType<'_>>,
+        untyped: impl FnOnce() -> Option<&'static str>,
+    ) -> (&'static str, String) {
+        let (kind, text) = self.diagnostic();
+        if typ.is_none() && kind == "int" && untyped() == Some("rune") {
+            ("rune", text)
+        } else {
+            (kind, text)
+        }
+    }
+
     pub(super) fn diagnostic(&self) -> (&'static str, String) {
         match self {
             Self::Num(n) => (if n.float { "float" } else { "int" }, n.diagnostic()),
@@ -68,6 +83,7 @@ impl<'a> Writer<'a> {
         let numeric_target = numeric(target) || matches!(target, "complex64" | "complex128");
         let floating = matches!(target, "float32" | "float64" | "complex64" | "complex128");
         let mut reason = "overflows";
+        let mut rounded = None;
         if number && numeric_target {
             if floating {
                 if let Some(value) = v.clone().converted(Some(target)) {
@@ -76,16 +92,18 @@ impl<'a> Writer<'a> {
             } else {
                 let bits = self.e.target.basic(target)?.size? * 8;
                 let signed = target.starts_with("int") || target == "rune";
-                let check = match &v {
-                    Constant::Num(n) => n.representable(bits, signed),
-                    Constant::Complex(re, im) if im.n == IBig::ZERO => {
-                        re.representable(bits, signed)
+                // go/types.representableConst assigns ToInt's exact value
+                // before checking its width. Only explicit conversions pass
+                // the operand itself as the destination of that rounding.
+                if let Some(Constant::Num(n)) = v.clone().converted(Some(target)) {
+                    if n.representable(bits, signed) {
+                        return Some(Constant::Num(n));
                     }
-                    _ => Err("truncated to"),
-                };
-                match check {
-                    Ok(()) => return v.converted(Some(target)),
-                    Err(err) => reason = err,
+                    if mode == Conversion::Explicit {
+                        rounded = Some(n.n.to_string());
+                    }
+                } else {
+                    reason = "truncated to";
                 }
             }
         } else if matches!(
@@ -95,13 +113,16 @@ impl<'a> Writer<'a> {
             return Some(v);
         }
         let source = s.file.operand_text(x);
+        let (kind, original) =
+            v.operand_diagnostic(from, || self.checked_type(s, x).untyped_kind());
+        let text = rounded.unwrap_or(original);
         let desc = if let Some(t) = from
             && let Some(base) = t.basic(self.e)
             && base != t.name()
         {
-            format!("constant {} of {base} type {}", v.diagnostic().1, t.name())
+            format!("constant {text} of {base} type {}", t.name())
         } else {
-            v.description(from, &source)
+            constant_description(from, kind, &text, &source)
         };
         let pos = self.constant_position(s, x.pos());
         // go/types checks arithmetic results against their underlying basic type.
@@ -118,7 +139,7 @@ impl<'a> Writer<'a> {
                 && !n.float
                 && !floating
             {
-                format!("{pos}: constant {} overflows {name}", n.show())
+                format!("{pos}: constant {text} overflows {name}")
             } else if mode == Conversion::Explicit || !number || !numeric_target {
                 format!("{pos}: cannot convert {source} ({desc}) to type {name}")
             } else {

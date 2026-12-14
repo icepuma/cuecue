@@ -210,14 +210,16 @@ impl Number {
         }
         .reduce()
     }
-    fn representable(&self, bits: u64, signed: bool) -> Result<(), &'static str> {
-        let n = self.clone().into_integer().ok_or("truncated to")?;
+    fn representable(&self, bits: u64, signed: bool) -> bool {
         let limit =
             IBig::ONE << usize::try_from(bits - u64::from(signed)).expect("Go integer width");
-        if n >= limit || if signed { n < -limit } else { n < IBig::ZERO } {
-            return Err("overflows");
+        let min = if signed { -&limit } else { IBig::ZERO };
+        let fits = |n: &IBig| *n >= min && *n < limit;
+        if self.float {
+            self.clone().into_integer().as_ref().is_some_and(fits)
+        } else {
+            fits(&self.n)
         }
-        Ok(())
     }
 
     fn rounded(&self, width: u32) -> Option<BigFloat> {
@@ -1165,8 +1167,9 @@ impl super::Extractor<'_> {
             Constant::Num(n) if super::numeric(target) => {
                 if !matches!(target, "float32" | "float64") {
                     let bits = self.target.basic(target)?.size? * 8;
-                    n.representable(bits, target.starts_with("int") || target == "rune")
-                        .ok()?;
+                    if !n.representable(bits, target.starts_with("int") || target == "rune") {
+                        return None;
+                    }
                 }
                 Some((real_key(&n), n.diagnostic()))
             }
@@ -1392,17 +1395,7 @@ impl super::Extractor<'_> {
         }
 
         let source = file.operand_text(x);
-        let (kind, value) = constant.diagnostic();
-        // go/constant stores runes as integers. The operand type retains
-        // their distinction in diagnostics, including through references.
-        let kind = if typ.is_none()
-            && kind == "int"
-            && site.is_some_and(|ty| ty.at(x).untyped_kind() == Some("rune"))
-        {
-            "rune"
-        } else {
-            kind
-        };
+        let (kind, value) = constant.operand_diagnostic(typ, || site?.at(x).untyped_kind());
         let desc = match (typ, base) {
             (Some(t), Some(name)) if t.name() != name => {
                 format!("constant {value} of {name} type {}", t.name())
@@ -1474,10 +1467,8 @@ impl super::Extractor<'_> {
             let bits = self.target.basic(name)?.size? * 8;
             let signed = name.starts_with("int") || name == "rune";
             let fits = match v {
-                Constant::Num(n) => n.representable(bits, signed).is_ok(),
-                Constant::Complex(re, im) => {
-                    im.n == IBig::ZERO && re.representable(bits, signed).is_ok()
-                }
+                Constant::Num(n) => n.representable(bits, signed),
+                Constant::Complex(re, im) => im.n == IBig::ZERO && re.representable(bits, signed),
                 _ => return None,
             };
             (!fits).then_some(if matches!(kind, "float" | "complex") {
@@ -1528,10 +1519,7 @@ impl super::Extractor<'_> {
             if n.rounded(u32::try_from(bits).ok()?).is_some() {
                 return None;
             }
-        } else if n
-            .representable(bits, target.starts_with("int") || target == "rune")
-            .is_ok()
-        {
+        } else if n.representable(bits, target.starts_with("int") || target == "rune") {
             return None;
         }
         Some((n.diagnostic(), reason))
@@ -1599,10 +1587,11 @@ impl<'a> Writer<'a> {
         }
         let source = s.file.operand_text(x);
         let reason = if negative { "negative" } else { "invalid" };
+        let (kind, text) = v.operand_diagnostic(t, || self.checked_type(s, x).untyped_kind());
         self.render_error = Some(format!(
             "{}: invalid operation: {reason} shift count {source} ({})",
             self.constant_position(s, x.pos()),
-            v.description(t, &source)
+            constant_description(t, kind, &text, &source)
         ));
         None
     }
