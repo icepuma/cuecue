@@ -61,7 +61,7 @@ pub use debug::DebugFlags;
 #[cfg(feature = "serde")]
 pub use encode::EncodeOptions;
 pub use error::{Diagnostic, Error};
-pub use inspect::{ConjunctInfo, Disjunction, Field, PatternField, Src};
+pub use inspect::{ConjunctInfo, Disjunction, Field, FieldEntry, FieldOption, PatternField, Src};
 pub use interpret::{Converted, Interpreter, Schema, detect};
 pub use path::{Path, parse_path};
 pub use print::{DefOutput, LinkedTree, PrintOptions};

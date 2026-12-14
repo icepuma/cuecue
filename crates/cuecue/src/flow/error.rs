@@ -375,8 +375,14 @@ impl Context {
     /// The regular fields of struct `v`, or why it is not a struct (Go's
     /// `Value.Fields()`).
     pub fn value_fields(&mut self, v: Value) -> Result<Vec<(String, Value)>, TaskError> {
-        let v = self.check_kind(v, Kind::STRUCT)?;
-        Ok(self.struct_fields(v, false))
+        Ok(self
+            .fields_with(v, &[])?
+            .into_iter()
+            .filter_map(|entry| match entry {
+                crate::FieldEntry::Field(f) => Some((f.name, f.value)),
+                crate::FieldEntry::Pattern(_) => None,
+            })
+            .collect())
     }
 
     /// The elements of list `v` (Go's `Value.List()`); empty if `v` is not a list.

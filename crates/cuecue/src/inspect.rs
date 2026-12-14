@@ -61,6 +61,29 @@ impl PatternField {
     }
 }
 
+/// An item returned by [`Context::fields_with`]. Patterns precede named fields.
+#[derive(Clone, Debug)]
+pub enum FieldEntry {
+    Pattern(PatternField),
+    Field(Field),
+}
+
+/// Options applied in order by [`Context::fields_with`], as in Go CUE's `Value.Fields`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FieldOption {
+    /// Include hidden fields, definitions and optional fields.
+    All,
+    /// Omit hidden fields, definitions and optional fields. Report missing required fields.
+    Final,
+    /// Require concrete data when checking the operand's kind.
+    Concrete,
+    /// Include or exclude hidden fields and definitions together.
+    Hidden(bool),
+    Definitions(bool),
+    Optional(bool),
+    Patterns(bool),
+}
+
 /// An unresolved disjunction.
 #[derive(Clone, Debug)]
 pub struct Disjunction {
@@ -90,6 +113,88 @@ impl Context {
                 trailing: f.trailing,
             })
             .collect()
+    }
+
+    /// Iterate over the selected default, keeping errors on their individual fields.
+    /// With no options, include regular fields and report missing required fields.
+    pub fn fields_with(
+        &mut self,
+        v: Value,
+        options: &[FieldOption],
+    ) -> Result<Vec<FieldEntry>, crate::flow::TaskError> {
+        let mut hidden = false;
+        let mut definitions = false;
+        let mut optional = false;
+        let mut patterns = false;
+        let mut explicit_visibility = false;
+        let mut concrete = false;
+        let mut final_data = false;
+        for &option in options {
+            match option {
+                FieldOption::All | FieldOption::Final => {
+                    let all = option == FieldOption::All;
+                    hidden = all;
+                    definitions = all;
+                    optional = all;
+                    final_data |= !all;
+                }
+                FieldOption::Concrete => {
+                    concrete = true;
+                    final_data = true;
+                    if !explicit_visibility {
+                        hidden = false;
+                        definitions = false;
+                    }
+                }
+                FieldOption::Hidden(include) => {
+                    explicit_visibility = true;
+                    hidden = include;
+                    definitions = include;
+                }
+                FieldOption::Definitions(include) => {
+                    explicit_visibility = true;
+                    definitions = include;
+                }
+                FieldOption::Optional(include) => optional = include,
+                FieldOption::Patterns(include) => patterns = include,
+            }
+        }
+        let selected = self.default(v).unwrap_or(v);
+        // Go permits scalar operands when inspecting schema fields. A
+        // child's error must not prevent iteration over its siblings.
+        if !hidden
+            && !definitions
+            && !patterns
+            && !self
+                .rt
+                .child_error(selected.0)
+                .is_some_and(|(origin, err)| {
+                    origin != selected.0 || (!final_data && err.is_incomplete())
+                })
+        {
+            self.check_kind(selected, Kind::STRUCT)?;
+        }
+        let mut entries = Vec::new();
+        if patterns {
+            entries.extend(self.pattern_fields(v).into_iter().map(FieldEntry::Pattern));
+        }
+        for mut field in self.fields(selected) {
+            if (field.is_definition() && (!definitions || concrete))
+                || (field.is_hidden() && !hidden)
+                || (field.optional && !optional)
+            {
+                continue;
+            }
+            if field.required && (!optional || final_data) {
+                field.value.0 = self.rt.missing_required_field(field.value.0);
+                field.required = false;
+            }
+            if selected != v {
+                field.value = self.child(v, field.value.0);
+            }
+            entries.push(FieldEntry::Field(field));
+        }
+        Ok(entries)
     }
 
     /// The doc comment of field `v`.

@@ -216,6 +216,19 @@ impl Runtime {
         out
     }
 
+    /// Go's structValOpts returns a separate error value for each missing
+    /// required field. The original constraint remains available to callers.
+    pub fn missing_required_field(&mut self, field: VertexId) -> VertexId {
+        let source = self.eng.store.v(field);
+        let mut value = crate::store::Vertex::new(source.label, source.parent);
+        value.conjuncts.clone_from(&source.conjuncts);
+        value.arc_type = ArcType::Member;
+        value.err = Some(self.eng.required_not_present(field).arc());
+        value.kind = Kind::BOTTOM;
+        value.status = crate::store::Status::Final;
+        self.eng.store.push_vertex(value)
+    }
+
     /// Go's `finalizeDisjunctions` clears the conjuncts of individual
     /// alternatives. The declaration belongs to the whole disjunction.
     fn source_conjuncts(&self, v: VertexId) -> &[Conjunct] {

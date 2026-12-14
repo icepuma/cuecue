@@ -1,0 +1,123 @@
+//! Go CUE v0.18.0 Value.Fields and iterator selectors.
+use cuecue::{Context, Error, FieldEntry, FieldOption, Selector, Value};
+
+fn selectors(ctx: &mut Context, v: Value, opts: &[FieldOption]) -> Result<String, Error> {
+    let entries = ctx.fields_with(v, opts).map_err(|e| ctx.task_error(&e))?;
+    let mut out = Vec::new();
+    for entry in entries {
+        match entry {
+            FieldEntry::Pattern(p) => {
+                out.push(Selector::format_path(&[p.selector()]).expect("pattern"));
+            }
+            FieldEntry::Field(f) => {
+                let suffix = if f.optional {
+                    "?"
+                } else if f.required {
+                    "!"
+                } else {
+                    ""
+                };
+                out.push(format!("{}{suffix}", f.selector));
+            }
+        }
+    }
+    Ok(out.join(" "))
+}
+
+#[test]
+fn field_options_apply_in_order() -> Result<(), Error> {
+    use FieldOption::{All, Concrete, Definitions, Final, Hidden, Optional, Patterns};
+    let mut ctx = Context::new();
+    let v = ctx.compile_str(
+        "in.cue",
+        r#"a:1,b?:int,c!:bool,#D:int,_h:2,_#E:string,[=~"^x"]:string"#,
+    )?;
+    for (opts, expected) in [
+        (&[][..], "a c"),
+        (&[All], "a b? c! #D _h _#E"),
+        (&[Patterns(true)], r#"[=~"^x"] a c"#),
+        (&[Final], "a c"),
+        (&[Concrete], "a c"),
+        (&[Optional(true)], "a b? c!"),
+        (&[Hidden(true)], "a c #D _h _#E"),
+        (&[Definitions(true)], "a c #D"),
+        (&[Final, All], "a b? c #D _h _#E"),
+        (&[All, Concrete], "a b? c"),
+        (&[Hidden(true), Definitions(false)], "a c _h"),
+        (&[All, Final], "a c"),
+    ] {
+        assert_eq!(selectors(&mut ctx, v, opts)?, expected, "{opts:?}");
+    }
+    let fields = ctx.value_fields(v).map_err(|e| ctx.task_error(&e))?;
+    let missing = fields[1].1;
+    let err = ctx.value_err(missing).expect("missing required field");
+    let d = &ctx.task_error(&err).diagnostics[0];
+    assert_eq!(d.path, "c");
+    assert_eq!(d.msg, "field is required but not present");
+    assert!(d.incomplete);
+    assert_eq!(selectors(&mut ctx, v, &[Optional(true)])?, "a b? c!");
+    Ok(())
+}
+
+#[test]
+fn child_errors_and_defaults_preserve_field_iteration() -> Result<(), Error> {
+    let mut ctx = Context::new();
+    for (src, expected) in [
+        ("a:1&2,b:3", "a b"),
+        ("*{a:1}|{b:2}", "a"),
+        ("x:x+1", "x"),
+        ("a:int", "a"),
+    ] {
+        let v = ctx.compile_str("in.cue", src)?;
+        assert_eq!(selectors(&mut ctx, v, &[])?, expected);
+    }
+    for (src, expected) in [
+        ("[1,2,...int]", "[>=2] 0 1"),
+        ("3", ""),
+        ("_", ""),
+        ("_|_", ""),
+    ] {
+        let v = ctx.compile_str("in.cue", src)?;
+        assert!(selectors(&mut ctx, v, &[]).is_err());
+        assert_eq!(
+            selectors(&mut ctx, v, &[FieldOption::Patterns(true)])?,
+            expected
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn required_field_keeps_alias_path_and_declaration_error() -> Result<(), Error> {
+    let mut ctx = Context::new();
+    let root = ctx.compile_str("in.cue", "v:{a!:1},w:v")?;
+    let alias = ctx.lookup(root, "w").expect("alias");
+    let fields = ctx.value_fields(alias).map_err(|e| ctx.task_error(&e))?;
+    let missing = fields[0].1;
+    assert_eq!(ctx.path_string(missing), "w.a");
+    let err = ctx.value_err(missing).expect("missing required field");
+    assert_eq!(ctx.task_error(&err).diagnostics[0].path, "v.a");
+    let declared = ctx
+        .fields_with(alias, &[FieldOption::All])
+        .map_err(|e| ctx.task_error(&e))?;
+    assert!(
+        matches!(&declared[..], [FieldEntry::Field(f)] if f.required && ctx.int64(f.value)? == 1)
+    );
+    Ok(())
+}
+
+#[test]
+fn patterns_and_elements_keep_the_original_default_path() -> Result<(), Error> {
+    let mut ctx = Context::new();
+    let root = ctx.compile_str("in.cue", "x: *[1,...int] | false")?;
+    let x = ctx.lookup(root, "x").expect("x");
+    let entries = ctx
+        .fields_with(x, &[FieldOption::Patterns(true)])
+        .map_err(|e| ctx.task_error(&e))?;
+    assert!(
+        matches!(&entries[..], [FieldEntry::Pattern(p),FieldEntry::Field(f)]
+        if !p.is_index() && ctx.path_string(p.value) == "x"
+            && ctx.path_string(p.filter) == "x" && ctx.path_string(f.value) == "x[0]")
+    );
+    Ok(())
+}
