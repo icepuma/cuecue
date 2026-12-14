@@ -828,25 +828,30 @@ impl Engine {
         }
     }
 
-    /// Positions of the conjuncts of the default of `v` (Go's `Vertex.Default`, which keeps
-    /// each conjunct with its non-default terms stripped: `stripNonDefaults`).
+    /// Go's stripNonDefaults collapses a disjunction with one default
+    /// into its default term.
+    pub(crate) fn single_default_term(&self, e: crate::ir::ExprId) -> crate::ir::ExprId {
+        if let crate::ir::Ir::Disjunction {
+            elems,
+            has_defaults: true,
+        } = self.prog.ir(e)
+        {
+            let mut defaults = elems.iter().filter(|(_, d)| *d);
+            if let (Some(&(term, _)), None) = (defaults.next(), defaults.next()) {
+                return term;
+            }
+        }
+        e
+    }
+
+    /// The positions of the conjuncts retained by Go's Vertex.Default.
     pub(crate) fn default_conjunct_positions(&self, v: VertexId) -> Vec<Pos> {
-        let strip = |e: crate::ir::ExprId| match self.prog.ir(e) {
-            crate::ir::Ir::Disjunction {
-                elems,
-                has_defaults: true,
-            } => match elems.iter().filter(|(_, d)| *d).collect::<Vec<_>>()[..] {
-                [(t, _)] => *t,
-                _ => e,
-            },
-            _ => e,
-        };
         self.store
             .v(v)
             .conjuncts
             .iter()
             .filter_map(|c| match c.expr {
-                ConjExpr::Expr(e) => Some(self.prog.pos(strip(e))),
+                ConjExpr::Expr(e) => Some(self.prog.pos(self.single_default_term(e))),
                 ConjExpr::Value(_, pos) => (!pos.is_none()).then_some(pos),
             })
             .collect()

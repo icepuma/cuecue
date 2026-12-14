@@ -300,7 +300,11 @@ pub(crate) fn eval(a: &EvalArgs, ignore: bool) -> Result<()> {
     let mut failed = false;
     for (i, (_, v)) in l.values.clone().into_iter().enumerate() {
         let id = (n > 1).then(|| a.expression[i % n].as_str());
-        if !ignore && let Err(e) = l.ctx.validate(v, EvalArgs::on(a.concrete)) {
+        // A selected expression can itself be a cycle. Go reports that
+        // error even when cycles in its child fields are still allowed.
+        let mut validation = cuecue::ValidateOptions::concrete(popts.concrete);
+        validation.disallow_cycles = !ignore && n > 0 && l.ctx.is_incomplete(v);
+        if !ignore && let Err(e) = l.ctx.validate_with(v, validation) {
             // Go heads the error with the expression, or else the instance's ID when there
             // are several instances.
             let mut msg = String::new();

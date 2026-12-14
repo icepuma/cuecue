@@ -679,7 +679,7 @@ impl Runtime {
     }
 
     /// An incomplete value as `cue eval` prints it (Go's fallback to expression mode in
-    /// `export.vertex`): its leaf conjuncts, conjunctions split, ordered by the kind of
+    /// `export.vertex`): its leaf conjuncts, ordered by the kind of
     /// expression and then position (Go's `cmpConjuncts`), each exported on its own and
     /// joined by `&`.
     pub fn leaf_syntax_for(&mut self, v: VertexId, postfix_aliases: bool) -> Expr {
@@ -690,27 +690,19 @@ impl Runtime {
     pub fn leaf_syntax_with(&mut self, v: VertexId, postfix_aliases: bool, raw: bool) -> Expr {
         let mut s = Syn::new(self, v, postfix_aliases);
         s.raw = raw;
-        s.leaf_join(v)
+        s.leaf_join(v, false)
     }
 
-    /// The leaf conjuncts of `v`, conjunctions split, in Go's `cmpConjuncts` order.
-    fn leaf_conjuncts_sorted(&mut self, v: VertexId) -> Vec<Conjunct> {
-        let mut leaves = Vec::new();
-        let mut todo: Vec<Conjunct> = self.eng.store.v(v).conjuncts.clone();
-        todo.reverse();
-        while let Some(c) = todo.pop() {
-            if let ConjExpr::Expr(e) = c.expr
-                && let Ir::Unify(x, y) = *self.eng.prog.ir(e)
-            {
-                for x in [y, x] {
-                    todo.push(Conjunct {
-                        expr: ConjExpr::Expr(x),
-                        ..c.clone()
-                    });
+    /// Go's `LeafConjuncts` flattens groups of declarations. A binary
+    /// conjunction stays one expression for `sortBinaryTree`.
+    fn leaf_conjuncts_sorted(&self, v: VertexId, strip_defaults: bool) -> Vec<Conjunct> {
+        let mut leaves = self.eng.store.v(v).conjuncts.clone();
+        if strip_defaults {
+            for c in &mut leaves {
+                if let ConjExpr::Expr(e) = c.expr {
+                    c.expr = ConjExpr::Expr(self.eng.single_default_term(e));
                 }
-                continue;
             }
-            leaves.push(c);
         }
         let order = |rt: &Self, c: &Conjunct| -> (u32, Option<crate::ir::Pos>) {
             let ConjExpr::Expr(e) = c.expr else {
@@ -910,17 +902,20 @@ impl<'r> Syn<'r> {
 
     /// Go's expression-mode fallback for an incomplete value: each leaf conjunct exported
     /// on its own, joined by `&`.
-    fn leaf_join(&mut self, v: VertexId) -> Expr {
-        // A disjunction arm shares the enclosing expression's conjuncts.
-        // A cycle without a source belongs to the evaluated arm. Replaying
-        // those conjuncts would print the entire disjunction in its place.
-        if self.rt.eng.is_selected_default(v)
+    fn leaf_join(&mut self, v: VertexId, file_root: bool) -> Expr {
+        // At the root, Go exports Vertex.Default with the non-default
+        // parts stripped from field declarations. Nested values use the
+        // evaluated arm, which may have a cycle without a source.
+        let selected = self.rt.eng.is_selected_default(v);
+        if selected
+            && !file_root
             && let Some(err) = &self.rt.eng.store.v(v).err
             && err.is_unplaced_cycle()
         {
             return self.value_syntax(v);
         }
-        let leaves = self.rt.leaf_conjuncts_sorted(v);
+        let strip = file_root && selected && !self.rt.eng.path_of(v).is_empty();
+        let leaves = self.rt.leaf_conjuncts_sorted(v, strip);
         let s = self;
         let mut seen = Vec::new();
         let mut out = Vec::new();
@@ -934,6 +929,8 @@ impl<'r> Syn<'r> {
                     // Go's `expr`: a struct literal is merged on its own.
                     if matches!(s.rt.eng.prog.ir(e), Ir::Struct(_)) {
                         s.merge(vec![c], None, 0)
+                    } else if strip && matches!(s.rt.eng.prog.ir(e), Ir::Unify(..)) {
+                        s.raw_syntax(e, c.env, 0, true)
                     } else {
                         s.ir_syntax(e, c.env, 0)
                     }
@@ -1085,7 +1082,7 @@ impl Runtime {
             s.piv = Some(piv);
             s.link_dependencies(root);
             let body = if leaves {
-                s.leaf_join(root)
+                s.leaf_join(root, true)
             } else {
                 s.merge(cs, Some(root), 0)
             };
@@ -1172,7 +1169,7 @@ impl Runtime {
     /// [`Runtime::leaf_syntax_for`] within the pivot `s`.
     pub fn leaf_syntax_in(&mut self, s: &mut PivotSession, v: VertexId) -> Expr {
         let mut syn = self.pivot_syn(s);
-        let e = syn.leaf_join(v);
+        let e = syn.leaf_join(v, false);
         s.piv = syn.piv.take();
         e
     }
@@ -1993,7 +1990,7 @@ impl Syn<'_> {
                     let saved = (self.links.node, self.links.spliced);
                     self.links.node = src;
                     self.links.spliced = self.rt.eng.prog.file_lits.contains(&e);
-                    let s = self.raw_syntax(e, env, depth);
+                    let s = self.raw_syntax(e, env, depth, false);
                     (self.links.node, self.links.spliced) = saved;
                     match s.into_decls() {
                         Ok(ds) if self.rt.eng.prog.file_lits.contains(&e) => m.decls.extend(ds),
@@ -2376,11 +2373,11 @@ impl Syn<'_> {
                 depth,
             );
         }
-        self.raw_syntax(e, env, depth)
+        self.raw_syntax(e, env, depth, false)
     }
 
     #[allow(clippy::too_many_lines)] // one arm per kind of expression
-    fn raw_syntax(&mut self, e: ExprId, env: EnvId, depth: u32) -> Expr {
+    fn raw_syntax(&mut self, e: ExprId, env: EnvId, depth: u32, strip_defaults: bool) -> Expr {
         let d = depth + 1;
         let b = |s: &mut Self, x: ExprId| Box::new(s.inner(x, env, d));
         let result = match self.rt.eng.prog.ir(e).clone() {
@@ -2731,6 +2728,11 @@ impl Syn<'_> {
                 let mut leaves = Vec::new();
                 let mut stack = vec![y, x];
                 while let Some(z) = stack.pop() {
+                    let z = if strip_defaults {
+                        self.rt.eng.single_default_term(z)
+                    } else {
+                        z
+                    };
                     match self.rt.eng.prog.ir(z) {
                         Ir::Unify(a, b) if self.predeclared(z).is_none() => {
                             stack.push(*b);

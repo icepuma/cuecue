@@ -91,7 +91,7 @@ impl Context {
             && !show_errors
             && let Some((x, b)) = printer.ctx.rt.child_error(id)
             && !b.is_incomplete()
-            && let Some(msg) = printer.error(printer.ctx.id.value(x))
+            && let Some(msg) = printer.error(printer.ctx.id.value(x), false)
         {
             let root = printer.bottom(Some(&msg));
             return Some(DefOutput {

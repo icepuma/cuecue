@@ -1,4 +1,4 @@
-//! Compare how eval prints cycles in disjunctions and in ordinary fields.
+//! Compare how eval prints errors and incomplete values.
 #[path = "support/stdin.rs"]
 mod stdin;
 use std::io;
@@ -13,6 +13,8 @@ fn eval_prints_the_cycle_of_the_selected_alternative() -> io::Result<()> {
         "a: (and([1]) == _|_) | 1",
         "a: (and([1]) == _|_)",
         "a: a + 1",
+        "a: {b: b + 1}",
+        "x: int, a: x + 1",
     ] {
         for args in [
             &["eval", "-"][..],
@@ -20,11 +22,70 @@ fn eval_prints_the_cycle_of_the_selected_alternative() -> io::Result<()> {
             &["eval", "-i", "-"],
             &["eval", "-i", "-c", "-"],
             &["eval", "-c", "-e", "a", "-"],
+            &["eval", "-e", "a", "-"],
+            &["eval", "-i", "-e", "a", "-"],
         ] {
-            let go = stdin::run_with_experiment("cue", args, source, "")?;
-            let rust = stdin::run_with_experiment(env!("CARGO_BIN_EXE_cuecue"), args, source, "")?;
-            assert_eq!(rust, go, "{source} {args:?}");
+            compare(source, args)?;
         }
     }
+    Ok(())
+}
+
+#[test]
+fn eval_simplifies_top_in_binary_conjunctions_only() -> io::Result<()> {
+    for source in [
+        "a: (*(and([1]) == _|_) | 1) & _",
+        "x: int, a: _ & (x + 1)",
+        "x: int, a: _, a: x + 1",
+    ] {
+        compare(source, &["eval", "-i", "-"])?;
+        compare(source, &["eval", "-i", "-e", "a", "-"])?;
+    }
+    Ok(())
+}
+
+#[test]
+fn eval_keeps_default_expression_comments_outside_parentheses() -> io::Result<()> {
+    for source in [
+        "*(and([1]) == _|_) | 1",
+        "a: *(and([1]) == _|_) | _|_",
+        "a: [*(close(_) == _|_) | _|_]",
+    ] {
+        compare(source, &["eval", "-"])?;
+        compare(source, &["eval", "-i", "-"])?;
+    }
+    Ok(())
+}
+
+#[test]
+fn eval_distinguishes_concrete_checks_from_existing_errors() -> io::Result<()> {
+    for source in [
+        "_x: *int | 1\na: _x",
+        "_x: *{b:int}|{b:1}\na:_x",
+        "_x: *[int]|[1]\na:_x",
+        "_x: {x:int, b:x+1}\na: _x",
+        "_x:{b!:int}\na:_x",
+        "a:{b!:{c:int}}",
+        "a: [{b!:1}]",
+        "a: {b!:1&2}",
+        "a:1|2",
+        "a: 1&2",
+        "a: {hidden?: 1, _other: 2, visible: 3}",
+    ] {
+        for args in [
+            &["eval", "-i", "-c", "-"][..],
+            &["eval", "-i", "-c", "-e", "a", "-"],
+            &["eval", "-i", "-c", "-a", "-"],
+        ] {
+            compare(source, args)?;
+        }
+    }
+    Ok(())
+}
+
+fn compare(source: &str, args: &[&str]) -> io::Result<()> {
+    let go = stdin::run_with_experiment("cue", args, source, "")?;
+    let rust = stdin::run_with_experiment(env!("CARGO_BIN_EXE_cuecue"), args, source, "")?;
+    assert_eq!(rust, go, "{source} {args:?}");
     Ok(())
 }

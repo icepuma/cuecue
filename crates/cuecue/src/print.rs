@@ -86,6 +86,9 @@ struct Printer<'a> {
     preserve_defaults: bool,
     // Standalone formatting must disambiguate builtins without an external linker.
     scope: Option<Vec<String>>,
+    // The path being printed can differ from the vertex path after sharing or
+    // selecting a default. Only errors made by the concrete check use it.
+    concrete_path: Option<Vec<cuecue_eval::Label>>,
     ctx: &'a mut Context,
     opts: &'a PrintOptions,
     /// In `cue eval` of a value that is not a package root, the pivot its incomplete values
@@ -243,7 +246,7 @@ impl Context {
             p.preserve_defaults = !fmt.plus;
             let root = if let Some((x, b)) = p.ctx.rt.child_error(v.vertex(p.ctx.id))
                 && !b.is_incomplete()
-                && let Some(e) = p.error(p.ctx.id.value(x))
+                && let Some(e) = p.error(p.ctx.id.value(x), false)
             {
                 p.bottom(Some(&e))
             } else {
@@ -293,18 +296,19 @@ impl Printer<'_> {
             self.file(v)
         } else {
             let v = self.resolve(v);
-            let error = if self.scope.is_some() {
-                self.error(v)
-            } else {
-                None
-            };
-            if let Some(m) = error.or_else(|| self.missing(v)) {
+            if self.shows_error_fields(v) {
+                self.data(v)
+            } else if let Some(m) = self.error(v, false).or_else(|| self.missing(v)) {
                 let b = self.bottom(Some(&m));
                 vec![self.embed(b)]
-            } else if self.shows_error_fields(v) {
-                self.data(v)
             } else if self.ctx.is_incomplete(v) {
-                self.file(v)
+                // In concrete mode Go exports the selected value itself,
+                // including a cycle on an otherwise valid default.
+                if opts.concrete {
+                    self.data(v)
+                } else {
+                    self.file(v)
+                }
             } else if self.ctx.list_info(v).is_none()
                 && self.ctx.literal(v).is_none()
                 && !self.is_struct(v)
@@ -375,6 +379,7 @@ impl<'a> Printer<'a> {
     fn new(ctx: &'a mut Context, v: Value, opts: &'a PrintOptions) -> Self {
         let postfix = postfix_aliases(ctx, v, opts);
         Self {
+            concrete_path: (opts.errors && opts.concrete).then(|| ctx.path_labels(v)),
             ctx,
             raw: false,
             preserve_defaults: false,
@@ -730,7 +735,7 @@ impl<'a> Printer<'a> {
     }
 
     /// With [`PrintOptions::errors`], the first error of a value that is an error itself.
-    fn error(&mut self, v: Value) -> Option<String> {
+    fn error(&mut self, v: Value, required: bool) -> Option<String> {
         if !self.opts.errors {
             return None;
         }
@@ -738,12 +743,21 @@ impl<'a> Printer<'a> {
         if self.opts.concrete
             && !self.is_struct(v)
             && self.ctx.list_info(v).is_none()
-            && let Err(e) = self
+            && let Some(e) = self
                 .ctx
-                .validate_node(v, crate::ValidateOptions::concrete(true))
-            && let Some(d) = e.diagnostics.into_iter().next()
+                .rt
+                .validate_with(
+                    v.vertex(self.ctx.id),
+                    crate::ValidateOptions::concrete(true),
+                )
+                .into_iter()
+                .next()
         {
-            let path = if self.scope.is_some() && d.incomplete {
+            let made = required || e.made;
+            let d = self.ctx.error(vec![e]).diagnostics.into_iter().next()?;
+            let path = if made && let Some(path) = &self.concrete_path {
+                self.ctx.rt.path_string(path)
+            } else if self.scope.is_some() && d.incomplete {
                 self.ctx.rt.path_string(&self.ctx.path_labels(v))
             } else {
                 d.path
@@ -791,6 +805,9 @@ impl<'a> Printer<'a> {
             .fields(v)
             .into_iter()
             .filter(|f| {
+                if o.concrete {
+                    return !f.optional && !f.is_hidden() && !f.is_definition();
+                }
                 (o.hidden || !f.is_hidden())
                     && (o.optional || !f.optional)
                     && (o.definitions
@@ -815,7 +832,10 @@ impl<'a> Printer<'a> {
     fn field_list_inner(&mut self, fs: &[crate::Field], depth: usize) -> Vec<NodeId> {
         let mut out = Vec::new();
         for f in fs {
-            let v = if f.required && self.opts.concrete && self.scope.is_some() {
+            if let Some(path) = &mut self.concrete_path {
+                path.push(self.ctx.rt.label(f.value.vertex(self.ctx.id)));
+            }
+            let v = if f.required && self.concrete_path.is_some() {
                 let id = self
                     .ctx
                     .rt
@@ -824,7 +844,7 @@ impl<'a> Printer<'a> {
             } else {
                 self.resolve(f.value)
             };
-            let value = if let Some(e) = self.error(v) {
+            let value = if let Some(e) = self.error(v, f.required) {
                 self.bottom(Some(&e))
             } else if let Some(x) = (!f.optional).then(|| self.written(v, depth)).flatten() {
                 x
@@ -842,6 +862,9 @@ impl<'a> Printer<'a> {
             } else {
                 self.value(v, depth)
             };
+            if let Some(path) = &mut self.concrete_path {
+                path.pop();
+            }
             let attrs = if self.opts.attributes {
                 (f.attrs.iter())
                     .map(|a| self.attr(&a.name, &a.body))
@@ -960,8 +983,11 @@ impl<'a> Printer<'a> {
         let d = depth + 1;
         let mut elts = Vec::new();
         for e in elems {
+            if let Some(path) = &mut self.concrete_path {
+                path.push(self.ctx.rt.label(e.value.vertex(self.ctx.id)));
+            }
             let x = self.resolve(e.value);
-            let n = if let Some(err) = self.error(x) {
+            let n = if let Some(err) = self.error(x, false) {
                 self.bottom(Some(&err))
             } else if self.is_struct(x) {
                 let fs = self.shown(x);
@@ -976,6 +1002,9 @@ impl<'a> Printer<'a> {
             } else {
                 self.value(x, d)
             };
+            if let Some(path) = &mut self.concrete_path {
+                path.pop();
+            }
             elts.push(n);
         }
         if let Some(ty) = rest {
@@ -1563,7 +1592,9 @@ impl Printer<'_> {
                 let mut acc: Option<NodeId> = None;
                 for (x, def) in xs {
                     let y = if *def {
-                        let x = self.expr(x, depth, 8);
+                        // Let the formatter add parentheses for precedence so it can
+                        // move a trailing line comment past the following operator.
+                        let x = self.expr(x, depth, 0);
                         self.unary(T::Mul, x)
                     } else {
                         self.expr(x, depth, 1)
