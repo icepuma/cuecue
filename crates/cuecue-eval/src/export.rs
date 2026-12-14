@@ -101,6 +101,13 @@ impl Exported {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ExportMode {
+    Strict,
+    Lenient,
+    Yaml,
+}
+
 struct Exporter<'a> {
     eng: &'a mut Engine,
     yaml: bool,
@@ -241,30 +248,35 @@ impl Engine {
             }
             return Ok(Exported::Null);
         }
-        self.export_inner(v, Some(crate::Stats::default()), false)
+        self.export_inner(v, Some(crate::Stats::default()), ExportMode::Strict)
     }
 
     /// Exports `v` as data, or returns every error found.
     pub fn export(&mut self, v: VertexId) -> Result<Exported, Vec<ExportError>> {
-        self.export_inner(v, None, false)
+        self.export_inner(v, None, ExportMode::Strict)
+    }
+
+    /// Keep incomplete data as null while still reporting conflicts and host limits.
+    pub fn export_lenient(&mut self, v: VertexId) -> Result<Exported, Vec<ExportError>> {
+        self.export_inner(v, None, ExportMode::Lenient)
     }
 
     /// YAML encodes the final syntax tree, including function literals.
     pub fn export_yaml_data(&mut self, v: VertexId) -> Result<Exported, Vec<ExportError>> {
-        self.export_inner(v, None, true)
+        self.export_inner(v, None, ExportMode::Yaml)
     }
 
     fn export_inner(
         &mut self,
         v: VertexId,
         json: Option<crate::Stats>,
-        yaml: bool,
+        mode: ExportMode,
     ) -> Result<Exported, Vec<ExportError>> {
         self.finalize(v);
         let path = self.path_of(v);
         let mut x = Exporter {
             eng: self,
-            yaml,
+            yaml: mode == ExportMode::Yaml,
             json,
             errs: Vec::new(),
             checked: crate::hash::FxSet::default(),
@@ -278,6 +290,11 @@ impl Engine {
         let mut out = x.vertex(v);
         if let Some(errors) = x.eng.stopped_export(v) {
             return Err(errors);
+        }
+        // The traversal already emits null for incomplete leaves. Keep
+        // all hard errors, including those in hidden fields and definitions.
+        if mode == ExportMode::Lenient {
+            x.errs.retain(|e| !e.err.is_incomplete());
         }
         if x.errs.is_empty()
             && let Some(reader) = x.json

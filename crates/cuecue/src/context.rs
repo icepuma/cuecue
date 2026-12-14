@@ -19,6 +19,16 @@ use cuecue_syntax::SourceMap;
 use crate::error::{Diagnostic, Error};
 use cuecue_pkg::encoding::yaml::YamlMetadata;
 
+/// Options for [`Context::export_with_options`].
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ExportOptions<'a> {
+    /// Write incomplete values as null. Conflicts and host limits still fail.
+    pub lenient: bool,
+    /// An empty slice exports the whole value. Otherwise return a struct
+    /// keyed by the requested CUE paths, in order, without duplicate keys.
+    pub paths: &'a [crate::Path],
+}
+
 /// The identity of one evaluation context. It stays valid when the context moves.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ContextId(usize);
@@ -1637,6 +1647,46 @@ impl Context {
             .engine()
             .export(v.vertex(self.id))
             .map_err(|errs| self.error(errs))
+    }
+
+    /// Export the whole value or the requested paths. A missing path is
+    /// an error even in lenient mode. Use [`Self::exists`] to test presence.
+    pub fn export_with_options(
+        &mut self,
+        v: Value,
+        options: &ExportOptions<'_>,
+    ) -> Result<Exported, Error> {
+        let export = |ctx: &mut Self, value: Value| {
+            if options.lenient {
+                ctx.rt
+                    .engine()
+                    .export_lenient(value.vertex(ctx.id))
+                    .map_err(|errs| ctx.error(errs))
+            } else {
+                ctx.export(value)
+            }
+        };
+        if options.paths.is_empty() {
+            return export(self, v);
+        }
+        let mut fields = Vec::with_capacity(options.paths.len());
+        for path in options.paths {
+            if let Some(err) = path.error() {
+                return Err(err);
+            }
+            let key = path.to_string();
+            if fields.iter().any(|(name, _)| name == &key) {
+                continue;
+            }
+            let selected = self.lookup_path_value(v, &path.selectors());
+            let data = if self.exists(selected) {
+                export(self, selected)?
+            } else {
+                self.export(selected)?
+            };
+            fields.push((key, data));
+        }
+        Ok(Exported::Struct(fields))
     }
 
     /// Whether `v` itself evaluated to an error that is not incomplete (Go's `Bottom` that

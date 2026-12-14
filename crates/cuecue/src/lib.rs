@@ -28,7 +28,8 @@
 pub mod encoding {
     pub use cuecue_encoding::{
         Builder, Children, Comment, CommentPos, Data, DateTimeKind, Error, FileId, Kind, LineCol,
-        Location, Node, NodeId, NodeRef, Span, line_col,
+        Location, Node, NodeId, NodeRef, Span, line_col, toml::encode as encode_toml,
+        yaml::encode as encode_yaml,
     };
 }
 
@@ -82,7 +83,8 @@ pub use value_format::ValueFormat;
 pub use args::{ArgOptions, Built, Selected};
 pub use attribute::{AttrKind, Attribute, AttributeArg};
 pub use context::{
-    CompileOptions, Context, ContextId, DataOptions, IncrementalBuild, Value, registry, total_stats,
+    CompileOptions, Context, ContextId, DataOptions, ExportOptions, IncrementalBuild, Value,
+    registry, total_stats,
 };
 /// The builtin interface, for host packages (see [`Context::in_call`]).
 pub use cuecue_eval::builtin;
