@@ -1742,11 +1742,16 @@ fn get_go_complex_dependencies() -> std::io::Result<()> {
 #[test]
 fn get_go_target_layout() -> std::io::Result<()> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/getgo");
-    for arch in ["386", "amd64"] {
+    for arch in [
+        "386", "amd64", "arm", "arm64", "loong64", "mips", "mips64", "mips64le", "mipsle", "ppc64",
+        "ppc64le", "riscv64", "s390x", "wasm",
+    ] {
+        let os = if arch == "wasm" { "js" } else { "linux" };
+        let wide = !matches!(arch, "386" | "arm" | "mips" | "mipsle");
         let run = |bin: &str, pkg: &str| {
             Command::new(bin)
                 .current_dir(&dir)
-                .env("GOOS", "linux")
+                .env("GOOS", os)
                 .env("GOARCH", arch)
                 .env("CGO_ENABLED", "0")
                 .args(["get", "go", "--outfile", "-", pkg])
@@ -1758,9 +1763,9 @@ fn get_go_target_layout() -> std::io::Result<()> {
             ("./extrema", true),
             ("./shadow", true),
             ("./complex", true),
-            ("./large", arch == "amd64"),
+            ("./large", wide),
             ("./offsets", true),
-            ("./lengths", arch == "amd64"),
+            ("./lengths", wide),
             ("./oversized", false),
             ("./indirect", false),
             ("./nonconstant", false),
@@ -1772,10 +1777,10 @@ fn get_go_target_layout() -> std::io::Result<()> {
             let rust = run(env!("CARGO_BIN_EXE_cuecue"), pkg)?;
             for out in [&oracle, &rust] {
                 let stderr = String::from_utf8_lossy(&out.stderr);
-                assert_eq!(out.status.success(), valid, "linux/{arch} {pkg}: {stderr}");
+                assert_eq!(out.status.success(), valid, "{os}/{arch} {pkg}: {stderr}");
             }
-            assert_eq!(rust.stdout, oracle.stdout, "linux/{arch} {pkg}");
-            assert_eq!(rust.stderr, oracle.stderr, "linux/{arch} {pkg}");
+            assert_eq!(rust.stdout, oracle.stdout, "{os}/{arch} {pkg}");
+            assert_eq!(rust.stderr, oracle.stderr, "{os}/{arch} {pkg}");
         }
     }
     Ok(())
