@@ -197,12 +197,17 @@ impl Ty<'_> {
                     }
                 }
             }
-            errors.extend(
-                [a, b]
-                    .into_iter()
-                    .filter(|v| v.untyped.and_then(values::rank).is_some())
-                    .flat_map(|v| self.update_expr_type(v.x, &v.ty)),
-            );
+            // go/types.comparison materializes both operands when either
+            // side is nonconstant, including a constant on the other side.
+            if a.untyped.and_then(values::rank).is_some()
+                && [a, b]
+                    .iter()
+                    .any(|v| matches!(self.e.is_constant(self, None, v.x), Ok(false)))
+            {
+                for v in [a, b] {
+                    errors.extend(self.finalize_promoted_type(v.x, &v.ty, v.untyped));
+                }
+            }
             return None;
         }
         let valid = a.ty.all_basic(|kind| match op {
@@ -298,6 +303,9 @@ impl Ty<'_> {
         promoted: Option<&'static str>,
     ) -> Vec<Diagnostic> {
         let mut errors = Vec::new();
+        // matchTypes propagates the common untyped kind through runtime
+        // arithmetic before updateExprType converts each operand.
+        let promoted = promoted.or_else(|| self.at(x).untyped_kind());
         let mut pending = vec![(x, false, false)];
         while let Some((expr, lhs, finalize)) = pending.pop() {
             if finalize {
@@ -312,8 +320,9 @@ impl Ty<'_> {
                     ));
                 } else if let Some(mut arg) = self.at(expr).single(&mut BTreeSet::new()) {
                     arg.x = expr;
-                    // matchTypes promotes a constant and all enclosing parentheses.
-                    if promoted.is_some() && std::ptr::eq(expr.unparen(), x.unparen()) {
+                    if arg.untyped.and_then(values::rank).is_some()
+                        && promoted.and_then(values::rank).is_some()
+                    {
                         arg.untyped = promoted;
                     }
                     if let Some(err) = arg.conversion_error(self, target) {
