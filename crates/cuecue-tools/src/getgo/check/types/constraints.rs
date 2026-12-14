@@ -222,6 +222,9 @@ pub(super) fn parameters(list: &FieldList) -> impl Iterator<Item = (&str, &Expr)
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum TypeFormat {
     Text,
+    // go/types.funcString suppresses parameter names throughout a method
+    // diagnostic, while still displaying aliases and named result tuples.
+    Method,
     Qualified,
     Identity,
     // Go's IdenticalIgnoreTags applies recursively to anonymous types.
@@ -559,7 +562,7 @@ impl<'a> Ty<'a> {
                     return (mode == TypeFormat::Conversion)
                         .then(|| t.format_type(TypeFormat::Identity, trail));
                 }
-                if mode != TypeFormat::Text {
+                if mode.canonical() || mode == TypeFormat::Qualified {
                     return Some(format!("{}.{name}", pkg.import_path));
                 }
                 if !std::ptr::eq(pkg, self.origin) {

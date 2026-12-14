@@ -305,7 +305,7 @@ impl File {
     fn unknown_unsafe_member(&self, x: &Expr, name: &str) -> String {
         let hint = UNSAFE_MEMBERS
             .iter()
-            .find(|other| other.eq_ignore_ascii_case(name))
+            .find(|other| cuecue_stdlib::text::equal_fold(other, name))
             .map_or_else(String::new, |other| format!(" (but have {other})"));
         format!("undefined: {}{hint}", self.operand_text(x))
     }

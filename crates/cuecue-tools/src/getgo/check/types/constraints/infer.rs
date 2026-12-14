@@ -385,21 +385,39 @@ impl<'a> Ty<'a> {
     }
 }
 
+impl Ty<'_> {
+    pub(in super::super) fn imported_operand(&self) -> Option<String> {
+        let arg = self.single(&mut BTreeSet::new())?;
+        if let Some(sig) = arg.ty.signature
+            && let Some(list) = &sig.type_params
+        {
+            let name = arg.source(self);
+            let typ = arg.generic_signature(sig, list);
+            return Some(format!("{name} (value of type {typ})"));
+        }
+        Some(arg.operand(self))
+    }
+}
+
 impl Actual<'_> {
     fn diagnostic_type(&self) -> String {
         if self.ty.scope.is_some()
             && let Some(sig) = self.ty.signature
             && let Some(list) = &sig.type_params
         {
-            let params = super::super::parameter_declarations(self.ty.file, list);
-            let mut original = self.ty.clone();
-            original.args = Rc::default();
-            return format!(
-                "func[{params}]{}",
-                super::methods::signature(&original, sig, false)
-            );
+            return self.generic_signature(sig, list);
         }
         self.ty.text()
+    }
+
+    fn generic_signature(&self, sig: &FuncType, list: &FieldList) -> String {
+        let params = super::super::parameter_declarations(self.ty.file, list);
+        let mut original = self.ty.clone();
+        original.args = Rc::default();
+        format!(
+            "func[{params}]{}",
+            super::methods::signature(&original, sig, false)
+        )
     }
 }
 

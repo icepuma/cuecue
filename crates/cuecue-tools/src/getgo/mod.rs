@@ -286,7 +286,7 @@ fn load(args: &[String], diagnostics: &mut Vec<String>) -> Result<Packages, Stri
             };
             for d in &ast.decls {
                 match d {
-                    Decl::Gen { tok, specs, .. } => {
+                    Decl::Gen { specs, .. } => {
                         for spec in specs {
                             match spec {
                                 Spec::Type {
@@ -297,7 +297,12 @@ fn load(args: &[String], diagnostics: &mut Vec<String>) -> Result<Packages, Stri
                                     }
                                     visit(typ);
                                 }
-                                Spec::Value { values, .. } if *tok == token::Token::Const => {
+                                // The type of a variable can come from an imported
+                                // function's result, even through another package.
+                                Spec::Value { typ, values, .. } => {
+                                    if let Some(t) = typ {
+                                        visit(t);
+                                    }
                                     values.iter().for_each(&mut visit);
                                 }
                                 _ => {}

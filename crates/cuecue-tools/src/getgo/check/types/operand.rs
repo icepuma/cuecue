@@ -326,7 +326,7 @@ impl<'a> Checker<'a, '_> {
                 if n == sel.name {
                     return true;
                 }
-                if n.eq_ignore_ascii_case(&sel.name) {
+                if cuecue_stdlib::text::equal_fold(n, &sel.name) {
                     hint = format!(" (but have {n})");
                 }
             }

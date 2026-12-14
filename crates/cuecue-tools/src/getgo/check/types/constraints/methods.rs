@@ -73,7 +73,7 @@ pub(super) fn format_signature<'a>(
             let ty = owner.at(t);
             let name = ty.format_type(mode, trail);
             let text = format!("{prefix}{name}");
-            if canonical || f.names.is_empty() {
+            if canonical || mode == TypeFormat::Method || f.names.is_empty() {
                 out.extend(std::iter::repeat_n(text, f.names.len().max(1)));
             } else {
                 out.extend(f.names.iter().map(|n| format!("{} {text}", n.name)));
@@ -84,7 +84,7 @@ pub(super) fn format_signature<'a>(
     let mut params = types(&sig.params);
     if let Some(recv) = &owner.receiver {
         let (ty, name) = recv.as_ref();
-        let text = if canonical {
+        let text = if canonical || mode == TypeFormat::Method {
             ty.format_type(mode, trail)
         } else if sig.params.list.first().is_some_and(|p| !p.names.is_empty()) {
             format!("{name} {}", ty.text())
@@ -148,7 +148,11 @@ pub(super) fn interface<'a>(
             let x = field.typ.as_ref()?;
             if let Some(name) = field.names.first() {
                 let Expr::FuncType(sig) = x else { return None };
-                rows.push(format!("{}{}", name.name, signature(ty, sig, false)));
+                rows.push(format!(
+                    "{}{}",
+                    name.name,
+                    format_signature(ty, sig, mode, trail)
+                ));
             } else {
                 embedded.push(ty.at(x).format_type(mode, trail));
             }
@@ -203,8 +207,8 @@ impl<'a> Method<'a> {
         })
     }
 
-    fn signature(&self, canonical: bool) -> String {
-        signature(&self.owner, self.sig, canonical)
+    fn diagnostic_signature(&self) -> String {
+        format_signature(&self.owner, self.sig, TypeFormat::Method, &[])
     }
 
     fn failure(&self, have: Option<Self>) -> Option<String> {
@@ -217,7 +221,7 @@ impl<'a> Method<'a> {
             missing
         } else if !exported(name) && have.owner.pkg.import_path != self.owner.pkg.import_path {
             return Some(format!("(unexported method {name})"));
-        } else if have.signature(true) != self.signature(true) {
+        } else if signature(&have.owner, have.sig, true) != signature(&self.owner, self.sig, true) {
             format!("(wrong type for method {name})")
         } else {
             return None;
@@ -225,8 +229,8 @@ impl<'a> Method<'a> {
         Some(format!(
             "{cause}\n\t\thave {}{}\n\t\twant {name}{}",
             have.name,
-            have.signature(false),
-            self.signature(false)
+            have.diagnostic_signature(),
+            self.diagnostic_signature()
         ))
     }
 }
@@ -321,7 +325,7 @@ fn declared<'a>(
 fn lookup<'a>(actual: &Ty<'a>, want: &Method<'a>, fold: bool) -> Option<Selection<'a>> {
     select(actual, false, |name, pkg| {
         if fold {
-            name.eq_ignore_ascii_case(want.name)
+            cuecue_stdlib::text::equal_fold(name, want.name)
         } else {
             name == want.name && (exported(name) || pkg == want.owner.pkg.import_path)
         }

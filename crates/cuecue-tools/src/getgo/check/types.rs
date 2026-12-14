@@ -652,11 +652,11 @@ impl<'a> Checker<'a, '_> {
 
     fn unqualified(&self, name: &str) -> &'a Package {
         if exported(name)
-            && let Some(pkg) = self
-                .dots
-                .iter()
-                .copied()
-                .find(|p| p.type_spec(name).is_some() || function(p, name).is_some())
+            && let Some(pkg) = self.dots.iter().copied().find(|p| {
+                p.type_spec(name).is_some()
+                    || function(p, name).is_some()
+                    || p.value_decl(name).is_some()
+            })
         {
             return pkg;
         }
@@ -820,19 +820,26 @@ impl<'a> Checker<'a, '_> {
             _ => None,
         });
         if let Some(kind) = kind {
+            // A qualified operand is evaluated before rejecting its use
+            // as a type. Bare names use the declaration category instead.
+            if !local && matches!(base, Expr::Selector { .. }) {
+                if !exported(&n.name) {
+                    self.error(
+                        n.pos(),
+                        format!("name {} not exported by package {}", n.name, pkg.name),
+                    );
+                }
+                if let Some(operand) = self.ty(base).imported_operand() {
+                    self.error(base.pos(), format!("{operand} is not a type"));
+                    return;
+                }
+            }
             self.error(base.pos(), format!("{source} ({kind}) is not a type"));
         } else if !local
-            && let Some(other) = pkg
-                .files
-                .iter()
-                .flat_map(|f| &f.ast.decls)
-                .flat_map(super::package_names)
-                .find(|other| other.name.eq_ignore_ascii_case(&n.name))
+            && let Some(other) = super::initializers::exports(pkg)
+                .find(|other| cuecue_stdlib::text::equal_fold(other, &n.name))
         {
-            self.error(
-                n.pos(),
-                format!("undefined: {source} (but have {})", other.name),
-            );
+            self.error(n.pos(), format!("undefined: {source} (but have {other})"));
         } else {
             self.error(n.pos(), format!("undefined: {source}"));
         }
