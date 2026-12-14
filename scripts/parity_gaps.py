@@ -16,6 +16,9 @@ def cases():
         yield "E1", 'o0:_c.v\no1:_c.v\n_c: {v:1, if {}.missing {v: 2}, if true {' + last + '}}\n'
     for key in "vyw":
         yield "E2", 'o: _c.' + key + '\n_c: {v:1, if {}.missing {("y"):1}, if {}.missing2 {x:2}}\n'
+    for ref in ["x", "y"]:
+        yield "F2", f"x: {{[{ref}.z]:1}}\ny:x\n"
+    yield "F3", "a: >10\na:1|2\na:1|2\n"
     yield "G1", "type T [-1]int;type B [2]int;var a error;var X T=a"
     for src in ["A", "B", "T"]:
         for dst in ["bool", "int"]:

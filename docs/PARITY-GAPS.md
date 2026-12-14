@@ -11,6 +11,7 @@ The first run of [parity_gaps.py](../scripts/parity_gaps.py) found 86
 differences in 200 comparisons at `7560fb25`. A separate Go comparison
 found two more under G5. The build with the fixes in `ab346a7d` matched
 **202 of 202**. All inputs remain in the script. The repeat at `79cf0f39` also passed.
+F2 and F3 add three comparisons to the original 202. The local result is **204 of 205**. F3 still fails.
 
 | ID | Before | After | What the comparison checks |
 |---|---:|---:|---|
@@ -19,6 +20,8 @@ found two more under G5. The build with the fixes in `ab346a7d` matched
 | G1 | 0/1 | 1/1 | Assign an `error` to an array of length `-1`. Keep the type assertion diagnostic. |
 | G2 | 0/6 | 6/6 | Report the array assignment before the recursive type error for `T`, its alias and a named type. |
 | G5 | 0/2 | 2/2 | After `type T T`, report only the recursive type error for `var X T=1` and `var a T;var X=a+1`. |
+| F2 | 0/2 | 2/2 | Preserve the path of a missing field in a pattern with a cyclic alias. |
+| F3 | 0/1 | 0/1 | Retain the scalar conflict between repeated alternatives under a bound. |
 | D1 | 114/180 | 180/180 | Compare the node types and which arguments share addresses in each process. |
 
 Run the following commands at the repository root with Go CUE v0.18.0 on
@@ -85,17 +88,34 @@ different diagnostics. Six comparisons stopped at a resource limit.
 The table gives SHA-1 prefixes for individual inputs where available.
 A row stays open until a repeat comparison passes.
 
-| ID | Open | What must match |
+The local replay at `99443721` matched 49 of the 55 diagnostic cases. The six resource failures
+still need a repeat run. The clean report predates these fixes.
+
+| ID | Open / original | What must match |
 |---|---:|---|
-| F1a | 33 | Scanner output for control characters and invalid escape sequences |
-| F1b | 3 | Default version in experiment errors (`8068863`, `9612894`, `97bb859`) |
-| F1c | 4 | Optional marker (`305c5ad`), import (`362a127`), tag text (`62ef4eb`), nested error under an invalid label (`a874d3d`) |
-| F1d | 4 | Argument error order (`089d90a`), quoted package path (`29b248d`), unary validator (`16bdd70`), duration overflow (`4fb243f`) |
-| F1e | 3 | Conflict locations in `net.ParseCIDR` (`2542fa2`, `e24968b`) and interpolation (`4a9f022`) |
-| F1f | 1 | Propagate the pattern filter error (`dc0c45f`) |
-| F1g | 3 | Order of dependent guard errors (`02376e0`), scalar and struct conflict (`eba1e59`), repeated disjunctions (`8d01223`) |
-| F1h | 4 | Missing disjunction position (`13ee66b`), recursive dependency errors (`8fa6dcf`, `c70d37f`), repeated `matchN` failure (`fa39b08`) |
-| F1i | 6 | Go timed out on 4540 medium and large. Go reached the memory limit on all three 4603 inputs. Both tools reached it on 4531 large. The four R1 inputs overlap this row. |
+| F1a | 0/33 | Scanner output for control characters and invalid escape sequences |
+| F1b | 0/3 | Default version in experiment errors (`8068863`, `9612894`, `97bb859`) |
+| F1c | 0/4 | Optional marker (`305c5ad`), import (`362a127`), tag text (`62ef4eb`), nested error under an invalid label (`a874d3d`) |
+| F1d | 0/4 | Argument error order (`089d90a`), quoted package path (`29b248d`), unary validator (`16bdd70`), duration overflow (`4fb243f`) |
+| F1e | 0/3 | Conflict locations in `net.ParseCIDR` (`2542fa2`, `e24968b`) and interpolation (`4a9f022`) |
+| F1f | 0/1 | Propagate the pattern filter error (`dc0c45f`) |
+| F1g | 2/3 | Order of dependent guard errors (`02376e0`), scalar and struct conflict (fixed locally, `eba1e59`), repeated disjunctions (`8d01223`) |
+| F1h | 4/4 | Missing disjunction position (`13ee66b`), recursive dependency errors (`8fa6dcf`, `c70d37f`), repeated `matchN` failure (`fa39b08`) |
+| F1i | 6/6 | Go timed out on 4540 medium and large. Go reached the memory limit on all three 4603 inputs. Both tools reached it on 4531 large. The four R1 inputs overlap this row. |
+
+The [pattern tests](../crates/cuecue-cli/tests/export_diagnostics.rs)
+now pass for `x: {[y]:1}` followed by `y:x`. Both tools export two
+empty objects. All 45 focused tests passed locally.
+
+### Additional cases in the replay script
+
+- [x] F2. For `x: {[y.z]:1}` or `x: {[x.z]:1}` followed by `y:x`,
+  report the undefined field on `x` only. Both examples now match Go.
+- [ ] F3. For `a: >10` followed by two declarations of `a:1|2`,
+  report the conflict between 1 and 2 before the bound error.
+  This is a reduced example of F1g, input `8d01223`.
+
+### Export checks
 
 The export test first exhausted the second evaluation budget on
 `2854-laughs.large`. Both CLIs produced the same 2,374,891 bytes on
