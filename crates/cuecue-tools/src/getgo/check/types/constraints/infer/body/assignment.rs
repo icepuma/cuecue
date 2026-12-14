@@ -208,7 +208,11 @@ impl<'a> Body<'a> {
             self.locals.push(Local {
                 id,
                 typ: None,
-                init: Initializer::new(rhs, i, tuple.as_ref().is_some_and(|t| t.len() > 1)),
+                init: if let Some(vals) = tuple.as_ref().filter(|t| t.len() > 1) {
+                    vals.get(i).map(|v| Initializer::inferred(&v.ty))
+                } else {
+                    rhs.get(i).map(Initializer::Expression)
+                },
                 used: false,
                 type_spec: None,
                 constant: None,

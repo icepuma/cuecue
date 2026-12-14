@@ -136,7 +136,7 @@ impl<'a> Body<'a> {
         };
         c.file.check_arity(spec, None, c.errors);
         let top = self.delayed.len();
-        let mut tuple = false;
+        let mut tuple = None;
         if let [v] = values.as_slice()
             && names.len() > 1
         {
@@ -150,7 +150,7 @@ impl<'a> Body<'a> {
                     if typ.is_some() {
                         c.init(v, typ.as_ref(), Token::Var, names.len());
                     }
-                    tuple = true;
+                    tuple = Some(vals);
                 } else {
                     c.assignment_mismatch(names.len(), values, vals.len());
                 }
@@ -174,8 +174,16 @@ impl<'a> Body<'a> {
                 Local {
                     id,
                     typ: typ.as_ref(),
-                    init: Initializer::new(values, i, tuple)
-                        .filter(|_| tuple || names.len() == values.len()),
+                    init: if typ.is_some() {
+                        None
+                    } else if let Some(vals) = &tuple {
+                        Some(Initializer::inferred(&vals[i].ty))
+                    } else {
+                        values
+                            .get(i)
+                            .filter(|_| names.len() == values.len())
+                            .map(Initializer::Expression)
+                    },
                     used: false,
                     type_spec: None,
                     constant: None,
@@ -199,7 +207,7 @@ impl<'a> Body<'a> {
                 super::super::Binding {
                     type_spec: local.type_spec,
                     typ: local.typ,
-                    init: local.init,
+                    init: local.init.clone(),
                     constant: local.constant.clone(),
                 },
             );

@@ -7,7 +7,7 @@ mod types;
 pub(super) fn parameter_annotation(e: &Extractor<'_>, name: &str) -> Option<String> {
     initializers::predeclared(e, name).then(|| format!("{name}/* type parameter */"))
 }
-pub(super) use types::{Binding, Bindings, Ty, render_constraint};
+pub(super) use types::{Binding, Bindings, Initializer, Ty, render_constraint};
 
 use super::{
     BTreeMap, BTreeSet, Decl, Expr, Extractor, FieldList, File, Package, Spec, ast, exported, token,

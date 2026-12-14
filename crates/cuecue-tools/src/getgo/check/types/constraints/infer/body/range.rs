@@ -176,8 +176,8 @@ impl<'a> Body<'a> {
                 }
                 self.locals.push(Local {
                     id,
-                    typ: ty.map(|t| t.x),
-                    init: None,
+                    typ: None,
+                    init: ty.map(super::Initializer::inferred),
                     used: ty.is_none(),
                     type_spec: None,
                     constant: None,

@@ -156,20 +156,21 @@ pub(super) fn check(
     checks
 }
 
-// Keep the original expression and result slot. A result type can refer
-// to the callee's package or to its instantiated type parameters.
-#[derive(Clone, Copy)]
-pub(in crate::getgo) struct Initializer<'a> {
-    pub(in crate::getgo) expr: &'a Expr,
-    pub(in crate::getgo) result_index: Option<usize>,
+// A tuple result or range variable can refer to an imported package or
+// instantiated type parameters. Its type expression alone loses that scope.
+#[derive(Clone)]
+pub(in crate::getgo) enum Initializer<'a> {
+    Expression(&'a Expr),
+    Inferred(Rc<Ty<'a>>),
 }
 
 impl<'a> Initializer<'a> {
-    fn new(values: &'a [Expr], i: usize, tuple: bool) -> Option<Self> {
-        Some(Self {
-            expr: values.get(if tuple { 0 } else { i })?,
-            result_index: tuple.then_some(i),
-        })
+    fn inferred(ty: &Ty<'a>) -> Self {
+        // Each reference has the lexical bindings visible at that use.
+        // Retaining the entire old map here would keep every past scope.
+        let mut ty = ty.clone();
+        ty.bindings = None;
+        Self::Inferred(Rc::new(ty))
     }
 }
 

@@ -56,7 +56,7 @@ pub(in crate::getgo) struct Ty<'a> {
     pub(in crate::getgo) x: &'a Expr,
     pub(in crate::getgo) invalid: Option<&'a BTreeSet<*const Expr>>,
     bounds: Rc<Bounds<'a>>,
-    args: Rc<BTreeMap<&'a str, Ty<'a>>>,
+    pub(in crate::getgo) args: Rc<BTreeMap<&'a str, Ty<'a>>>,
 }
 
 pub(super) fn constant_type(ty: &Ty<'_>) -> bool {

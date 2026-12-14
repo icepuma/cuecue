@@ -2,7 +2,10 @@
 //! by a constant takes its default type, while a const preserves its kind.
 use super::{Actual, BTreeSet, Expr, FuncType, Mode, Selection, Token, Ty, application, token};
 use crate::{
-    getgo::{Package, check::types::function},
+    getgo::{
+        Package,
+        check::{Initializer, types::function},
+    },
     go::ast::Ident,
 };
 use std::sync::LazyLock;
@@ -211,20 +214,6 @@ impl<'a> Ty<'a> {
         Some(vals)
     }
 
-    fn initializer(
-        &self,
-        seen: &mut BTreeSet<*const Expr>,
-        result_index: Option<usize>,
-    ) -> Option<Actual<'a>> {
-        match result_index {
-            Some(i) => self
-                .assignment_values(self.x, seen, true)?
-                .into_iter()
-                .nth(i),
-            None => self.single(seen),
-        }
-    }
-
     pub(in crate::getgo) fn untyped_kind(&self) -> Option<&'static str> {
         self.single(&mut BTreeSet::new())?.untyped
     }
@@ -273,8 +262,14 @@ impl<'a> Ty<'a> {
             let mut value = if let Some(t) = local.typ {
                 typed(self.at(t))
             } else {
-                let init = local.init?;
-                self.at(init.expr).initializer(seen, init.result_index)?
+                match local.init.as_ref()? {
+                    Initializer::Expression(expr) => self.at(expr).single(seen)?,
+                    Initializer::Inferred(t) => {
+                        let mut ty = t.as_ref().clone();
+                        ty.bindings.clone_from(&self.bindings);
+                        typed(ty)
+                    }
+                }
             };
             value.x = self.x;
             if let Some(constant) = &local.constant {
@@ -348,7 +343,9 @@ impl<'a> Ty<'a> {
                                 return None;
                             }
                         }
-                        init.initializer(seen, v.result_index)?
+                        init.assignment_values(expr, seen, v.result_index.is_some())?
+                            .into_iter()
+                            .nth(v.result_index.unwrap_or(0))?
                     };
                     if v.token == Token::Var {
                         value.instantiate_without_target(v.file).ok()?;

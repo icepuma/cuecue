@@ -1,7 +1,11 @@
 //! Go's unsafe builtins inspect the operand type without executing its initializer.
 mod calls;
 use super::{BTreeSet, Decl, Expr, Scope, Spec, Token, Writer, basic};
-use crate::getgo::{FieldList, target::Layout};
+use crate::getgo::{
+    FieldList,
+    check::{Initializer, Ty},
+    target::Layout,
+};
 use calls::{Function, Named};
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -31,6 +35,37 @@ struct Operand<'a> {
 }
 
 impl<'a> Operand<'a> {
+    // A type argument can come from a different package than the generic
+    // declaration. Keep the scope of each argument when computing layout.
+    fn inferred(ty: &Ty<'a>, caller: &Rc<Names<'a>>) -> Self {
+        let mut bounds = ty.parameters();
+        let params = ty
+            .args
+            .iter()
+            .map(|(&name, arg)| {
+                bounds.remove(name);
+                (
+                    name,
+                    Argument {
+                        inferred: None,
+                        operand: Self::inferred(arg, caller),
+                        caller: caller.clone(),
+                    },
+                )
+            })
+            .collect();
+        Self {
+            scope: Scope {
+                pkg: ty.pkg,
+                file: ty.file,
+            },
+            expr: ty.x,
+            is_type: true,
+            bounds: Rc::new(bounds),
+            params: Rc::new(params),
+        }
+    }
+
     fn at(&self, expr: &'a Expr) -> Self {
         Self {
             expr,
@@ -272,8 +307,18 @@ impl<'a> Measure<'_, 'a> {
             if let Some(t) = local.typ {
                 return self.shape(&o.typ(t));
             }
-            let init = local.init?;
-            return self.initializer(&o.at(init.expr), init.result_index);
+            return match local.init.as_ref()? {
+                // A callee can be a type or a function. Its initializer
+                // is a value, so an index on a map must select its element.
+                Initializer::Expression(expr) => self.shape(&Operand {
+                    is_type: false,
+                    ..o.at(expr)
+                }),
+                Initializer::Inferred(ty) => {
+                    let input = Operand::inferred(ty, &Rc::new(self.seen.clone()));
+                    self.shape(&input)
+                }
+            };
         }
         let word = self.writer.e.target.word();
         let kind = match o.expr {

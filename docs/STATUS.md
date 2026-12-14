@@ -728,6 +728,12 @@ The same four Go timeouts from the run at `179d608a` remain failures.
 
 ### Remaining work
 
+- [x] Preserve scalar callback source positions through freeze and thaw.
+      Release imported callbacks on `fresh()` and keep failed imports
+      through aliases free of false parent links.
+- [x] Keep resolved types for Go range variables and tuple results. Check
+      map lookups used as callees and layout of generic results.
+
 - [x] Preserve the package and generic arguments of each result in Go tuple
       assignments. Check layout of map lookups, assertions and receives.
 - [x] Provide independent package arenas with `Context::build_frozen`.

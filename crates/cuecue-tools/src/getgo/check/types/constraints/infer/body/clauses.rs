@@ -153,10 +153,7 @@ impl<'a> Body<'a> {
                 self.locals.push(Local {
                     id,
                     typ: if list.len() == 1 { typ } else { None },
-                    init: guard.as_ref().map(|g| super::Initializer {
-                        expr: g.x,
-                        result_index: None,
-                    }),
+                    init: guard.as_ref().map(|g| super::Initializer::Expression(g.x)),
                     used: false,
                     type_spec: None,
                     constant: None,
