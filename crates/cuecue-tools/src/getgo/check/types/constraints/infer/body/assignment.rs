@@ -235,6 +235,7 @@ impl<'a> Body<'a> {
         }
         for (i, id) in new {
             self.locals.push(Local {
+                kind: "local variable",
                 id,
                 typ: None,
                 init: if let Some(vals) = tuple.as_ref().filter(|t| t.len() > 1) {

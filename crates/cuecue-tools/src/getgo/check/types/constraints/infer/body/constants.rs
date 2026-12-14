@@ -17,6 +17,7 @@ impl<'a> Body<'a> {
             let mut locals = Vec::with_capacity(names.len());
             for (index, id) in names.iter().enumerate() {
                 locals.push(Local {
+                    kind: "constant",
                     id,
                     typ: None,
                     init: None,

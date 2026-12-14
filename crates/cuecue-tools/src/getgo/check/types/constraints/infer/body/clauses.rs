@@ -132,6 +132,7 @@ impl<'a> Body<'a> {
             let start = self.locals.len();
             if let Some(id) = lhs {
                 self.locals.push(Local {
+                    kind: "local variable",
                     id,
                     typ: if list.len() == 1 { typ } else { None },
                     init: guard.as_ref().map(|g| super::Initializer::Expression(g.x)),

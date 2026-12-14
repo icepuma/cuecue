@@ -176,6 +176,7 @@ impl<'a> Initializer<'a> {
 }
 
 pub(super) struct Local<'a> {
+    kind: &'static str,
     pub(super) id: &'a super::Ident,
     pub(super) typ: Option<&'a Expr>,
     init: Option<Initializer<'a>>,
@@ -732,14 +733,9 @@ impl<'a> Checker<'a, '_> {
             if let Some(Spec::Type { type_params, .. }) = local.type_spec {
                 self.arity(t, type_params.as_ref().map(|p| (self.pkg, self.file, p)));
             } else {
-                let kind = if local.constant.is_some() {
-                    "constant"
-                } else {
-                    "local variable"
-                };
                 self.error(
                     base.pos(),
-                    format!("{} ({kind}) is not a type", local.id.name),
+                    format!("{} ({}) is not a type", local.id.name, local.kind),
                 );
             }
             return;

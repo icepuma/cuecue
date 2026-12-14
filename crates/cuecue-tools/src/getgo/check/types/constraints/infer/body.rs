@@ -52,7 +52,10 @@ impl<'a> Body<'a> {
         let start = self.locals.len();
         let outer = std::mem::replace(&mut self.results, sig.results.as_ref());
         let unused = std::mem::take(&mut self.unused);
-        for list in std::iter::once(&sig.params).chain(&sig.results) {
+        let mut names = BTreeSet::new();
+        for (list, kind) in std::iter::once((&sig.params, "parameter"))
+            .chain(sig.results.iter().map(|r| (r, "result variable")))
+        {
             for field in &list.list {
                 // A variadic parameter has type []T inside the function.
                 // Keep the ellipsis on the signature for call checking.
@@ -63,7 +66,13 @@ impl<'a> Body<'a> {
                     typ => (typ, None),
                 };
                 for id in &field.names {
+                    // The signature check reports redeclarations. As in Go,
+                    // only the first declaration binds a name in this body.
+                    if id.name == "_" || !names.insert(id.name.as_str()) {
+                        continue;
+                    }
                     self.locals.push(Local {
+                        kind,
                         id,
                         typ,
                         init: init.clone(),
@@ -193,6 +202,7 @@ impl<'a> Body<'a> {
                 c,
                 start,
                 Local {
+                    kind: "local variable",
                     id,
                     typ: typ
                         .as_ref()
@@ -594,6 +604,7 @@ impl<'a> Body<'a> {
                                         c,
                                         scope.start,
                                         Local {
+                                            kind: "type",
                                             id: name,
                                             typ: Some(typ),
                                             init: None,

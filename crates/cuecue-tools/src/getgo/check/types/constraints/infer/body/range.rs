@@ -175,6 +175,7 @@ impl<'a> Body<'a> {
                     continue;
                 }
                 self.locals.push(Local {
+                    kind: "local variable",
                     id,
                     typ: None,
                     init: ty.map(super::Initializer::inferred),
