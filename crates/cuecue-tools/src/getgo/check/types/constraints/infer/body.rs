@@ -29,6 +29,7 @@ struct Branches {
 #[derive(Default)]
 struct Body<'a> {
     locals: Vec<Local<'a>>,
+    invalid: BTreeSet<*const Expr>,
     delayed: Vec<Pending<'a>>,
     unused: Vec<(usize, &'a Ident)>,
     scope: usize,
@@ -38,7 +39,11 @@ struct Body<'a> {
 
 impl<'a> Context<'a> {
     pub(in super::super) fn function_body(&mut self, sig: &'a FuncType, body: &'a BlockStmt) {
-        Body::default().function(self, sig, body);
+        Body {
+            invalid: self.invalid.clone(),
+            ..Body::default()
+        }
+        .function(self, sig, body);
     }
 }
 
@@ -189,7 +194,9 @@ impl<'a> Body<'a> {
                 start,
                 Local {
                     id,
-                    typ: typ.as_ref(),
+                    typ: typ
+                        .as_ref()
+                        .filter(|t| !self.invalid.contains(&std::ptr::from_ref(t.unparen()))),
                     init: if typ.is_some() {
                         None
                     } else if let Some(vals) = &tuple {
@@ -319,7 +326,9 @@ impl<'a> Body<'a> {
         // Function bodies run after all package declarations have been checked.
         let mut checks = Checks {
             package_complete: true,
-            invalid: c.invalid.clone(),
+            // Later statements and nested closures use the same local
+            // types. Keep their resolution errors for the entire body.
+            invalid: std::mem::take(&mut self.invalid),
             ..Checks::default()
         };
         let mut delayed = Vec::new();
@@ -392,9 +401,10 @@ impl<'a> Body<'a> {
                 true
             });
         }
+        self.invalid = checks.invalid;
         valid
-            && !checks.invalid.contains(&std::ptr::from_ref(x))
-            && !checks.invalid.contains(&std::ptr::from_ref(x.unparen()))
+            && !self.invalid.contains(&std::ptr::from_ref(x))
+            && !self.invalid.contains(&std::ptr::from_ref(x.unparen()))
     }
 
     fn expression_statement(&mut self, c: &mut Context<'a>, x: &'a Expr, keyword: Option<&str>) {
@@ -495,7 +505,7 @@ impl<'a> Body<'a> {
                 task.run(
                     c.e,
                     c.pkg,
-                    &mut BTreeSet::new(),
+                    &mut self.invalid,
                     &mut BTreeSet::new(),
                     c.errors,
                     None,

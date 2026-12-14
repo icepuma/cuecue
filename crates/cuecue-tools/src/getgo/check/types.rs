@@ -483,11 +483,14 @@ impl<'a> Checker<'a, '_> {
                 self.typ(t);
                 let mut ty = self.ty(t);
                 ty.invalid = Some(&self.checks.invalid);
-                if self.errors.len() == before_type
-                    && !ty.invalid_underlying()
-                    && !constraints::constant_type(&ty)
-                {
-                    self.error(t.pos(), format!("invalid constant type {}", ty.text()));
+                // go/types.constDecl stops before the initializer for any
+                // invalid constant type. Only a valid underlying type needs
+                // a new diagnostic at the declaration.
+                let invalid = ty.invalid_underlying();
+                if invalid || !constraints::constant_type(&ty) {
+                    if !invalid && self.errors.len() == before_type {
+                        self.error(t.pos(), format!("invalid constant type {}", ty.text()));
+                    }
                     self.checks
                         .invalid_const
                         .extend(values.iter().map(std::ptr::from_ref));

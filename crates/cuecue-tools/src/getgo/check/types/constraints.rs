@@ -713,7 +713,8 @@ impl<'a> Ty<'a> {
         let local = self.binding(base.unparen());
         let spec = if let Some(spec) = local.and_then(|b| b.type_spec) {
             if local.is_some_and(|b| b.typ.is_none()) {
-                return true;
+                return underlying
+                    || matches!(spec, Spec::Type { assign, .. } if *assign != token::NO_POS);
             }
             spec
         } else {

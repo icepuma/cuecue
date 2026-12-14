@@ -1,6 +1,27 @@
 //! go/types.builtin checks the result count of a single multi-valued argument.
 use super::{Actual, BTreeSet, Context, Diagnostic, Expr, Ty, arity, assign, token};
 
+// A failed check may have no new diagnostic. go/types omits messages
+// that would repeat an invalid operand or print an invalid type.
+pub(super) type BuiltinResult<T> = Result<T, Option<Diagnostic>>;
+
+impl Actual<'_> {
+    // go/types.ident leaves a variable or constant operand invalid
+    // when its declared type is invalid. A call or index still has
+    // a value mode even if its result type is unresolved.
+    pub(super) fn invalid_identifier(&self) -> bool {
+        matches!(self.x.unparen(), Expr::Ident(_))
+            && self.ty.invalid_underlying()
+            && self.ty.invalid_type()
+    }
+}
+
+impl Ty<'_> {
+    pub(super) fn invalid_description(&self) -> bool {
+        self.invalid_underlying() || self.invalid_type()
+    }
+}
+
 impl Context<'_> {
     pub(in super::super) fn builtin_argument_error(&self, x: &Expr) -> Option<String> {
         self.standalone_operand(x, "value").err()
@@ -67,6 +88,10 @@ impl Context<'_> {
                 }));
             }
         }
+        // go/types checks all ordinary operands before checking arity.
+        if actual.iter().any(Actual::invalid_identifier) {
+            return false;
+        }
         let found = if special { args.len() } else { actual.len() };
         let expected = match name {
             "print" | "println" | "recover" => 0,
@@ -103,14 +128,7 @@ impl Context<'_> {
                     format!("unsafe.{name} requires go1.{version} or later"),
                 );
             }
-            match result {
-                Err((pos, msg)) => {
-                    self.error(pos, msg);
-                    return false;
-                }
-                Ok(errors) => self.report(errors),
-            }
-            return name != "Sizeof" || self.check_layout(call);
+            return self.report_builtin(result) && (name != "Sizeof" || self.check_layout(call));
         }
         if super::numeric_builtin(name) {
             let result = site.numeric_call(name, &actual);
@@ -142,7 +160,8 @@ impl Context<'_> {
                 self.error(fun.pos(), "clear requires go1.21 or later");
             }
             let (pos, msg) = match site.statement(name, &actual) {
-                Err(err) => err,
+                Err(Some(err)) => err,
+                Err(None) => return false,
                 Ok(errors) => {
                     self.report(errors);
                     if usage == "statement" {
@@ -159,10 +178,10 @@ impl Context<'_> {
         }
         let dst = &actual[0];
         if matches!(name, "len" | "cap") {
-            if dst.ty.invalid_underlying() {
-                return false;
-            }
             if !dst.ty.has_length(name) {
+                if dst.ty.invalid_description() {
+                    return false;
+                }
                 let operand = dst.operand(&site);
                 self.error(
                     dst.x.pos(),
@@ -172,15 +191,20 @@ impl Context<'_> {
             }
             return true;
         }
-        match site.slice_call(name, &actual, spread) {
-            Ok(diagnostics) => {
-                for (pos, msg) in diagnostics {
-                    self.error(pos, msg);
-                }
+        let result = site.slice_call(name, &actual, spread);
+        self.report_builtin(result)
+    }
+
+    fn report_builtin(&mut self, result: BuiltinResult<Vec<Diagnostic>>) -> bool {
+        match result {
+            Ok(errors) => {
+                self.report(errors);
                 true
             }
-            Err((pos, msg)) => {
-                self.error(pos, msg);
+            Err(error) => {
+                if let Some((pos, msg)) = error {
+                    self.error(pos, msg);
+                }
                 false
             }
         }
@@ -194,16 +218,16 @@ impl<'a> Ty<'a> {
 
     // Package initializers require a value. Diagnose invalid operands
     // before reporting that a valid statement produces no value.
-    fn statement(&self, name: &str, args: &[Actual<'a>]) -> Result<Vec<Diagnostic>, Diagnostic> {
+    fn statement(&self, name: &str, args: &[Actual<'a>]) -> BuiltinResult<Vec<Diagnostic>> {
         let mut errors = Vec::new();
         if matches!(name, "panic" | "print" | "println") {
             for arg in args {
                 if arg.untyped == Some("nil") {
                     if name != "panic" {
-                        return Err((
+                        return Err(Some((
                             arg.x.pos(),
                             format!("use of untyped nil in argument to built-in {name}"),
-                        ));
+                        )));
                     }
                 } else {
                     errors.extend(assign::check_value(self, arg, &arg.ty, || match name {
@@ -247,10 +271,16 @@ impl<'a> Ty<'a> {
                 ("delete", _) => format!("invalid argument: {} is not a map", arg.operand(self)),
                 _ => unreachable!("statement builtin"),
             };
-            return Err((arg.x.pos(), error));
+            return Err((!arg.ty.invalid_description()).then_some((arg.x.pos(), error)));
         }
         if let Some(key) = map_key {
-            return assign::check_value(self, &args[1], &key, || "argument to delete".into());
+            let value = &args[1];
+            if value.ty.invalid_description() && assign::failure(&value.ty, &key).is_some() {
+                return Err(None);
+            }
+            return Ok(assign::check_value(self, value, &key, || {
+                "argument to delete".into()
+            })?);
         }
         Ok(errors)
     }
@@ -272,7 +302,7 @@ impl<'a> Ty<'a> {
         name: &str,
         args: &[Actual<'a>],
         spread: bool,
-    ) -> Result<Vec<Diagnostic>, Diagnostic> {
+    ) -> BuiltinResult<Vec<Diagnostic>> {
         let dst = &args[0];
         let elem = dst.slice_element(self, name)?;
         // Go checks the byte/string form on the expanded tuple before
@@ -293,9 +323,15 @@ impl<'a> Ty<'a> {
                 if elem.key() == other.key() {
                     return Ok(Vec::new());
                 }
+                if other.invalid_type() {
+                    return Err(None);
+                }
                 other.text()
             };
-            return Err((
+            if dst.ty.invalid_description() || src.ty.invalid_description() || elem.invalid_type() {
+                return Err(None);
+            }
+            return Err(Some((
                 dst.x.pos(),
                 format!(
                     "invalid copy: arguments {} and {} have different element types {} and {other}",
@@ -303,7 +339,7 @@ impl<'a> Ty<'a> {
                     src.operand(self),
                     elem.text()
                 ),
-            ));
+            )));
         }
         if spread {
             if let Err(e) = arity::check(self, &[dst.ty.clone(), elem.clone().variadic()], args) {
@@ -331,9 +367,12 @@ impl<'a> Actual<'a> {
         !spread || has_string
     }
 
-    fn slice_element(&self, site: &Ty<'_>, name: &str) -> Result<Ty<'a>, Diagnostic> {
+    fn slice_element(&self, site: &Ty<'_>, name: &str) -> BuiltinResult<Ty<'a>> {
         let mut element: Option<Ty<'a>> = None;
-        let error = |msg: String| (self.x.pos(), format!("invalid {name}: {msg}"));
+        let error = |msg: String| {
+            (!self.ty.invalid_description())
+                .then(|| (self.x.pos(), format!("invalid {name}: {msg}")))
+        };
         for u in self.ty.underlying_types() {
             let Expr::ArrayType { len: None, elt, .. } = u.x else {
                 let have = if self.untyped == Some("nil") {

@@ -59,6 +59,9 @@ impl Context<'_> {
         if let Err((pos, msg)) = arg.instantiate_without_target(self.file) {
             return self.error(pos, msg);
         }
+        if arg.ty.invalid_description() {
+            return;
+        }
         match self.ty(size).runtime_bound(&arg, "index") {
             Err((pos, msg)) => return self.error(pos, msg),
             Ok(errors) => self.report(errors),

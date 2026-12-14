@@ -16,6 +16,9 @@ impl Context<'_> {
             self.error(pos, msg);
             return false;
         }
+        if value.invalid_identifier() {
+            return false;
+        }
         if value.untyped == Some("nil") {
             self.error(arg.pos(), "use of untyped nil in argument to new");
             return false;

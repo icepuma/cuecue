@@ -142,6 +142,7 @@ impl Ty<'_> {
         match name {
             "min" | "max" => self.extrema(name, args),
             "complex" => self.complex(x, &args[1]),
+            _ if x.ty.invalid_type() => Err(Vec::new()),
             _ if x.untyped == Some("nil") => Err(vec![(
                 x.x.pos(),
                 "cannot convert nil to type complex128".into(),
@@ -168,6 +169,13 @@ impl Ty<'_> {
     }
 
     fn complex(&self, x: &Actual<'_>, y: &Actual<'_>) -> NumericResult {
+        if x.ty.invalid_type()
+            || y.ty.invalid_type()
+            || x.untyped.is_some() && y.ty.invalid_underlying()
+            || y.untyped.is_some() && x.ty.invalid_underlying()
+        {
+            return Err(Vec::new());
+        }
         let mut errors = Vec::new();
         let mut a = x.type_name();
         let mut b = y.type_name();
@@ -273,6 +281,9 @@ impl Ty<'_> {
         let mut kinds = Vec::new();
         let mut constant = true;
         for (i, arg) in args.iter().enumerate() {
+            if arg.ty.invalid_description() {
+                return Err(errors);
+            }
             let Some(class) = arg.ty.ordered() else {
                 let desc = arg.operand(self);
                 errors.push((

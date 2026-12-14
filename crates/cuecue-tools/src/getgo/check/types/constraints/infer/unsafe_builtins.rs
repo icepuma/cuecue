@@ -57,16 +57,19 @@ impl<'a> Ty<'a> {
         &self,
         name: &str,
         args: &[Actual<'_>],
-    ) -> Result<Vec<Diagnostic>, Diagnostic> {
+    ) -> super::builtin::BuiltinResult<Vec<Diagnostic>> {
         let arg = &args[0];
         let context = || format!("argument to unsafe.{name}");
         let ty = |kind| self.at(basic(kind).expect("predeclared type"));
         match name {
             "Sizeof" | "Alignof" => {
                 if arg.untyped == Some("nil") {
-                    return Err((arg.x.pos(), format!("use of untyped nil in {}", context())));
+                    return Err(Some((
+                        arg.x.pos(),
+                        format!("use of untyped nil in {}", context()),
+                    )));
                 }
-                return assign::check_value(self, arg, &arg.ty, context);
+                return Ok(assign::check_value(self, arg, &arg.ty, context)?);
             }
             "Slice" | "SliceData" => {
                 let u = arg.ty.common_under(|_| Ok(())).ok();
@@ -77,23 +80,29 @@ impl<'a> Ty<'a> {
                     _ => Some("slice"),
                 };
                 if let Some(kind) = expected {
-                    return Err((
-                        arg.x.pos(),
-                        format!("invalid argument: {} is not a {kind}", arg.operand(self)),
-                    ));
+                    return Err((!arg.ty.invalid_description()).then(|| {
+                        (
+                            arg.x.pos(),
+                            format!("invalid argument: {} is not a {kind}", arg.operand(self)),
+                        )
+                    }));
                 }
             }
+            _ if arg.ty.invalid_description() => return Err(None),
             "Add" => {
                 assign::check_value(self, arg, &ty("unsafe.Pointer"), context)?;
             }
             "String" => {
                 assign::check_value(self, arg, &ty("byte").pointer(), context)?;
             }
-            "StringData" => return assign::check_value(self, arg, &ty("string"), context),
+            "StringData" => return Ok(assign::check_value(self, arg, &ty("string"), context)?),
             _ => unreachable!("unknown unsafe built-in"),
         }
         if let Some(length) = args.get(1) {
-            return self.unsafe_length(length, name == "Add");
+            if length.ty.invalid_description() {
+                return Err(None);
+            }
+            return Ok(self.unsafe_length(length, name == "Add")?);
         }
         Ok(Vec::new())
     }
