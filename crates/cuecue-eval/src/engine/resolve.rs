@@ -822,7 +822,16 @@ impl Engine {
             }
         };
         let k = self.kind_of(&Value::Vertex(p));
-        if !k.overlaps(Kind::STRUCT) && !k.is_bottom() {
+        // A conflict can erase the struct kind. Go's Vertex.Accept
+        // still checks its declarations, but rejects scalar bottoms.
+        let struct_error = k.is_bottom()
+            && self
+                .store
+                .v(p)
+                .extra
+                .as_ref()
+                .is_some_and(|e| !e.structs.is_empty());
+        if !k.overlaps(Kind::STRUCT) && !struct_error {
             return false;
         }
         // Go's Vertex.Accept tests whether a lookup might succeed. Any

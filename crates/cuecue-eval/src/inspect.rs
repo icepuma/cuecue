@@ -619,7 +619,12 @@ impl Runtime {
         };
         self.eng.finalize(v);
         let w = self.eng.store.deref(v);
-        self.eng.accepts_feature(w, feature)
+        // Value.Allows checks an effective struct ellipsis before Vertex.Accept
+        // checks the label kind. An ellipsis in a separate conjunct cannot
+        // override a closed group, and this exception does not recurse into
+        // disjunction alternatives.
+        (self.eng.explicitly_open(w) && self.eng.is_open_struct(w))
+            || self.eng.accepts_feature(w, feature)
     }
 
     /// The constraints that match every string, or top for a bare ellipsis.

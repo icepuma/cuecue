@@ -69,6 +69,20 @@ fn allows() -> Result<(), cuecue::Error> {
         ("x: 1", Hidden("_x", "_"), true),
         ("x: 1", Pattern, true),
         ("x: [0]", Index(u32::MAX), false),
+        ("x: {a:1}", Index(0), false),
+        ("x: {a:1,...}", Index(0), true),
+        ("x: {...}", AnyIndex, true),
+        ("x: y\ny: {a:1,...}", AnyIndex, true),
+        ("x: close({a:1,...})", AnyIndex, true),
+        ("x: #D\n#D: {a:1,...}", Index(4), true),
+        ("x: close({a:1}) & {...}", AnyIndex, false),
+        ("x: #D & {...}\n#D: {[string]:int}", AnyIndex, false),
+        ("x: {a:1,...} | {b:2}", AnyIndex, false),
+        ("x: [...int]", AnyString, false),
+        ("x: 1 & 2", Field("b"), false),
+        ("x: _|_", AnyString, false),
+        ("x: {a:1} & 2", AnyString, true),
+        ("x: close({a:1,a:2})", AnyString, false),
     ] {
         let mut ctx = Context::new();
         let root = ctx.compile_str("in.cue", source)?;
