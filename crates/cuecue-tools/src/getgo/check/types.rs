@@ -1236,7 +1236,9 @@ impl<'a> Checker<'a, '_> {
                             *ellipsis,
                             format!("invalid operation: invalid use of ... with built-in {name}"),
                         );
-                        // go/types checks names and types even after an invalid spread.
+                        // The call has no result type, but go/types still
+                        // checks the names and types of the operands.
+                        self.checks.invalid.insert(std::ptr::from_ref(expr));
                         for arg in args {
                             self.use_operand(arg);
                         }

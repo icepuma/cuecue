@@ -1,4 +1,17 @@
 &[
+    // A spread is legal only for append. The call cannot supply a type
+    // to enclosing expressions or inferred variables after that error.
+    ("var S []int;var V=len(S...);var W=cap(V)", false),
+    ("var S []int;var V=cap(S...);var W=len(V)", false),
+    ("var S []int;var V=copy(S,S...);var W=len(V)", false),
+    ("var S []int;var V=make([]int,S...);var W=cap(len(V))", false),
+    ("var S []int;var V=len(S...)+true", false),
+    ("var S []int;var V=len(S...)[0]", false),
+    ("import \"unsafe\";var S []byte;var V=unsafe.Sizeof(S...);var W=cap(V)", false),
+    ("var V=len(missing...);var W=cap(V)", false),
+    ("var V=len(int...);var W=cap(V)", false),
+    ("var S []int;var V int=len(S...);var W=cap(V)", false),
+    ("var S []int;var V=append(S,S...);var W=cap(V)", true),
     // A failed operand can invalidate inferred names. Declared types and
     // calls with usable results must still be checked at later uses.
     ("var A int;var V=len(A);var W=cap(V)", false),
