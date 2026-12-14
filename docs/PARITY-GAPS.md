@@ -7,40 +7,64 @@ calculate a percentage of the language.
 
 ## Current results
 
-The local build matched **1,492 of 1,520 unique inputs**. The 28 open
-comparisons fall into three groups. The [replay script](../scripts/parity_gaps.py)
+The local build matched **1,501 of 1,520 unique inputs**. The 19 open
+comparisons fall into two groups. The [replay script](../scripts/parity_gaps.py)
 prints each failing input and both results. It exits with an error if
 any comparison fails.
 
 | ID | Open | Failure |
 |---|---:|---|
-| F7 | 9 | Cycle diagnostics depend on declaration and operand order. |
 | D2 | 2 | Invalid format verbs omit the fields of the runtime. |
 | G4b, G4c | 17 | Go crashes when it tries to emit a complex constant. |
 
-The full Rust suite, fuzz tests and reference failures have separate
-counts. See the work queue for the checks that remain outside this run.
+The previous run matched 1,492 inputs. The fix in `be5f93ec` closed nine
+differences with the same set of inputs.
+
+The separate fuzz comparison matched **3,149 of 3,156 inputs**. All
+seven remaining comparisons stopped at a time or memory limit. No
+completed comparison differed. Keep these cases open for the final run.
+
+| Input | Result under the resource limits | Previous separate check |
+|---|---|---|
+| `30b7db`, `de48ae`, `ee7603` | Go exceeded the memory limit on all three issue 4603 inputs. | No reference result. |
+| `bba30f` | Go timed out on 4540 large. | Go also exceeded 30 seconds. |
+| `502640` | Go timed out on 4540 medium. | Both produced 12,895 identical bytes. |
+| `6dcddc` | Both exceeded the memory limit on 4512 large. | Both produced 263,192,986 identical bytes. |
+| `ce7a5f` | Both exceeded the memory limit on 4531 large. | Both exceeded 1,400,000 KiB. |
+
+The full Rust suite and reference failures have separate counts.
+See the work queue for the remaining checks.
 
 ## Work queue
 
-The original 14 language failures are closed. The clean run at `53d7937c`
+The original 14 language failures are closed. At `67c33468`, formatting,
+Clippy and documentation passed. The full run stopped after 579 of
+1,190 tests passed. No failure was recorded before the interruption.
+The remaining 611 tests and the doctests are unverified on this revision.
+
+The earlier clean run at `53d7937c`
 passed 1,183 of 1,185 tests with zero skips. Both failures came from
 `cue/functions/tighten`. The table separates fixes that need verification
 from known differences. R1 overlaps F1i. R3 overlaps G4b and G4c.
 
 | Priority | ID | Remaining work | Completion check |
 |---|---|---|---|
-| 1 | V2 | The local fix for `cue/functions/tighten` matched all 465 diagnostic lines. Both corpus tests failed at `53d7937c`. | Compare all export formats and diagnostic locations with Go. |
-| 1 | F1j | The local build restored line 36 for `d691310`. | Repeat all 3,156 comparisons and check for new differences. |
-| 1 | F7 | Nine order variants produce extra or different errors. | Compare all 14 orders, including the repeated read in F6. |
-| 1 | F8 | The local fix restores the conflict order for `4854897`. | Check both orders of `#X & Y` and the original input. |
-| 2 | F5, F6 | All six cycle graphs and five expressions match locally. | Repeat the comparisons and CLI tests on the final revision. |
-| 2 | G4a–c | Of 674 extra comparisons, 657 matched. Go panicked on 17 complex constants. | Retain all 17 under R3. Check all results on the final revision. |
-| 2 | D2 | Check two invalid format directives. | Check the runtime index, loaded instances, injections, version and eight debug flags. Check vertex and builtin fields separately. |
-| 3 | F1i | Complete five resource checks, including issue 4531 large. | Record the result and resource limits for each input. |
-| 3 | F1 | Resolve two export test failures and repeat all four fuzz tests. | Record run times, counts and any new failures. |
+| 1 | G4b, G4c | Go panicked on 13 integer conversions and four calls to `complex`. | Retain all 17 under R3. Check all results on the final revision. |
+| 1 | D2 | Include runtime fields in both invalid format diagnostics. | Check the runtime index, loaded instances, injections, version and eight debug flags. Check vertex and builtin fields separately. |
+| 2 | F1i | Complete five resource checks, including issue 4531 large. | Record the result and resource limits for each input. |
+| 2 | F1 | Resolve two export test failures and repeat all four fuzz tests. | Record run times, counts and any new failures. |
 | 3 | R1–R5 | Obtain reference results for all five groups of timeouts and crashes. | Keep unverified inputs open. Record each reference result separately. |
-| 4 | V1 | Verify the final revision. | Publish a clean report with zero failures and zero skipped tests. |
+| 3 | V1 | Verify the final revision. | Publish a clean report with zero failures and zero skipped tests. |
+
+### Fixes pending final verification
+
+| ID | Last result |
+|---|---|
+| V2 | Both corpus tests passed after the fix in `0a8618f8`. All 1,041 JSON, YAML and preview YAML cases and all 533 messages matched. |
+| F1j | The evaluator again reports line 36 for `d691310`. |
+| F5, F6 | All nine cycle graphs and five expressions matched. |
+| F7 | All 14 operand and declaration orders matched. This includes one case in F6. All 188 related checks also passed. |
+| F8 | Both reduced examples and the full `4854897` input matched. |
 
 ## Replay results
 
@@ -70,7 +94,7 @@ checks cover known cases only.
 | F4 | 297/384 | 384/384 | Compare alternatives in fields, nested structs, lists and scalar bounds. |
 | F5 | 3/9 | 9/9 | Vary the length of a cycle and the chain that ends in an empty struct. |
 | F6 | 0/5 | 5/5 | Check conjunctions in guards and selectors that depend on their own value. |
-| F7 | — | 4/13 | Change declaration and operand order for two selectors and a sum. |
+| F7 | 4/13 | 13/13 | Change declaration and operand order for two selectors and a sum. |
 | F8 | — | 2/2 | Apply a type constraint before resuming cyclic references. |
 | D2 | 0/2 | 0/2 | Compare the fields of the node and runtime for an invalid format verb. |
 | D1 | 114/180 | 180/180 | Compare the node types and which arguments share addresses in each process. |
@@ -109,8 +133,8 @@ commit and result here. Keep the inputs after the fix.
 |---|---|---|
 | G1, G2, G3 and G5 | All 874 focused comparisons matched at `ab346a7d`. They include invalid pointers and deferred map key errors. | All 93 added declarations in [assignments.rs](../crates/cuecue-cli/tests/getgo/assignments.rs) passed in the clean run at `79cf0f39`. All 8,317 declarations matched. |
 | G4 | The [feature list](FEATURES.md#go-package-extraction) identifies named types and struct layout as incomplete. | Check named assignments, constant conversions, builtin calls and `unsafe.Sizeof` on each supported target. Record failures by rule and rerun `get_go_target_layout` and all 379 packages. |
-| D2 | Two invalid format cases differed in 2,324 checks. With `a: error("%f \(int)")` or `a: error("%f \(>=2)")`, Go expands the referenced type and runtime. The local fix expands the type. The runtime still shows only its address. | Compare field names, types and values separately from process addresses. Retain all raw differences. |
-| F1 | At `53d7937c`, 3,148 of 3,156 inputs matched. See F1i and F1j for the eight exceptions. | Run all four fuzz targets in [fuzz](../fuzz) and repeat the Go comparison. Record duration, inputs, crashes and failures. Keep a reproducer for each new failure. |
+| D2 | Two invalid format cases differed in 2,324 checks. With `a: error("%f \(int)")` or `a: error("%f \(>=2)")`, Go expands the referenced type and runtime. The fix in `67c33468` expands the type. The runtime still shows only its address. | Compare field names, types and values separately from process addresses. Retain all raw differences. |
+| F1 | The latest comparison matched 3,149 of 3,156 inputs. See F1i for the seven resource limits. | Run all four fuzz targets in [fuzz](../fuzz) and repeat the Go comparison. Record duration, inputs, crashes and failures. Keep a reproducer for each new failure. |
 | V1 | The [last full report](PARITY.md) records the verified commit. | Run formatting, Clippy, documentation, all workspace tests, all 521 scripts and doctests on the final revision. Require zero skips. Regenerate the report and push the verified changes. |
 
 ## G4. Go type checks still due
@@ -169,11 +193,12 @@ below distinguish results from the original run and the repeat.
 
 The next run again matched 3,148 of 3,156. F1j and issue 4512 passed.
 The remaining eight were F8, F1k and six resource limits in F1i.
-The local fix for F8 still needs a full repeat.
+The next repeat with F8 fixed matched 3,149 inputs. Only the seven
+resource limits listed above remain.
 
 The [pattern tests](../crates/cuecue-cli/tests/export_diagnostics.rs)
 now pass for `x: {[y]:1}` followed by `y:x`. Both tools export two
-empty objects. The latest focused run passed 39 cycle tests, 16 diagnostic tests,
+empty objects. The latest focused run passed 39 cycle tests, 17 diagnostic tests,
 34 message tests and 111 evaluator tests.
 
 ### Additional cases in the replay script
@@ -192,10 +217,9 @@ empty objects. The latest focused run passed 39 cycle tests, 16 diagnostic tests
 - [x] F6. Check the two `(b.n&1) == _|_` guards and the three selectors
   involving `X` and `#Y`. All five now agree on error order, locations and paths.
 
-- [ ] F7. For `#Y:X+X`, declaring the sum before `X:#Y.a` fails.
-  For both `#Y:X+Z` and `#Y:Z+X`, test all six declaration orders
-  with `X:#Y.a` and `Z:#Y.b`. Four orders fail for each sum.
-  The two passing orders declare the left operand first.
+- [x] F7. Test both orders for `#Y:X+X` and `X:#Y.a`. For both
+  `#Y:X+Z` and `#Y:Z+X`, test all six declaration orders with
+  `X:#Y.a` and `Z:#Y.b`. All nine former differences now match.
 - [x] F8. For `#X:int` and `Y:{x:#X & Y}`, report the integer type
   before the struct. Check the reverse order too. Input `4854897`
   failed after the first cycle fix. The local build matches again.
@@ -205,7 +229,9 @@ empty objects. The latest focused run passed 39 cycle tests, 16 diagnostic tests
 The export test first exhausted the second evaluation budget on
 `2854-laughs.large`. Both CLIs produced the same 2,374,891 bytes on
 both exports. The next run reached the 1 GiB limit on `4512-fanin.large`.
-Verify both inputs and repeat the complete export test.
+A local change to the second evaluation let `2854-laughs.large` pass.
+With the same change, `4512-fanin.large` exceeded the 40-second limit.
+The change is uncommitted. Both cases still need verification.
 
 ## A2. Public API feature combinations
 
