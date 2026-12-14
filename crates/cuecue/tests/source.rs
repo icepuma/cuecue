@@ -207,3 +207,50 @@ fn operands_with_a_shared_start_keep_their_own_expression() -> Result<(), Error>
     }
     Ok(())
 }
+
+#[test]
+fn value_positions_prefer_the_source_then_the_last_expression() -> Result<(), Error> {
+    use cuecue::flow::TaskError;
+    for (input, expected) in [
+        ("x: 1", "1:1"),
+        ("x: int\nx: 1", "2:4"),
+        ("x:1\nx:int", "1:3"),
+        ("x:1\nx:1", "1:3"),
+        ("x:1\nx:2", "2:3"),
+        ("x: 1+2\nx:int", "1:4"),
+        ("x:int\nx:y\ny:3", "3:3"),
+        ("x:>0\nx:<2", "2:3"),
+        ("x:{a:1}\nx:{b:2}", "2:3"),
+        ("x:[1]\nx:[int]", "2:3"),
+        ("x:string\nx:string", "1:3"),
+        ("x:y\ny:42", "1:1"),
+    ] {
+        let mut ctx = Context::new();
+        let root = ctx.compile_str("pos.cue", input)?;
+        let x = ctx.lookup(root, "x").expect("x");
+        let err = TaskError::at(ctx.pos(x), "position");
+        let locations = &ctx.task_error(&err).diagnostics[0].positions;
+        assert_eq!(locations, &[format!("./pos.cue:{expected}")], "{input}");
+    }
+    Ok(())
+}
+
+#[test]
+fn value_filename_distinguishes_a_reference_from_its_target() -> Result<(), Error> {
+    let mut ctx = Context::new();
+    let mut fs = cuecue::MemFs::new();
+    fs.insert("a.cue", "package app\nx: y\nmerged: int");
+    fs.insert("b.cue", "package app\ny: 42\nmerged: 1");
+    let root = ctx.load(&fs, "", &[".".into()])?[0];
+    for (path, file) in [("x", "a.cue"), ("y", "b.cue"), ("merged", "b.cue")] {
+        let value = ctx.lookup(root, path).expect(path);
+        assert!(
+            ctx.value_file(value).is_some_and(|s| s.ends_with(file)),
+            "{path}"
+        );
+    }
+    let print = ctx.builtin("tool/cli", "Print").expect("tool builtin");
+    let id = ctx.lookup_field(print, "$id").expect("task identifier");
+    assert_eq!(ctx.value_file(id).as_deref(), Some("tool/cli"));
+    Ok(())
+}

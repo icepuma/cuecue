@@ -232,14 +232,34 @@ impl Context {
         self.rt.path_string(&self.path_labels(v))
     }
 
-    /// Where `v` is written (Go's `Value.Pos`): the label of the field that declares it, or
-    /// the value itself.
+    /// Go's `Value.Pos`: the source node's position, or the last leaf
+    /// expression with a position if no single source supplied the value.
     pub fn pos(&mut self, v: Value) -> Option<Position> {
+        use cuecue_eval::ValueSource;
         let id = v.vertex(self.id);
-        self.rt
-            .label_position(id)
-            .or_else(|| self.rt.position(id))
-            .map(Position)
+        let src = match self.rt.value_source(id) {
+            Some(ValueSource::Syntax(src)) => src,
+            Some(ValueSource::Expression(file, expr)) => {
+                let Some((_, _, ast)) = self.syntax_file(file) else {
+                    return self.rt.position(id).map(Position);
+                };
+                return Some(Position(Pos {
+                    file,
+                    offset: ast[expr].span.start,
+                }));
+            }
+            Some(ValueSource::BuiltinRange(_)) => return None,
+            None => self
+                .rt
+                .leaf_conjuncts(id)
+                .into_iter()
+                .rev()
+                .find_map(|c| c.expr)?,
+        };
+        Some(Position(Pos {
+            file: src.file,
+            offset: src.offset,
+        }))
     }
 
     /// The position of the value `v` evaluated to (Go's `adt.Pos` of the evaluated value):
@@ -454,13 +474,7 @@ impl Context {
 
     /// The file the value of `v` is written in (Go's `Value.Pos().Filename()`).
     pub fn value_file(&mut self, v: Value) -> Option<String> {
-        let id = v.vertex(self.id);
-        let p = self
-            .rt
-            .value_positions(id)
-            .first()
-            .copied()
-            .or_else(|| self.rt.position(id))?;
+        let Position(p) = self.pos(v)?;
         self.position_files(&[p]).pop()
     }
 
