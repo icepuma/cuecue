@@ -522,7 +522,8 @@ impl<'a> Writer<'a> {
                         if let Some(Expr::BasicLit(lit)) = values.get(j)
                             && value != lit.value
                             && (matches!(lit.kind, Token::String | Token::Char)
-                                || lit.kind == Token::Float && !value.contains('/'))
+                                || matches!(lit.kind, Token::Int | Token::Float)
+                                    && !value.contains('/'))
                         {
                             self.literal_spellings.insert(def(&n.name), lit);
                         }
@@ -590,7 +591,7 @@ impl<'a> Writer<'a> {
                     s.file.text(x)
                 )
             })?;
-        let mut value = match v {
+        let value = match v {
             Constant::Bool(b) => return Ok((b.to_string(), typ)),
             Constant::Str(b) => {
                 let value = std::str::from_utf8(&b)
@@ -622,18 +623,6 @@ impl<'a> Writer<'a> {
                 ));
             }
         };
-        if let Expr::BasicLit(lit) = x
-            && lit.kind == Token::Int
-            && !value.contains('/')
-        {
-            if lit.value.starts_with('0')
-                && lit.value.as_bytes().get(1).is_some_and(u8::is_ascii_digit)
-            {
-                value = format!("0o{}", &lit.value[1..]);
-            } else {
-                value.clone_from(&lit.value);
-            }
-        }
         Ok((value, typ))
     }
 

@@ -1,4 +1,11 @@
 &[
+    ("const (A float32=16_777_217; B; C float64=0x1fffffffffffffff; D; E=0x11; F)", true),
+    ("const (A,B=0b101,077; C,D; E,F; G,H=0o12,0Xaa; I,J)", true),
+    ("const (A,B=0xFF,iota; C,D; E,F)", true),
+    ("type T float32; const (A T=16777217; B; C; D T=16777219; E)", true),
+    ("const (A=0B011; B; C=0O77; D; E=0_177; F)", true),
+    ("type T uint16; const (A T=0O_177; B; C T=0B_101; D; E T=0_100; F)", true),
+    ("const (A,B,C,D=077,00,01_77,0xF; E,F,G,H)", true),
     ("var V=min()", false),
     ("var V=max()", false),
     ("var V=min(1,2)", true),

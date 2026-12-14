@@ -375,7 +375,7 @@ impl<'a> Writer<'a> {
                     .join("\n")
             })?;
         // Like get_go.reportDecl, parse the exact numeric value first.
-        // Go literal spelling can include an exponent that CUE cannot parse.
+        // Go spellings such as 0B101, 0_177 or a hex exponent can fail CUE parsing.
         let Node::File { decls } = file.tree.node(file.root) else {
             unreachable!()
         };
@@ -413,8 +413,15 @@ impl<'a> Writer<'a> {
             if let Some(name) = crate::astutil::ident_name(&file.tree, label)
                 && let Some(lit) = self.literal_spellings.remove(name)
             {
-                if lit.kind == token::Token::Float {
-                    let text = file.tree.intern(&lit.value);
+                if matches!(lit.kind, token::Token::Int | token::Token::Float) {
+                    // get_go rewrites legacy octal only when a digit follows the zero.
+                    let text = if lit.kind == token::Token::Int
+                        && matches!(lit.value.as_bytes(), [b'0', b'0'..=b'9', ..])
+                    {
+                        file.tree.intern(&format!("0o{}", &lit.value[1..]))
+                    } else {
+                        file.tree.intern(&lit.value)
+                    };
                     if let Node::BasicLit { value, .. } = file.tree.node_mut(value) {
                         *value = text;
                     }
