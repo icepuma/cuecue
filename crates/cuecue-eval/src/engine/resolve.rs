@@ -712,7 +712,12 @@ impl Engine {
             return Err(e.clone());
         }
         // Go's `unblockTasks`: an arc no waiting task declares is absent.
-        let expanding = px.status == Status::Expanding && !deferred && !self.absent_now(p, label);
+        // A pattern filter can read its owner after its field set is
+        // fixed. A missing field then has no producer left to wait for.
+        let expanding = px.status == Status::Expanding
+            && !px.fields_known
+            && !deferred
+            && !self.absent_now(p, label);
         let scalar = px.scalar.clone();
         match arc {
             Some(a) => {

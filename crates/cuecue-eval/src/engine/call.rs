@@ -10,7 +10,7 @@ use crate::engine::funcsig::func_param_name;
 use crate::error::{Bottom, ErrCode};
 use crate::ir::{ExprId, Ir, Pos};
 use crate::kind::Kind;
-use crate::store::{CallPart, CloseCtx, ConjExpr, Conjunct, EnvId, VertexId};
+use crate::store::{CallPart, CloseCtx, ConjExpr, Conjunct, Disjunct, EnvId, VertexId};
 use crate::value::{FuncType, Validator, Value};
 
 impl Engine {
@@ -46,8 +46,11 @@ impl Engine {
         args: &[ExprId],
         env: EnvId,
         src: Pos,
-        (called, source): (&mut Option<CallOrigin>, &mut Option<VertexId>),
+        (called, source, recorded): (&mut Option<CallOrigin>, &mut Option<VertexId>, &mut bool),
     ) -> Value {
+        // Errors resolving the callee and checking arguments enter c.errs.
+        // The implementation itself returns a result to evalStateCI.
+        *recorded = true;
         let fv = self.eval_expr(func, env);
         let (partial, labels) = match self.prog.ir(call) {
             Ir::Call {
@@ -175,6 +178,7 @@ impl Engine {
             && matches!(self.prog.ir(*arg), Ir::Interpolation { .. })
             && self.registry.lookup("", "error") == Some(f)
         {
+            *recorded = false;
             return self.interpolate(*arg, env, Some(src));
         }
         let mut origins = vec![ArgumentOrigin::default(); args.len()];
@@ -195,6 +199,22 @@ impl Engine {
         for (i, &arg) in args.iter().enumerate() {
             let mut inner = None;
             let mut value = self.eval_argument(arg, env, mode, &mut inner, &mut origins[i].source);
+            // NonConcrete arguments use evalState. A failed inline
+            // composite remains a vertex until Builtin.call reads it.
+            // A resolver failure is already an error of the argument.
+            if let Value::Bottom(b) = &value
+                && b.code == ErrCode::Incomplete
+                && matches!(mode, ReadMode::Value | ReadMode::Schema)
+                && self.registry.lookup("", "error") != Some(f)
+                && self.closing_call(call).is_none()
+                && matches!(
+                    self.prog.ir(arg),
+                    Ir::List { .. } | Ir::Struct(_) | Ir::Unify(..)
+                )
+                && let Some(w) = origins[i].source
+            {
+                value = Value::Vertex(w);
+            }
             // Go's value unwraps the operand before calling the builtin.
             // A singleton or can return an element with no base value yet.
             // Raw schema reads keep this vertex intact.
@@ -283,7 +303,14 @@ impl Engine {
         if let Some(err) = missing {
             return Value::Bottom(err);
         }
-        self.call_func_as((f, &types), vals, origins, None, (args, env), src)
+        self.call_func_as(
+            (f, &types),
+            vals,
+            origins,
+            None,
+            (args, env),
+            (src, recorded),
+        )
     }
 
     /// Unary plus and close preserve the operand's source. A
@@ -467,6 +494,46 @@ impl Engine {
         Value::Vertex(self.store.deref(w))
     }
 
+    /// Go's rawCall collects evaluation failures before completing the
+    /// signature. A non-concrete builtin can accept a disjunction as is.
+    fn argument_failure(
+        &mut self,
+        func: &Func,
+        v: &Value,
+        form: ArgumentForm,
+        pos: Pos,
+    ) -> Option<Arc<Bottom>> {
+        match v {
+            Value::Bottom(b) => {
+                // A composite result must report a placeholder as a cycle.
+                if b.is_placeholder() && matches!(func.result, Kind::STRUCT | Kind::LIST) {
+                    return Some((**b).clone().arc());
+                }
+                Some(b.clone())
+            }
+            Value::Vertex(w) if !func.raw => {
+                let x = self.store.v(self.store.deref(*w));
+                if !x.is_disjunction
+                    || x.err.is_some()
+                    || (form == ArgumentForm::Value
+                        && Disjunct::unique_default(x.disjuncts()).is_some())
+                {
+                    return None;
+                }
+                // Go's getDefault reports the error at the call site.
+                let s = self.fmt_argument(v, form);
+                let k = self.argument_kind(v, form);
+                Some(
+                    Bottom::incomplete(format!("unresolved disjunction {s} (type {})", k.name()))
+                        .at(pos)
+                        .primary_if_placed()
+                        .arc(),
+                )
+            }
+            _ => None,
+        }
+    }
+
     /// Calls builtin `f` with arguments `vals`, whose values come from `origins` (Go's
     /// `Pos(arg)`), or makes a validator of it when one argument is missing. `pos` is the
     /// call's position and `exprs` its argument expressions in `env`, if called from CUE.
@@ -477,11 +544,22 @@ impl Engine {
         origins: Vec<ArgumentOrigin>,
         validation: Option<(CloseCtx, &mut Vec<Arc<Bottom>>)>,
         (exprs, env): (&[ExprId], EnvId),
-        pos: Pos,
+        (pos, recorded): (Pos, &mut bool),
     ) -> Value {
         let Some(func) = self.registry.func(f).cloned() else {
             return Value::bottom(Bottom::eval("unknown builtin"));
         };
+        // The raw error builtin checks arity before reading its argument.
+        if validation.is_none()
+            && self.registry.lookup("", "error") != Some(f)
+            && let Some(err) = vals
+                .iter()
+                .zip(&origins)
+                .filter_map(|(v, origin)| self.argument_failure(&func, v, origin.form, pos))
+                .reduce(crate::error::combine)
+        {
+            return Value::Bottom(err);
+        }
         let want = func.params.len();
         // Trailing parameter defaults.
         let nd = func.defaults.len().min(want);
@@ -504,11 +582,6 @@ impl Engine {
             }
         }
         if partial {
-            for v in &vals {
-                if let Value::Bottom(_) = v {
-                    return v.clone();
-                }
-            }
             // NonConcrete arguments are evaluated with evalState. A
             // reference contributes its vertex even for a scalar schema.
             if func.raw {
@@ -539,7 +612,7 @@ impl Engine {
             // Go's `checkArgs`: `addErrf(0, p, ...)` at the call.
             let b = Bottom::eval(format!(
                 "{which} arguments in call to {} (have {}, want {want})",
-                func.name,
+                self.fmt_value(&Value::Func(f, None)),
                 vals.len()
             ));
             return Value::bottom(b.at(pos).primary_if_placed());
@@ -551,6 +624,25 @@ impl Engine {
         // A validator is checked without a call (`validateWithBuiltin`): no call position.
         let call_pos = validation.is_none().then_some(pos);
         for (i, v) in vals.into_iter().enumerate() {
+            // Builtin.call returns a vertex's bottom before checking its
+            // kind. finishCall then wraps that error at this call site.
+            if func.raw
+                && validation.is_none()
+                && let Value::Vertex(w) = v
+                && let node = self.store.v(self.store.deref(w))
+                && node.in_temp
+                && let Some(b) = &node.err
+                && b.code == ErrCode::Incomplete
+            {
+                *recorded = false;
+                return Value::bottom(Self::call_error(
+                    &func.name,
+                    crate::builtin::CallError::from_bottom(b),
+                    pos,
+                    false,
+                    self.validator_src,
+                ));
+            }
             // or keeps a non-concrete list, but still checks the list parameter.
             if func.raw && self.registry.lookup("", "or") != Some(f) {
                 // evalStateCI propagates a failed argument before the builtin runs.
@@ -607,6 +699,7 @@ impl Engine {
             exprs: exprs.to_vec(),
             env,
         };
+        *recorded = false;
         let result = func.imp.call(&mut call);
         self.builtin_source = outer;
         if let Err(stop) = self.check_host_limits() {
@@ -665,28 +758,11 @@ impl Engine {
         } else {
             self.concrete(v)
         };
-        if let Value::Bottom(b) = &c {
-            // Go preserves the placeholder for scalar results. A builtin
-            // returning a struct or list must report the dependency cycle.
-            if b.is_placeholder() && matches!(func.result, Kind::STRUCT | Kind::LIST) {
-                return Err((Value::bottom((**b).clone()), false));
-            }
-            return Err((c, false));
+        // A vertex or default can reveal an error when made concrete.
+        if let Some(b) = self.argument_failure(func, &c, form, call_pos.unwrap_or(Pos::NONE)) {
+            return Err((Value::Bottom(b), false));
         }
         let k = self.argument_kind(&c, form);
-        if !func.raw
-            && let Value::Vertex(w) = c
-            && self.store.v(self.store.deref(w)).is_disjunction
-        {
-            let s = self.fmt_argument(&c, form);
-            // Go's `getDefault`: `addErrf(IncompleteError, c.pos(), ...)`, at the call.
-            let mut b =
-                Bottom::incomplete(format!("unresolved disjunction {s} (type {})", k.name()));
-            if let Some(p) = call_pos {
-                b = b.at(p).primary();
-            }
-            return Err((Value::bottom(b), false));
-        }
         // Go requests fieldSetKnown for concrete builtin arguments.
         if let Value::Vertex(w) = c
             && let Some((_, at, ..)) = self.running_comp
@@ -859,7 +935,7 @@ impl Engine {
             vd.schemas
                 .as_ref()
                 .map_or((&[][..], EnvId(0)), |(xs, env)| (xs.as_slice(), *env)),
-            Pos::NONE,
+            (Pos::NONE, &mut false),
         ) {
             Value::Bool(true) => Ok(()),
             Value::Bool(false) => Err(Bottom::eval(format!(

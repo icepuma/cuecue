@@ -845,3 +845,13 @@ fn export_reports_file_experiments_labels_tags_and_imports() -> io::Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn embedded_scalars_conflict_in_declaration_order() -> io::Result<()> {
+    for field in ["y:1", r#"("y"):1"#, "y?:1", "y!:1", "#Y:1"] {
+        for body in [format!("3,{field}"), format!("{field},3")] {
+            compare(&format!("x: {{{body}}}\n"), &["export", "-"])?;
+        }
+    }
+    Ok(())
+}

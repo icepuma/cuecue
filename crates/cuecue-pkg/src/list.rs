@@ -308,7 +308,13 @@ fn range(c: &mut Call<'_>) -> R {
         }
         out.push(Val::num(std::mem::replace(&mut cur, next)));
     }
-    Ok(c.make_list(out))
+    // Range returns the original start followed by the results of
+    // adt.NumAdd, which have no source of their own.
+    let mut pos = c.arg_pos(0);
+    Ok(c.make_list_with_positions(
+        out.into_iter()
+            .map(|value| (value, std::mem::replace(&mut pos, cuecue_eval::Pos::NONE))),
+    ))
 }
 
 /// A comparator `{x: _, y: _, less: bool}` applied to pairs of elements.

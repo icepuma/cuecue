@@ -22,7 +22,7 @@ pub fn package() -> Package {
             Ok(Val::bool(true))
         })
         .func("FormatDuration", &[i], s, |c| {
-            Ok(Val::string(t::format_duration(c.int(0)?)))
+            Ok(Val::string(t::format_duration(int64(c, 0)?)))
         })
         .func("ParseDuration", &[s], i, |c| {
             Ok(Val::int(t::parse_duration(&c.string(0)?).map_err(std)?))

@@ -252,8 +252,8 @@ pub(crate) struct ListRest {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(crate) enum PatternFilter {
-    Field(ExprId),
+pub(crate) enum PatternFilter<T = ExprId> {
+    Field(T),
     List(u32),
 }
 

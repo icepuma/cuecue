@@ -6,7 +6,7 @@ use std::sync::Arc;
 use crate::builtin::{ArgumentForm, FuncId};
 use crate::engine::Engine;
 use crate::error::{Bottom, Message, MessageArg, MessageNode};
-use crate::ir::{ArcType, ExprId, Ir, UnOp};
+use crate::ir::{ArcType, ExprId, Ir, Pos, UnOp};
 use crate::kind::{DefaultMode, Kind};
 use crate::label::Label;
 use crate::store::{CloseCtx, ConjExpr, Conjunct, Disjunct, EnvId, Status, VertexId};
@@ -196,11 +196,11 @@ impl Engine {
         callee: &mut Option<CallOrigin>,
         source: &mut Option<VertexId>,
     ) -> Value {
-        crate::engine::grow_stack(|| self.eval_traced(arg, env, mode, callee, source))
+        crate::engine::grow_stack(|| self.eval_traced(arg, env, mode, callee, source, &mut false))
     }
 
     pub(super) fn eval_expr_inner(&mut self, e: ExprId, env: EnvId, mode: ReadMode) -> Value {
-        self.eval_traced(e, env, mode, &mut None, &mut None)
+        self.eval_traced(e, env, mode, &mut None, &mut None, &mut false)
     }
 
     // A diagnostic needs to know which builtin produced the value, including
@@ -214,6 +214,7 @@ impl Engine {
         mode: ReadMode,
         callee: &mut Option<CallOrigin>,
         source: &mut Option<VertexId>,
+        recorded: &mut bool,
     ) -> Value {
         if let Err(b) = self.step() {
             return Value::Bottom(b);
@@ -337,6 +338,11 @@ impl Engine {
                         {
                             reader.operand_waits.push((self.store.deref(w), pos, mode));
                         }
+                        // An alias can reach a live schema only after
+                        // read_operand has started the alias's resolver.
+                        if mode == ReadMode::Schema {
+                            return Value::Vertex(w);
+                        }
                         let mut cycle = Bottom::new(
                             crate::error::ErrCode::Cycle,
                             format!("cycle with field: {}", self.fmt_expr(e)),
@@ -367,6 +373,7 @@ impl Engine {
                 },
                 Ok(None) => Value::Top,
                 Err(mut b) => {
+                    *recorded = true;
                     // forSource adds the resolver's bottom a second time.
                     // CombineErrors keeps its diagnostics but drops Node.
                     if mode == ReadMode::ForSource && b.deferred.is_some() {
@@ -384,6 +391,7 @@ impl Engine {
                     UnOp::Not => "!",
                 };
                 if let Some(b) = self.concrete_impossible(tok, x) {
+                    *recorded = true;
                     return b;
                 }
                 // Unary plus returns its operand, including the selected
@@ -393,6 +401,7 @@ impl Engine {
                 } else {
                     self.eval_scalar(x, env)
                 };
+                *recorded = matches!(xv, Value::Bottom(_));
                 self.unary(op, &xv, x, e)
             }
             Ir::Bound { op, x } => {
@@ -405,7 +414,7 @@ impl Engine {
             }
             Ir::Call { func, args, .. } => {
                 let (func, args) = (*func, args.clone());
-                self.call(e, func, &args, env, pos, (callee, source))
+                self.call(e, func, &args, env, pos, (callee, source, recorded))
             }
             Ir::Func(_) => self.func_value(e, env),
             Ir::Slice { x, lo, hi } => {
@@ -1402,8 +1411,11 @@ impl Engine {
             return Value::Bottom(b);
         }
         if is_list {
-            let elems = arcs.into_iter().map(|(_, a)| self.data_all(a)).collect();
-            return self.make_list(elems, open);
+            let elems: Vec<_> = arcs
+                .into_iter()
+                .map(|(_, a)| (self.data_all(a), Pos::NONE))
+                .collect();
+            return self.make_list(elems.into_iter(), open);
         }
         let elems: Vec<(Label, Value)> = arcs
             .into_iter()
@@ -1418,7 +1430,7 @@ impl Engine {
         }
         for (l, e) in elems {
             let a = self.store.push_arc(x, l);
-            if let Err(b) = self.fill_value(a, e) {
+            if let Err(b) = self.fill_value(a, e, Pos::NONE) {
                 return Value::Bottom(b);
             }
         }
@@ -1427,7 +1439,11 @@ impl Engine {
     }
 
     /// Builds a finished list value.
-    pub(crate) fn make_list(&mut self, elems: Vec<Value>, open: bool) -> Value {
+    pub(crate) fn make_list(
+        &mut self,
+        elems: impl ExactSizeIterator<Item = (Value, Pos)>,
+        open: bool,
+    ) -> Value {
         if let Err(b) = self.check_list_size(elems.len()) {
             return Value::Bottom(b);
         }
@@ -1443,11 +1459,11 @@ impl Engine {
             x.kind = Kind::LIST;
             x.arc_type = ArcType::Member;
         }
-        for (i, e) in elems.into_iter().enumerate() {
+        for (i, (e, pos)) in elems.enumerate() {
             let a = self
                 .store
                 .push_arc(v, Label::index(u32::try_from(i).unwrap_or(u32::MAX)));
-            if let Err(b) = self.fill_value(a, e) {
+            if let Err(b) = self.fill_value(a, e, pos) {
                 return Value::Bottom(b);
             }
         }
@@ -1475,7 +1491,7 @@ impl Engine {
                     self.store.push_arc(v, l)
                 }
             };
-            if let Err(b) = self.fill_value(a, e) {
+            if let Err(b) = self.fill_value(a, e, self.builtin_source) {
                 return Value::Bottom(b);
             }
         }
@@ -1483,14 +1499,21 @@ impl Engine {
         Value::Vertex(v)
     }
 
-    fn fill_value(&mut self, a: VertexId, e: Value) -> Result<(), Arc<Bottom>> {
+    fn fill_value(&mut self, a: VertexId, e: Value, pos: Pos) -> Result<(), Arc<Bottom>> {
         self.check_host_limits()?;
         self.check_scalar_size(&e)?;
         let env = self.root_env();
         let x = self.store.vm(a);
         x.arc_type = ArcType::Member;
+        // convert.fromGoValue gives newly converted scalar leaves the
+        // call source. Existing CUE vertices keep their own conjuncts.
+        let pos = if matches!(e, Value::Vertex(_)) {
+            Pos::NONE
+        } else {
+            pos
+        };
         x.conjuncts.push(Conjunct {
-            expr: ConjExpr::value(e),
+            expr: ConjExpr::Value(e, pos),
             env,
             close: CloseCtx::default(),
         });
@@ -1626,7 +1649,7 @@ impl Engine {
                     UnOp::Pos => "+",
                     UnOp::Not => "!",
                 };
-                let k = self.kind_of(&c);
+                let k = self.argument_kind(&c, ArgumentForm::Value);
                 let want = if op == UnOp::Not {
                     Kind::BOOL
                 } else {
@@ -2068,6 +2091,7 @@ impl Engine {
                 Ir::List { .. } | Ir::Struct(_) => error_site.is_some(),
                 _ => false,
             };
+            let mut recorded = false;
             let (v, inline) = if inline {
                 match self.temp_inline(x, env, self.prog.pos(x)) {
                     // NewPosf collects both the value source and the inline
@@ -2076,13 +2100,16 @@ impl Engine {
                     Ok(t) => (self.value_of(t), Some(t)),
                     Err(b) => (b, None),
                 }
-            } else if error_site.is_some() {
+            } else {
+                let mode = if error_site.is_some() {
+                    ReadMode::ErrorArgument
+                } else {
+                    ReadMode::Scalar
+                };
                 let v = crate::engine::grow_stack(|| {
-                    self.eval_traced(x, env, ReadMode::ErrorArgument, &mut callee, &mut source)
+                    self.eval_traced(x, env, mode, &mut callee, &mut source, &mut recorded)
                 });
                 (v, None)
-            } else {
-                (self.eval_scalar(x, env), None)
             };
             if error_site.is_some() {
                 // errorBuiltin uses EvaluateKeepState, not the default that
@@ -2149,7 +2176,10 @@ impl Engine {
                     }
                 }
             };
+            // evalStateCI restores the saved errors after errors recorded
+            // while evaluating the part, then appends any returned bottom.
             err = Some(match err {
+                Some(a) if recorded => crate::error::combine(b, a),
                 Some(a) => crate::error::combine(a, b),
                 None => b,
             });

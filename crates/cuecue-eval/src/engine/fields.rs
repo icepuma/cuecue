@@ -3,9 +3,11 @@
 use crate::engine::Engine;
 use crate::engine::unify::{CompOutput, NodeCtx, Pending};
 use crate::error::Bottom;
-use crate::ir::{ArcType, BoundOp, Decl, ExprId, Ir, Pos, StructId};
+use crate::ir::{ArcType, Decl, ExprId, Ir, Pos, StructId};
 use crate::label::Label;
-use crate::store::{CloseCtx, ConjExpr, Conjunct, EnvId, GroupId, Pattern, Status, VertexId};
+use crate::store::{
+    CloseCtx, ConjExpr, Conjunct, EnvId, GroupId, Pattern, PatternFilter, Status, VertexId,
+};
 use crate::value::Value;
 
 /// The first read that fixed the set of fields (Go's frozenBy).
@@ -342,24 +344,15 @@ impl Engine {
         let v = ctx.v;
         let lit = self.prog.strukt(sid);
         let has_embed = lit.has_embed();
-        // Go's `markStructLit`: a regular field, not an optional or required one.
-        let has_field = lit.decls.iter().any(|d| match d {
-            Decl::Field { label, arc, .. } => label.is_regular() && *arc == ArcType::Member,
-            Decl::Dynamic { arc, .. } => *arc == ArcType::Member,
-            // A pattern constrains whatever the embeddings are: `{[...], [int]: int}` is a list.
-            _ => false,
-        });
         let closed_lit = lit.closed;
         let legacy_lang = lit.legacy_embed;
         let legacy = legacy_lang && has_embed;
         let n = lit.decls.len();
-        // A literal of only embeddings and comprehensions is what they yield
-        // (`x: {if c {=~"^10"}}` is a string constraint); see `run_comprehension`.
-        if !has_embed || has_field {
-            // After a field-set read a late literal can narrow the type
-            // but cannot replace the existing base with a struct marker.
-            if ctx.base_known {
-                self.meet_kind_only(
+        // A preceding embedding can set the kind before the first field.
+        // Match Go's scheduleStruct order when reporting a conflict.
+        let mark_literal = |engine: &mut Self, base_known: bool| {
+            if base_known {
+                engine.meet_kind_only(
                     v,
                     crate::kind::Kind::STRUCT,
                     Some(lit_expr),
@@ -367,9 +360,9 @@ impl Engine {
                     close.def.id,
                 );
             } else {
-                self.mark_struct(v, pos, Some(lit_expr), close.def.id);
+                engine.mark_struct(v, pos, Some(lit_expr), close.def.id);
             }
-        }
+        };
         let env2 = self.new_env(Some(env), v);
         // Go's `CloseInfo.FromDef`: added through a definition, whose group closes recursively
         // (`close()` closes once and is not one).
@@ -433,6 +426,9 @@ impl Engine {
                 Decl::Field {
                     label, arc, value, ..
                 } => {
+                    if label.is_regular() && arc == ArcType::Member {
+                        mark_literal(self, ctx.base_known);
+                    }
                     let mut cc = self.child_ctx(close, label, v.0);
                     if arc == ArcType::Optional {
                         cc.set_optional();
@@ -451,13 +447,18 @@ impl Engine {
                     );
                 }
                 // Go's `scheduleStruct`: a dynamic field is a task (`handleDynamic`).
-                Decl::Dynamic { .. } => ctx.queue_task(crate::engine::sched::Task::Dynamic {
-                    sid,
-                    idx,
-                    env: env2,
-                    close,
-                    chain: self.copying.clone(),
-                }),
+                Decl::Dynamic { arc, .. } => {
+                    if arc == ArcType::Member {
+                        mark_literal(self, ctx.base_known);
+                    }
+                    ctx.queue_task(crate::engine::sched::Task::Dynamic {
+                        sid,
+                        idx,
+                        env: env2,
+                        close,
+                        chain: self.copying.clone(),
+                    });
+                }
                 Decl::Pattern { filter, value } => {
                     let mut pc = close;
                     pc.set_optional();
@@ -498,6 +499,9 @@ impl Engine {
                     ctx.comps.push_back((task, output));
                 }
             }
+        }
+        if !has_embed {
+            mark_literal(self, ctx.base_known);
         }
         self.note_let_arcs(env2, sid, n, close.via);
         // Declarations in the same outer scope contribute evidence even
@@ -782,30 +786,48 @@ impl Engine {
         });
     }
 
+    /// As in Go's processPatternConstraint, keep all alternatives and
+    /// retain a reference to a still-expanding schema.
+    fn eval_pattern_filter(&mut self, filter: PatternFilter, env: EnvId) -> PatternFilter<Value> {
+        match filter {
+            PatternFilter::List(start) => PatternFilter::List(start),
+            PatternFilter::Field(e) => PatternFilter::Field(self.eval_with_source(
+                e,
+                env,
+                super::expr::ReadMode::Schema,
+                &mut None,
+            )),
+        }
+    }
+
     /// Match explicit fields and list tails in their shared registration order.
     /// A concrete selector binds the dynamic label. `AnyIndex` uses Go's
     /// reserved `MaxIndex` when testing bounds but does not bind an alias.
     fn pattern_conjunct(
         &mut self,
         label: Label,
-        filter: crate::store::PatternFilter,
+        filter: &PatternFilter<Value>,
         value: Option<ExprId>,
         env: EnvId,
         close: CloseCtx,
-    ) -> Option<Conjunct> {
-        use crate::store::PatternFilter;
-        let value = value?;
+    ) -> Result<Option<Conjunct>, Bottom> {
+        let Some(value) = value else {
+            return Ok(None);
+        };
         let any = matches!(label, Label::ANY_INDEX | Label::ANY_STRING);
         let env = match filter {
             PatternFilter::List(start) => {
-                if label != Label::ANY_INDEX && label.as_index()? < start {
-                    return None;
+                if label != Label::ANY_INDEX && label.as_index().is_none_or(|i| i < *start) {
+                    return Ok(None);
                 }
                 env
             }
-            PatternFilter::Field(e) => {
-                if !self.matches_label(e, env, label) {
-                    return None;
+            PatternFilter::Field(filter) => {
+                if !self
+                    .matches_label(filter, label)
+                    .map_err(|b| b.at(self.prog.pos(value)))?
+                {
+                    return Ok(None);
                 }
                 if any {
                     env
@@ -822,11 +844,11 @@ impl Engine {
         } else {
             self.child_ctx(close, label, u32::MAX)
         };
-        Some(Conjunct {
+        Ok(Some(Conjunct {
             expr: self.literal_expr(value),
             env,
             close,
-        })
+        }))
     }
 
     pub(crate) fn matching_constraints(&mut self, v: VertexId, label: Label) -> Vec<Conjunct> {
@@ -837,7 +859,10 @@ impl Engine {
         patterns
             .into_iter()
             .filter_map(|(filter, value, env, close)| {
-                self.pattern_conjunct(label, filter, value, env, close)
+                let filter = self.eval_pattern_filter(filter, env);
+                self.pattern_conjunct(label, &filter, value, env, close)
+                    .ok()
+                    .flatten()
             })
             .collect()
     }
@@ -850,7 +875,18 @@ impl Engine {
             return;
         }
         let patterns: Vec<_> = checks.ordered_patterns().collect();
-        self.check_pattern_filters(v);
+        // Filter evaluation can fail even without a label. A bound, in
+        // contrast, is tested only when matching a concrete label.
+        let patterns: Vec<_> = patterns
+            .into_iter()
+            .map(|(filter, value, env, close)| {
+                let filter = self.eval_pattern_filter(filter, env);
+                if let PatternFilter::Field(Value::Bottom(b)) = &filter {
+                    self.add_err(v, b.clone());
+                }
+                (filter, value, env, close)
+            })
+            .collect();
         let arcs = self.store.v(v).arcs.clone();
         applied.resize(arcs.len(), 0);
         for (a, next) in arcs.into_iter().zip(applied) {
@@ -862,38 +898,15 @@ impl Engine {
                 continue;
             }
             let start = std::mem::replace(next, patterns.len());
-            for &(filter, value, env, close) in patterns.iter().skip(start) {
-                if let Some(c) = self.pattern_conjunct(label, filter, value, env, close) {
-                    let outer = self.notifying.replace((a, v));
-                    self.add_arc_conjunct(a, c);
-                    self.notifying = outer;
-                }
-            }
-        }
-    }
-
-    /// Reports a pattern filter that is not a valid constraint (`[=~"BAD)"]: _`) on `v`,
-    /// whether or not a field matches it.
-    fn check_pattern_filters(&mut self, v: VertexId) {
-        let ps = self.store.v(v).patterns().to_vec();
-        for p in ps {
-            let filter = self.eval_expr(p.filter, p.env);
-            let bounds = match filter {
-                Value::Vertex(w) => {
-                    let w = self.store.deref(w);
-                    let cs = self.store.v(w).constraints().iter();
-                    cs.map(|(c, _)| c.clone()).collect()
-                }
-                other => vec![other],
-            };
-            for b in bounds {
-                if let Value::Bound(BoundOp::Match | BoundOp::NotMatch, re, ..) = &b
-                    && let Value::Str(re) = &**re
-                    && let Err(msg) = super::regexp(re)
-                {
-                    let pos = self.prog.pos(p.value);
-                    self.add_err(v, Bottom::eval(msg).at(pos).arc());
-                    return;
+            for &(ref filter, value, env, close) in patterns.iter().skip(start) {
+                match self.pattern_conjunct(label, filter, value, env, close) {
+                    Ok(Some(c)) => {
+                        let outer = self.notifying.replace((a, v));
+                        self.add_arc_conjunct(a, c);
+                        self.notifying = outer;
+                    }
+                    Ok(None) => {}
+                    Err(b) => self.add_err(v, b.arc()),
                 }
             }
         }
@@ -903,23 +916,23 @@ impl Engine {
         let Some(p) = self.store.v(v).patterns().get(i) else {
             return false;
         };
-        self.matches_label(p.filter, p.env, label)
+        let filter = self.eval_expr(p.filter, p.env);
+        self.matches_label(&filter, label).unwrap_or(false)
     }
 
-    fn matches_label(&mut self, expr: ExprId, env: EnvId, label: Label) -> bool {
+    fn matches_label(&mut self, filter: &Value, label: Label) -> Result<bool, Bottom> {
         let name = match label {
             Label::ANY_STRING => Value::Basic(crate::kind::Kind::STRING),
             Label::ANY_INDEX => Value::int(i64::from(crate::Selector::MAX_INDEX + 1)),
             _ if label.is_regular() => Value::str(&label.name(&self.int)),
             _ => {
                 let Some(i) = label.as_index() else {
-                    return false;
+                    return Ok(false);
                 };
                 Value::int(i64::from(i))
             }
         };
-        let filter = self.eval_expr(expr, env);
-        self.value_admits(&filter, &name)
+        self.value_admits(filter, &name)
     }
 }
 

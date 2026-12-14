@@ -829,39 +829,52 @@ impl Engine {
 
     /// Whether a pattern matches a concrete label or covers every string label.
     /// A bound can test one string, but never covers the wildcard.
-    pub(crate) fn value_admits(&mut self, filter: &Value, val: &Value) -> bool {
-        match filter {
+    pub(super) fn value_admits(&mut self, filter: &Value, val: &Value) -> Result<bool, Bottom> {
+        Ok(match filter {
             Value::Top => true,
             Value::Bottom(_) => false,
             Value::Basic(k) => val.scalar_kind().leq(*k),
-            Value::Bound(..) | Value::Validator(_) => {
+            Value::Bound(op, arg, _) => {
+                !matches!(val, Value::Basic(_))
+                    && self.constraint_kind(filter).overlaps(val.scalar_kind())
+                    && self.bound_holds(*op, val, arg)?
+            }
+            Value::Validator(_) => {
                 !matches!(val, Value::Basic(_))
                     && self.constraint_kind(filter).overlaps(val.scalar_kind())
                     && self.check_constraint(val, filter, Pos::NONE).is_ok()
             }
             Value::Vertex(w) => {
-                let w = *w;
-                self.expand(w);
-                let w = self.store.deref(w);
-                let x = self.store.v(w);
+                self.expand(*w);
+                let x = self.store.v(self.store.deref(*w));
                 if x.is_disjunction {
                     let ds: Vec<Value> = x.disjuncts().iter().map(|d| d.value.clone()).collect();
-                    return ds.iter().any(|d| self.value_admits(d, val));
+                    for d in ds {
+                        if self.value_admits(&d, val)? {
+                            return Ok(true);
+                        }
+                    }
+                    return Ok(false);
                 }
                 if x.err.is_some() || x.is_struct || x.is_list {
-                    return false;
+                    return Ok(false);
                 }
                 if let Some(s) = x.scalar.clone() {
                     return self.value_admits(&s, val);
                 }
                 if !val.scalar_kind().leq(x.kind) {
-                    return false;
+                    return Ok(false);
                 }
-                let cs = x.constraints().to_vec();
-                cs.iter().all(|(c, _)| self.value_admits(c, val))
+                let constraints = x.constraints().to_vec();
+                for (constraint, _) in constraints {
+                    if !self.value_admits(&constraint, val)? {
+                        return Ok(false);
+                    }
+                }
+                true
             }
             concrete => scalar_eq(concrete, val) && concrete.scalar_kind() == val.scalar_kind(),
-        }
+        })
     }
 }
 

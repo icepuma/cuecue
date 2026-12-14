@@ -1072,10 +1072,17 @@ impl Call<'_> {
 
     /// Builds a list value.
     pub fn make_list(&mut self, elems: Vec<Val>) -> Val {
+        let pos = self.pos;
+        self.make_list_with_positions(elems.into_iter().map(|v| (v, pos)))
+    }
+
+    /// Builds a list from values that carry their own source positions.
+    pub fn make_list_with_positions(
+        &mut self,
+        elems: impl ExactSizeIterator<Item = (Val, Pos)>,
+    ) -> Val {
         let open = self.eng.prog.open_lists.contains(&self.pos.file);
-        Val(self
-            .eng
-            .make_list(elems.into_iter().map(|v| v.0).collect(), open))
+        Val(self.eng.make_list(elems.map(|(v, pos)| (v.0, pos)), open))
     }
 
     /// Builds a struct value with regular fields.
@@ -1141,14 +1148,17 @@ impl Call<'_> {
         if k == Kind::LIST
             && let Ok(elems) = self.as_list(v)
         {
-            let elems = elems.iter().map(|e| self.data_all(e).0).collect();
+            let elems: Vec<_> = elems
+                .iter()
+                .map(|e| (self.data_all(e).0, Pos::NONE))
+                .collect();
             let open = if let Value::Vertex(w) = &v.0 {
                 let x = self.eng.store.v(self.eng.store.deref(*w));
                 x.extra.as_ref().is_none_or(|e| e.list_len.is_none())
             } else {
                 false
             };
-            return Val(self.eng.make_list(elems, open));
+            return Val(self.eng.make_list(elems.into_iter(), open));
         }
         // A leaf is copied as data (`w := *v; w.isData = true`): its value alone, with the
         // positions of where it is written, unified in as a value rather than as a vertex.
