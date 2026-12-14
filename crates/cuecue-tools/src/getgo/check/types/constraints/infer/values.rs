@@ -455,21 +455,22 @@ impl<'a> Ty<'a> {
                         for x in args {
                             operands.extend(self.at(x).values(seen)?);
                         }
-                        let best = operands.into_iter().reduce(|a, b| {
-                            if a.untyped.is_some()
-                                && (b.untyped.is_none()
-                                    || b.untyped.and_then(rank) > a.untyped.and_then(rank))
-                            {
-                                b
+                        if operands.is_empty() {
+                            return None;
+                        }
+                        let result = if matches!(name, "min" | "max") {
+                            let index = self.extremum_type(name, &operands);
+                            operands.swap_remove(index)
+                        } else if let Some(typed_arg) =
+                            operands.iter().find(|arg| arg.untyped.is_none())
+                        {
+                            typed(typed_arg.ty.component_type(name, self.x.pos())?)
+                        } else {
+                            literal(if name == "complex" {
+                                "complex"
                             } else {
-                                a
-                            }
-                        })?;
-                        let result = match name {
-                            "min" | "max" => best,
-                            "complex" if best.untyped.is_some() => literal("complex")?,
-                            _ if best.untyped.is_some() => literal("float")?,
-                            _ => typed(best.ty.component_type(name, self.x.pos())?),
+                                "float"
+                            })?
                         };
                         // A variable shift can leave all arguments untyped.
                         // Go gives nonconstant numeric results their default type.

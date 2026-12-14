@@ -288,6 +288,15 @@ impl Ty<'_> {
     // Conversions to nonconstant types also finalize a constant root.
     // Go checks each enclosing pair of parentheses after its operand.
     pub(super) fn finalize_expr_type(&self, x: &Expr, target: &Ty<'_>) -> Vec<Diagnostic> {
+        self.finalize_promoted_type(x, target, None)
+    }
+
+    pub(super) fn finalize_promoted_type(
+        &self,
+        x: &Expr,
+        target: &Ty<'_>,
+        promoted: Option<&'static str>,
+    ) -> Vec<Diagnostic> {
         let mut errors = Vec::new();
         let mut pending = vec![(x, false, false)];
         while let Some((expr, lhs, finalize)) = pending.pop() {
@@ -303,6 +312,10 @@ impl Ty<'_> {
                     ));
                 } else if let Some(mut arg) = self.at(expr).single(&mut BTreeSet::new()) {
                     arg.x = expr;
+                    // matchTypes promotes a constant and all enclosing parentheses.
+                    if promoted.is_some() && std::ptr::eq(expr.unparen(), x.unparen()) {
+                        arg.untyped = promoted;
+                    }
                     if let Some(err) = arg.conversion_error(self, target) {
                         errors.push(err);
                     }

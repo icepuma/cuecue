@@ -14,6 +14,56 @@ enum Ordered {
     Mixed,
 }
 
+// A comparison can change the winning value without changing the type
+// (an untyped operand), or the type without changing the value (promotion).
+// Once a runtime value enters the call, Go stops selecting constants.
+#[derive(Default)]
+struct Extremum {
+    winner: usize,
+    type_index: usize,
+    runtime: bool,
+}
+
+impl Extremum {
+    fn include(&mut self, site: &Ty<'_>, name: &str, args: &[Actual<'_>], i: usize) {
+        let prev = &args[self.type_index];
+        let arg = &args[i];
+        if prev.untyped.is_some()
+            && (arg.untyped.is_none()
+                || arg.untyped.and_then(values::rank) > prev.untyped.and_then(values::rank))
+        {
+            self.type_index = i;
+        }
+        if i == 0 {
+            self.runtime = !matches!(site.e.is_constant(site, None, arg.x), Ok(true));
+            return;
+        }
+        if self.runtime {
+            return;
+        }
+        // As in go/types.matchTypes, round before testing for a strict
+        // improvement. Ties keep the earlier operand's alias.
+        let current = &args[self.type_index];
+        let target = current
+            .untyped
+            .is_none()
+            .then(|| current.ty.underlying().key());
+        match site
+            .e
+            .preferred_constant(site, name, args[self.winner].x, arg.x, target.as_deref())
+        {
+            Some(true) => {
+                self.winner = i;
+                if arg.untyped.is_none() {
+                    self.type_index = i;
+                }
+            }
+            Some(false) => {}
+            None => self.runtime = true,
+        }
+    }
+}
+
 impl Ty<'_> {
     // Apply the component conversion to every term and retain its tilde.
     pub(super) fn component_type(&self, name: &str, pos: super::token::Pos) -> Option<Self> {
@@ -228,8 +278,7 @@ impl Ty<'_> {
                 } else if u.interface() && u.set().methods.is_empty() {
                     // An empty interface uses the operand's default type. Its
                     // representability checks precede the type mismatch.
-                    errors.extend(val.conversion_error(self, &val.ty));
-                    errors.extend(self.update_expr_type(val.x, &val.ty));
+                    errors.extend(self.finalize_expr_type(val.x, &val.ty));
                     *text = val.ty.text();
                 } else {
                     if let Some(err) = val.conversion_error(self, &typed.ty) {
@@ -272,6 +321,14 @@ impl Ty<'_> {
         Ok(errors)
     }
 
+    pub(super) fn extremum_type(&self, name: &str, args: &[Actual<'_>]) -> usize {
+        let mut selection = Extremum::default();
+        for i in 0..args.len() {
+            selection.include(self, name, args, i);
+        }
+        selection.type_index
+    }
+
     fn extrema(&self, name: &str, args: &[Actual<'_>]) -> NumericResult {
         let mut errors = Vec::new();
         let mut current = &args[0];
@@ -279,7 +336,7 @@ impl Ty<'_> {
         // matchTypes promotes only the pair being compared. Each discarded
         // expression retains its last untyped kind until the final conversion.
         let mut kinds = Vec::new();
-        let mut constant = true;
+        let mut selection = Extremum::default();
         for (i, arg) in args.iter().enumerate() {
             if arg.ty.invalid_description() {
                 return Err(errors);
@@ -322,43 +379,34 @@ impl Ty<'_> {
                     untyped: current.untyped,
                     ..args[winner].clone()
                 };
-                if let Some(err) = selected.conversion_error(self, &arg.ty) {
+                if selection.runtime {
+                    errors.extend(self.finalize_promoted_type(
+                        selected.x,
+                        &arg.ty,
+                        selected.untyped,
+                    ));
+                } else if let Some(err) = selected.conversion_error(self, &arg.ty) {
                     errors.push(err);
-                    if constant {
-                        return Err(errors);
-                    }
+                    return Err(errors);
                 }
-                errors.extend(self.update_expr_type(selected.x, &arg.ty));
-                current = arg;
-            } else {
-                if arg.untyped.and_then(values::rank) > current.untyped.and_then(values::rank) {
-                    current = arg;
-                }
+            }
+            selection.include(self, name, args, i);
+            current = &args[selection.type_index];
+            if current.untyped.is_some() {
                 kinds.push(current.untyped);
                 kinds[winner] = current.untyped;
-                // Once the result is a runtime value, go/types keeps its
-                // expression even if a later constant would have won.
-                constant = constant && matches!(self.e.is_constant(self, None, arg.x), Ok(true));
-                if i > 0 && constant && self.e.preferred_constant(self, name, args[winner].x, arg.x)
-                {
-                    winner = i;
-                }
+                winner = selection.winner;
             }
         }
         // A nonconstant untyped result takes its default type before the
         // remaining operands are updated in source order.
-        if current.untyped.is_some() && constant {
+        if current.untyped.is_some() && !selection.runtime {
             return Ok(errors);
         }
         let defaulted = current.untyped.map(|_| winner);
         let rest = (0..kinds.len()).filter(|&i| i != winner);
         for i in defaulted.into_iter().chain(rest) {
-            let arg = Actual {
-                untyped: kinds[i],
-                ..args[i].clone()
-            };
-            errors.extend(arg.conversion_error(self, &current.ty));
-            errors.extend(self.update_expr_type(arg.x, &current.ty));
+            errors.extend(self.finalize_promoted_type(args[i].x, &current.ty, kinds[i]));
         }
         Ok(errors)
     }

@@ -1239,9 +1239,10 @@ impl super::Extractor<'_> {
         name: &str,
         a: &Expr,
         b: &Expr,
-    ) -> bool {
-        let val = |x| self.optional_constant(site, x).map(|(v, _)| v);
-        matches!((val(a), val(b)), (Some(left), Some(right)) if right.preferred_to(&left, name))
+        target: Option<&str>,
+    ) -> Option<bool> {
+        let val = |x| self.optional_constant(site, x)?.0.converted(target);
+        Some(val(b)?.preferred_to(&val(a)?, name))
     }
 
     // A runtime operand has no constant value. A malformed constant
