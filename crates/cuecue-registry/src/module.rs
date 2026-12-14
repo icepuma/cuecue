@@ -3,6 +3,7 @@
 
 use crate::error::{Error, Result};
 use crate::semver;
+use cuecue_syntax::literal::go_quote;
 use cuecue_syntax::module_path;
 pub(crate) use cuecue_syntax::module_path::is_oci_repository;
 pub use cuecue_syntax::module_path::{check_path_without_version, split_path_version};
@@ -11,8 +12,9 @@ use std::fmt;
 
 /// A module path with its major version (`example.com/foo@v1`) and an optional concrete version.
 ///
-/// The version is empty for the main module.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+/// The version is empty for the main module. The default has no path and
+/// represents the invalid zero value of Go's `module.Version`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Version {
     path: String,
     version: String,
@@ -33,11 +35,15 @@ impl Version {
     pub fn parse(s: &str) -> Result<Self> {
         let (base, vers, ok) = split_path_version(s);
         if !ok {
-            return Err(Error::Resolve(format!("invalid module path@version {s:?}")));
+            return Err(Error::Resolve(format!(
+                "invalid module path@version {}",
+                go_quote(s)
+            )));
         }
         if semver::canonical(vers) != vers {
             return Err(Error::Resolve(format!(
-                "module version in {s:?} is not canonical"
+                "module version in {} is not canonical",
+                go_quote(s)
             )));
         }
         Ok(Self::unchecked(
@@ -65,11 +71,31 @@ impl Version {
         &self.version
     }
 
-    /// Orders by path, then semantically by version.
+    /// Whether a module path is present. Parsing alone does not validate its syntax.
+    pub fn is_valid(&self) -> bool {
+        !self.path.is_empty()
+    }
+
+    /// Whether this identifies a specific module version.
+    pub fn is_canonical(&self) -> bool {
+        self.is_valid() && !matches!(self.version.as_str(), "" | "none")
+    }
+
+    /// Whether this denotes the packages under `cue.mod/gen`, `pkg` and `usr`.
+    pub fn is_local(&self) -> bool {
+        self.path == "local"
+    }
+
+    /// Order by path, then semantic version, then the optional file suffix.
     pub fn compare(&self, other: &Self) -> Ordering {
-        self.path
-            .cmp(&other.path)
-            .then_with(|| semver::compare(&self.version, &other.version))
+        self.path.cmp(&other.path).then_with(|| {
+            let (v, file) = self.version.split_once('/').unwrap_or((&self.version, ""));
+            let (w, other_file) = other
+                .version
+                .split_once('/')
+                .unwrap_or((&other.version, ""));
+            semver::compare(v, w).then_with(|| file.cmp(other_file))
+        })
     }
 }
 
@@ -326,6 +352,40 @@ mod tests {
                 Error::ModuleVersion(module_path::VersionError::InvalidVersion { .. })
             ));
         }
+    }
+
+    #[test]
+    fn version_identity_and_order() -> Result<()> {
+        let path = "example.org/lib@v1";
+        let empty = Version::default();
+        assert!(!empty.is_valid());
+        assert!(!empty.is_canonical());
+        let local = Version::new("local", "")?;
+        assert!(local.is_valid() && local.is_local());
+        assert!(!local.is_canonical());
+        assert_eq!(local.base_path(), "local");
+        let main = Version::new(path, "")?;
+        assert!(main.is_valid() && !main.is_local() && !main.is_canonical());
+        let version = Version::parse("example.org/lib@v1.2.0")?;
+        assert!(version.is_canonical());
+        let file = |suffix: &str| Version::unchecked(path.into(), suffix.into());
+        assert!(version.compare(&file("v1.2.0/a")).is_lt());
+        assert!(file("v1.2.0/b").compare(&file("v1.2.0/a")).is_gt());
+        assert!(file("v1.2.0/b").compare(&file("v1.10.0/a")).is_lt());
+        assert!(!file("none").is_canonical());
+        Ok(())
+    }
+
+    #[test]
+    fn parse_errors_quote_control_characters_like_go() {
+        assert_eq!(
+            Version::parse("a\x01").unwrap_err().to_string(),
+            r#"invalid module path@version "a\x01""#
+        );
+        assert_eq!(
+            Version::parse("a@v1\x01").unwrap_err().to_string(),
+            r#"module version in "a@v1\x01" is not canonical"#
+        );
     }
 
     #[test]
