@@ -509,6 +509,9 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       Preserve diagnostic order for shared initializers, inherited constants
       and missing callees. Distinguish shadowed type parameters from builtins.
       Check numeric promotion and conversion errors in min, max and complex.
+- [x] Preserve the pointer type of `new(expr)` after a Go language version
+      error. Check later errors in assignments, constants and binary expressions.
+      All 126 comparisons for Go 1.25 and 1.26 matched Go CUE.
 - [ ] Complete Go type checking and constant evaluation in `get go`, including
       builtin calls and diagnostics for invalid expressions.
 - [x] Compare 57 import commands with Go CUE. Check mode selection,

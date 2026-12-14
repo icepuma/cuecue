@@ -137,8 +137,7 @@ impl Context<'_> {
             return valid;
         }
         if name == "new" {
-            self.new_value(call);
-            return false;
+            return self.new_value(call, &args[0]);
         }
         if name == "recover" {
             return false;
