@@ -196,6 +196,12 @@ impl Transfer<'_> {
     fn pending(&mut self, p: &mut Pending) {
         match p {
             Pending::Conj(c) => self.conjunct(c),
+            Pending::List { literal, prefix } => {
+                self.conjunct(literal);
+                for c in prefix {
+                    self.conjunct(c);
+                }
+            }
             Pending::Operand {
                 target,
                 e,

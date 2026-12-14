@@ -396,6 +396,9 @@ pub(crate) struct Program {
     /// Positions of selectors (`x.sel`), by the selected expression `x` (Go reports errors
     /// there). Kept apart from `label_pos`: an inline struct selected from is not a field.
     pub(crate) sel_pos: crate::hash::FxMap<ExprId, Pos>,
+    /// Canonical CUE for compound selector and index operands. Go formats
+    /// `x.Source()` for invalid operands, before IR rewrites.
+    pub(crate) selector_sources: crate::hash::FxMap<ExprId, Arc<str>>,
     /// Files with `@experiment(shortcircuit)`: there `&&` and `||` skip the right operand
     /// once the left decides; elsewhere both operands are evaluated.
     pub(crate) short_circuit: Vec<u32>,

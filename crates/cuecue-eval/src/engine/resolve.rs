@@ -331,16 +331,6 @@ impl Engine {
         {
             return Err(err.clone());
         }
-        // Go's node calls getDefault on the operand before selecting the
-        // field. An ambiguous operand is reported at the whole expression.
-        if wx.is_disjunction
-            && wx.err.is_none()
-            && Disjunct::unique_default(wx.disjuncts()).is_none()
-        {
-            return Err(self
-                .unresolved_disjunction(&Value::Vertex(wd), self.prog.pos(orig))
-                .arc());
-        }
         // OpContext.node adds the bottom already recorded by unifyNode.
         // CombineErrors of the same bottom retains the diagnostic but drops
         // CloseCheck. The selector itself is not a forbidden field.
@@ -351,11 +341,22 @@ impl Engine {
             std::sync::Arc::make_mut(&mut err).close_check = false;
             return Err(err);
         }
-        if wx.err.is_some()
-            || (wx.status == Status::Expanding && wx.scalar.is_none())
-            || wx.is_disjunction
-            || k.is_bottom()
-        {
+        if wx.err.is_some() || (wx.status == Status::Expanding && wx.scalar.is_none()) {
+            return Ok(());
+        }
+        // Go's node selects the default before checking its kind. Only a
+        // regular selector or an index unwraps the selected scalar.
+        let k = if wx.is_disjunction {
+            let Some(selected) = Disjunct::unique_default(wx.disjuncts()).cloned() else {
+                return Err(self
+                    .unresolved_disjunction(&Value::Vertex(wd), self.prog.pos(orig))
+                    .arc());
+            };
+            self.kind_of(&selected)
+        } else {
+            k
+        };
+        if k.is_bottom() {
             return Ok(());
         }
         // Go's `unifyNode`: a finalized value whose field failed is that error
@@ -383,9 +384,19 @@ impl Engine {
     }
 
     fn invalid_selector_operand(&mut self, x: ExprId, kind: Kind) -> Bottom {
+        let source = if let Some(text) = self.prog.selector_sources.get(&x) {
+            text.to_string()
+        } else if let Some(text) = self.prog.lit_text(x) {
+            text.to_owned()
+        } else if let Some(name) = self.prog.ranges.get(&x)
+            && let Some(text) = crate::compile::builtin_range_source(name, " & ")
+        {
+            text
+        } else {
+            self.fmt_expr(x)
+        };
         Bottom::eval(format!(
-            "invalid operand {} (found {}, want list or struct)",
-            self.fmt_expr(x),
+            "invalid operand {source} (found {}, want list or struct)",
             kind.name()
         ))
         .at(self.prog.pos(x))
@@ -453,9 +464,31 @@ impl Engine {
             self.operand_source = outer;
             return Ok(w);
         }
-        match self.eval_expr(x, env) {
+        let mut source = None;
+        let value = self.eval_with_source(x, env, super::expr::ReadMode::Value, &mut source);
+        if let Value::Bottom(b) = value {
+            return Err(b);
+        }
+        // A predeclared range is a constraint value in Go, even though its
+        // synthetic conjunction is evaluated in a temporary vertex here.
+        if self.prog.ranges.contains_key(&x) {
+            let kind = self.kind_of(&value);
+            return Err(self.invalid_selector_operand(x, kind).arc());
+        }
+        // OpContext.node keeps an inline vertex for hidden fields and
+        // definitions. Only a regular lookup unwraps its scalar.
+        if let Some(w) = source
+            && self
+                .store
+                .v(w)
+                .extra
+                .as_ref()
+                .is_some_and(|n| n.temp_of == Some(x))
+        {
+            return Ok(w);
+        }
+        match value {
             Value::Vertex(w) => Ok(w),
-            Value::Bottom(b) => Err(b),
             other => {
                 let kind = self.kind_of(&other);
                 if kind.overlaps(Kind::STRUCT) {
@@ -686,7 +719,9 @@ impl Engine {
                 Err(self.not_yet(p, label, pos))
             }
             None => {
-                if let Some(s) = scalar {
+                if label.is_data()
+                    && let Some(s) = scalar
+                {
                     let s = self.fmt_value(&s);
                     return Err(Bottom::eval(format!(
                         "invalid selector {}: {s} is not a struct or list",

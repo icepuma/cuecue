@@ -108,7 +108,7 @@ impl Compiler<'_> {
             }
             ExprKind::Paren(x) => return self.expr(x),
             ExprKind::Selector { x, sel, quoted } => {
-                let xe = self.expr(x);
+                let xe = self.selector_operand(x);
                 let sp = self.pos(sel.span);
                 self.prog.sel_pos.insert(xe, sp);
                 let name = self.ast.name(sel.name).to_owned();
@@ -124,7 +124,7 @@ impl Compiler<'_> {
                 Ir::Selector { x: xe, label }
             }
             ExprKind::Index { x, index } => Ir::Index {
-                x: self.expr(x),
+                x: self.selector_operand(x),
                 index: self.expr(index),
             },
             ExprKind::Slice { x, lo, hi } => Ir::Slice {
@@ -183,6 +183,34 @@ impl Compiler<'_> {
             _ => return self.err(pos, "unsupported expression"),
         };
         self.add(ir, pos)
+    }
+
+    fn selector_operand(&mut self, x: AstExpr) -> ExprId {
+        let id = self.expr(x);
+        let source = self.source_expr(x);
+        // Literal spellings and plain references are already in the IR.
+        // Do not store a copy of every prefix of a field path.
+        let compound = match self.ast[source].kind {
+            ExprKind::Selector { x, quoted, .. } => {
+                quoted
+                    || !matches!(
+                        self.ast[x].kind,
+                        ExprKind::Ident(_) | ExprKind::Selector { .. }
+                    )
+            }
+            ExprKind::Binary { .. }
+            | ExprKind::Unary { .. }
+            | ExprKind::Call { .. }
+            | ExprKind::Interpolation { .. }
+            | ExprKind::Slice { .. }
+            | ExprKind::Index { .. } => true,
+            _ => false,
+        };
+        if compound {
+            let text = cuecue_format::format_expr(self.ast, self.src, source);
+            self.prog.selector_sources.insert(id, Arc::from(text));
+        }
+        id
     }
 
     fn list(&mut self, elems: cuecue_syntax::Slice<AstExpr>, pos: Pos, closed: bool) -> ExprId {

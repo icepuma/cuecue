@@ -248,3 +248,23 @@ fn standalone_schema_comments_belong_to_their_build() -> Result<(), Error> {
     assert_eq!(render(&mut worker, local, &old.instances[0]), before);
     Ok(())
 }
+
+#[test]
+fn thawed_selectors_report_the_original_operand_when_a_guard_opens() -> Result<(), Error> {
+    let mut source = Context::new();
+    let schema = source.compile_str("guard.cue", "flag: bool, if flag {out: (1+1).x}")?;
+    let frozen = source.freeze(schema);
+    drop(source);
+
+    let mut target = Context::new();
+    let input = target.compile_str("input.cue", "flag: true")?;
+    let schema = frozen.thaw(&mut target);
+    let result = target.unify(&[schema, input]);
+    let error = target.export_json(result).expect_err("invalid selector");
+    assert_eq!(
+        error.diagnostics[0].msg,
+        "invalid operand 1 + 1 (found int, want list or struct)"
+    );
+    assert_eq!(error.diagnostics[0].positions, ["./guard.cue:1:28"]);
+    Ok(())
+}

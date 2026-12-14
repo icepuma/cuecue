@@ -612,6 +612,32 @@ fn inline_error_arguments_keep_the_type_and_conjunct_positions() {
 }
 
 #[test]
+fn diagnostic_reads_keep_the_original_vertex_and_source() {
+    for (decl, arg, want, pos) in [
+        ("a: len", "a & _", "len", "a & _"),
+        (
+            "_a: {}.n",
+            "close(_a)",
+            "_|_(_a: undefined field: n)",
+            "{}.n",
+        ),
+        ("a: [1]", "close(close(a))", "~(a)", "[1]"),
+        ("a: {}", "close(close(a))", "value at path 'a'", "{}"),
+        ("_a: {if bool {x:1}}", "_a", "{x-:_}", "{if bool"),
+        ("_a: {if bool {x:1}}", "[_a][0]", "{x-:_}", "{if bool"),
+        (
+            "a: {if false {x:1}}",
+            "close(a)",
+            "value at path 'a'",
+            "{if false",
+        ),
+    ] {
+        let src = format!("out: error(\"\\({arg})\")\n{decl}");
+        message(&src, want, Some(pos));
+    }
+}
+
+#[test]
 fn shared_inline_error_arguments_keep_the_reference() {
     for (value, want) in [
         ("{x:1}", "~(i)"),
@@ -740,6 +766,12 @@ a: error("%#[1]v|%#[2]v|%[1]f|%[2]s|%[3]?|\(close(_x))\(close(_x))")"#
 #[test]
 fn incomplete_inline_values_keep_their_evaluated_errors() {
     for (arg, want) in [
+        ("[if bool {1}]", "_|_(incomplete bool: bool)"),
+        ("{if bool {x: 2}}", "_|_(incomplete bool: bool)"),
+        (
+            "[for i in _ {i}]",
+            "_|_(cannot range over _ (incomplete type _))",
+        ),
         ("({a:1}.b)&_", "_|_(undefined field: b)"),
         (
             "([1][int])&_",

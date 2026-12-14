@@ -727,6 +727,7 @@ impl Engine {
     ) -> Bottom {
         let s = self.fmt_value(v);
         let k = self.kind_of(v);
+        let pending = source.filter(|&w| self.store.v(w).has_deferred_tasks());
         let b = if k.overlaps(crate::kind::Kind::BOOL) && !self.is_concrete_deep(v) {
             Bottom::incomplete(format!("incomplete bool: {s}"))
         } else {
@@ -736,7 +737,7 @@ impl Engine {
             // Go's typeError keeps the operand until the diagnostic is
             // printed. Children can finish after the guard has failed.
             if let Value::Vertex(w) = *v
-                && self.store.v(w).status != Status::Final
+                && (self.store.v(w).status != Status::Final || pending.is_some())
                 && (self.store.v(w).is_list || self.store.v(w).is_struct)
             {
                 err.deferred().message = Some(Message {
@@ -747,7 +748,13 @@ impl Engine {
             }
             err
         };
-        let positions = self.operand_positions(raw, cond, source);
+        // A pending literal with no reserved arcs still has the implicit
+        // top value, which has no source. A struct keeps its conjuncts.
+        let positions = match pending {
+            Some(_) if matches!(v, Value::Top) => Vec::new(),
+            Some(w) => self.node_positions(w),
+            None => self.operand_positions(raw, cond, source),
+        };
         b.at_all(&positions).primary_if_placed()
     }
 }

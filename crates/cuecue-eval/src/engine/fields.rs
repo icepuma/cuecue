@@ -1,7 +1,7 @@
 //! Struct fields: struct literals, dynamic fields, pattern constraints and arcs.
 
 use crate::engine::Engine;
-use crate::engine::unify::{CompOutput, NodeCtx, Pending};
+use crate::engine::unify::{NodeCtx, Pending};
 use crate::error::Bottom;
 use crate::ir::{ArcType, BoundOp, Decl, ExprId, Ir, Pos, StructId};
 use crate::label::Label;
@@ -101,14 +101,29 @@ impl Engine {
         for expr in std::iter::once(body).chain(fallback) {
             let Ir::Struct(sid) = *self.prog.ir(expr) else {
                 if v == ctx.v {
-                    ctx.comp_output = CompOutput::Value;
+                    ctx.comp_output.value = true;
+                    // Go ADT values cannot supply fields. Expressions such as
+                    // calls and list literals need both completion conditions.
+                    ctx.comp_output.fields |= !matches!(
+                        self.prog.ir(expr),
+                        Ir::Null
+                            | Ir::Bool(_)
+                            | Ir::Num(_)
+                            | Ir::Str(_)
+                            | Ir::Bytes(_)
+                            | Ir::Top
+                            | Ir::Basic(_)
+                            | Ir::Builtin(_)
+                            | Ir::Bottom(_)
+                            | Ir::Vertex(_)
+                    );
                 }
                 continue;
             };
             for i in 0..self.prog.strukt(sid).decls.len() {
                 let decl = &self.prog.strukt(sid).decls[i];
-                if !matches!(decl, Decl::Comprehension(_)) {
-                    ctx.comp_output = ctx.comp_output.max(CompOutput::Fields);
+                if !matches!(decl, Decl::Comprehension(_) | Decl::Embed(_)) {
+                    ctx.comp_output.fields = true;
                 }
                 match decl {
                     Decl::Field { label, value, .. } => {

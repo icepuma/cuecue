@@ -1083,8 +1083,19 @@ impl Engine {
         } else {
             self.expand_to(w, Some(mode));
         }
-        if mode == ReadMode::ErrorArgument && self.store.v(w).has_deferred_tasks() {
-            return Value::Vertex(w);
+        if matches!(mode, ReadMode::ErrorArgument | ReadMode::Scalar) {
+            let target = self.store.deref(w);
+            if self.store.v(target).has_deferred_tasks() {
+                if mode == ReadMode::ErrorArgument {
+                    return Value::Vertex(target);
+                }
+                // A scalar read can finish before a comprehension fills
+                // the reserved fields. Preserve their live values.
+                if self.store.v(target).scalar.is_none() {
+                    let snapshot = self.message_value(target);
+                    return self.current_value(snapshot);
+                }
+            }
         }
         if mode == ReadMode::DynamicKey {
             let w = self.store.deref(w);
@@ -1843,7 +1854,13 @@ impl Engine {
         }
         let (c, origin) = if let Value::Vertex(w) = v {
             self.expand(w);
-            (self.current_value(self.store.deref(w)), Some(w))
+            // Go's evalStateCI returns a finalized child error instead of
+            // the shared vertex. errorBuiltin then prints the expression.
+            if let Some(b) = self.finalized_fault(w) {
+                (Value::Bottom(b), None)
+            } else {
+                (self.current_value(self.store.deref(w)), Some(w))
+            }
         } else {
             (v, None)
         };
@@ -1852,14 +1869,33 @@ impl Engine {
         }
         match c {
             Value::Bottom(err) => {
-                inputs.push(self.prog.pos(x));
-                // evalStateCI keeps a vertex whose error is incomplete.
-                // A failed expression without a vertex keeps its syntax.
+                // evalStateCI preserves vertices with incomplete errors.
+                // A closed argument retains the source of the wrapped value.
                 if err.is_incomplete()
                     && let Some(w) = origin
+                    && self.closed_literal(x).is_none()
+                    && !(closing
+                        && called
+                            .is_some_and(|call| matches!(self.prog.ir(call.expr), Ir::List { .. })))
                 {
-                    return MessageArg::Vertex(self.message_value(w));
+                    let target = self
+                        .store
+                        .v(w)
+                        .extra
+                        .as_ref()
+                        .and_then(|e| e.wrapped)
+                        .unwrap_or(w);
+                    let target = self.store.deref(target);
+                    inputs.extend(self.node_positions(if closing { target } else { w }));
+                    let mut path = String::new();
+                    if (closing || self.store.v(w).shared)
+                        && self.print_shared_path(&mut path, target, target)
+                    {
+                        return MessageArg::Node(path, MessageNode::Vertex(w));
+                    }
+                    return MessageArg::Vertex(target);
                 }
+                inputs.push(self.prog.pos(x));
                 let kind = error_expr_type(self.prog.ir(x));
                 MessageArg::Node(self.fmt_expr(x), MessageNode::Expression(x, kind))
             }
@@ -1908,7 +1944,7 @@ impl Engine {
             _ => {
                 // Builtins have no source. Closing a non-composite returns
                 // the original node, including its position.
-                if !matches!(c, Value::Func(..)) {
+                if origin.is_some() || !matches!(c, Value::Func(..)) {
                     let arg = called.map_or(x, |origin| origin.expr);
                     if let Some(w) = origin {
                         // NewPosf keeps a reference's conjuncts even when its
@@ -1964,23 +2000,26 @@ impl Engine {
             // is written (Go's `Pos(v)` of the `BasicType` its `kindExpr` gave).
             let mut callee = None;
             let mut source = None;
-            let (v, inline) = match self.prog.ir(x) {
-                Ir::Unify(..) | Ir::Disjunction { .. } | Ir::Open(_) => {
-                    match self.temp_inline(x, env, self.prog.pos(x)) {
-                        // NewPosf collects both the value source and the inline
-                        // conjunct. Keep the vertex until error_argument reads it.
-                        Ok(t) if error_site.is_some() => (Value::Vertex(t), Some(t)),
-                        Ok(t) => (self.value_of(t), Some(t)),
-                        Err(b) => (b, None),
-                    }
+            let inline = match self.prog.ir(x) {
+                Ir::Unify(..) | Ir::Disjunction { .. } | Ir::Open(_) => true,
+                Ir::List { .. } | Ir::Struct(_) => error_site.is_some(),
+                _ => false,
+            };
+            let (v, inline) = if inline {
+                match self.temp_inline(x, env, self.prog.pos(x)) {
+                    // NewPosf collects both the value source and the inline
+                    // conjunct. Keep the vertex until error_argument reads it.
+                    Ok(t) if error_site.is_some() => (Value::Vertex(t), Some(t)),
+                    Ok(t) => (self.value_of(t), Some(t)),
+                    Err(b) => (b, None),
                 }
-                _ if error_site.is_some() => (
-                    crate::engine::grow_stack(|| {
-                        self.eval_traced(x, env, ReadMode::ErrorArgument, &mut callee, &mut source)
-                    }),
-                    None,
-                ),
-                _ => (self.eval_scalar(x, env), None),
+            } else if error_site.is_some() {
+                let v = crate::engine::grow_stack(|| {
+                    self.eval_traced(x, env, ReadMode::ErrorArgument, &mut callee, &mut source)
+                });
+                (v, None)
+            } else {
+                (self.eval_scalar(x, env), None)
             };
             if error_site.is_some() {
                 // errorBuiltin uses EvaluateKeepState, not the default that

@@ -508,7 +508,11 @@ impl Engine {
     /// Makes the vertex being expanded forward to the vertex it shares, if it still does
     /// (Go's `finalizeSharing`); reports whether it did. A vertex with disjunctions takes its
     /// value from its disjuncts, which share on their own (Go's `dropSharing`).
-    pub(crate) fn finish_sharing(&mut self, ctx: &mut NodeCtx) -> bool {
+    pub(super) fn finish_sharing(
+        &mut self,
+        ctx: &mut NodeCtx,
+        mode: Option<super::expr::ReadMode>,
+    ) -> bool {
         let Some(w) = ctx.share else {
             return false;
         };
@@ -572,7 +576,11 @@ impl Engine {
             self.add_err(v, b.arc());
             return true;
         }
-        self.expand(w);
+        // A diagnostic reads the target to the same depth as the alias.
+        self.expand_to(
+            w,
+            mode.filter(|m| *m == super::expr::ReadMode::ErrorArgument),
+        );
         // Keep the link while the ancestor completes its fields. Otherwise
         // break the cycle here before a reader walks back into its own value.
         let t = self.store.deref(v);

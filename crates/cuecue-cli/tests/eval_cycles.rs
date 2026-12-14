@@ -550,3 +550,53 @@ fn slice_diagnostics_keep_conversion_range_and_selector_errors() -> io::Result<(
     }
     Ok(())
 }
+
+#[test]
+fn selectors_report_the_source_operand_and_selected_kind() -> io::Result<()> {
+    for source in [
+        "out: (1+2*3).x",
+        "out: (1+1)[0]",
+        "out: (1&int).x",
+        "out: len([1,2]).x",
+        "out: [1,2][0].x",
+        "out: 0x11.x",
+        "out: (-0xA).x",
+        "out: int8.x",
+        "out: int8.#x",
+        "out: ({x:1}).x.x",
+        "out: (1&int).#x",
+        "out: (1|1)._x",
+        "out: (*1|{}).x",
+        "a: *1 | {}, out: a[0]",
+        "a: *{} | 1, out: a.x",
+        "a: 1 | {}, out: a.x",
+        "a: 1, out: a.#x",
+        "a: *1 | {}, out: a._x",
+        "out: [1,2][:(1+1).x]",
+    ] {
+        compare(source, &["export", "-"])?;
+        compare(source, &["eval", "-i", "-"])?;
+    }
+    Ok(())
+}
+
+#[test]
+fn diagnostic_reads_distinguish_reserved_fields_and_pending_values() -> io::Result<()> {
+    for source in [
+        "out: error(\"\\(a)\")\na: {if bool {x:1}}",
+        "out: error(\"\\(b)\")\na: {if bool {x:1}}\nb: a",
+        "out: [if _a {1}]\n_a: {if true {x:1}}",
+        "out: [if _a {1}]\n_a: {if false {x:1}}",
+        "out: [if _a {1}]\n_a: {if true {(\"x\"):1}}",
+        "out: [for x in _a {x}]\n_a: {if true {1}}",
+        "out: [for x in _a {x}]\n_a: {if true {[1]}}",
+        "out: error(\"\\(close(close(_a)))\")\n_a: {x:1}|{}",
+        "out: error(\"\\(close({if bool {x:1}}))\")",
+        "_a: {x:1,if bool {y:2}}\nout: error(\"\\(close(_a))\")",
+        "_a: [1,if bool {2}]\nout: error(\"\\(_a & _)\")",
+        "_a: {x:1&2}\nout: error(\"\\(_a & _)\")",
+    ] {
+        compare(source, &["export", "-"])?;
+    }
+    Ok(())
+}

@@ -153,6 +153,7 @@ impl Transfer<'_> {
             (&src.ref_names, &mut dst.ref_names),
             (&src.lit_texts, &mut dst.lit_texts),
             (&src.func_srcs, &mut dst.func_srcs),
+            (&src.selector_sources, &mut dst.selector_sources),
         ] {
             if let Some(text) = from.get(&id) {
                 to.insert(mapped, text.clone());

@@ -63,16 +63,27 @@ impl Engine {
                         // Go inserts each element before evaluating the next
                         // comprehension. Keep that prefix on a fatal error.
                         // A suspended literal will retry from the beginning.
-                        if !b.is_incomplete() && !items.is_empty() {
-                            self.store.vm(v).is_list = true;
-                            self.insert_list_items(v, items, close, pos);
-                        }
-                        let p = Pending::Conj(Conjunct {
+                        let literal = Conjunct {
                             expr: ConjExpr::Expr(e),
                             env,
                             close,
-                        });
-                        self.defer(ctx, p, b);
+                        };
+                        if b.is_incomplete() && !items.is_empty() {
+                            self.defer(
+                                ctx,
+                                Pending::List {
+                                    literal,
+                                    prefix: items,
+                                },
+                                b,
+                            );
+                        } else {
+                            if !items.is_empty() {
+                                self.store.vm(v).is_list = true;
+                                self.insert_list_items(v, items, close, pos);
+                            }
+                            self.defer(ctx, Pending::Conj(literal), b);
+                        }
                         return;
                     }
                 },
@@ -116,7 +127,7 @@ impl Engine {
         self.record_list_len(v, n, pos, rest.is_none() && closed, false);
     }
 
-    fn insert_list_items(
+    pub(super) fn insert_list_items(
         &mut self,
         v: VertexId,
         items: Vec<Conjunct>,

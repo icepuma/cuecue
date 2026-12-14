@@ -177,6 +177,7 @@ impl Engine {
                 let field = self.store.v(a);
                 field.label.is_regular() && field.arc_type == ArcType::NotPresent
             });
+        copy.kind = if copy.is_struct { Kind::STRUCT } else { x.kind };
         copy.is_disjunct = x.is_disjunct;
         copy.arcs.clone_from(&x.arcs);
         if !x.let_arcs().is_empty() {
@@ -188,18 +189,45 @@ impl Engine {
     /// Go's Wrap shares its argument. Only named, nonempty shared
     /// values are printed with a tilde.
     pub(super) fn fmt_wrapped(&mut self, w: VertexId, source: VertexId) -> String {
-        let target = self.store.deref(source);
+        // Go's Wrap shares the original vertex through nested close calls.
+        let mut target = self.store.deref(source);
+        while let Some(inner) = self.store.v(target).extra.as_ref().and_then(|e| e.wrapped) {
+            target = self.store.deref(inner);
+        }
         let mut s = String::new();
         if self.store.v(w).is_disjunction {
-            self.write_alternatives(&mut s, w, 0, Some(target));
-        } else if !self.anonymous_target(target) && !self.store.v(target).arcs.is_empty() {
-            s.push_str("~(");
-            self.write_debug_path(&mut s, target);
-            s.push(')');
-        } else {
+            self.write_alternatives(
+                &mut s,
+                w,
+                0,
+                Some((target, target != self.store.deref(source))),
+            );
+        } else if !self.print_shared_path(&mut s, target, target) {
             self.write_wrapped_path(&mut s, target);
         }
         s
+    }
+
+    pub(super) fn print_shared_path(
+        &self,
+        s: &mut String,
+        target: VertexId,
+        value: VertexId,
+    ) -> bool {
+        if self.anonymous_target(target)
+            || !self
+                .store
+                .v(self.store.deref(value))
+                .arcs
+                .iter()
+                .any(|&a| self.store.v(a).arc_type != ArcType::NotPresent)
+        {
+            return false;
+        }
+        s.push_str("~(");
+        self.write_debug_path(s, target);
+        s.push(')');
+        true
     }
 
     fn anonymous_target(&self, target: VertexId) -> bool {
@@ -512,7 +540,7 @@ impl Engine {
         s: &mut String,
         w: VertexId,
         depth: u32,
-        wrapped: Option<VertexId>,
+        wrapped: Option<(VertexId, bool)>,
     ) {
         for (i, d) in self.store.v(w).disjunction_values().iter().enumerate() {
             if i > 0 {
@@ -521,10 +549,14 @@ impl Engine {
             if d.mode == DefaultMode::Is {
                 s.push('*');
             }
-            if let Some(target) = wrapped
+            if let Some((target, shared)) = wrapped
                 && let Value::Vertex(a) = d.value
                 && (self.store.v(a).is_struct || self.store.v(a).is_list)
             {
+                // A second Wrap shares the alternatives of the first.
+                if shared && self.print_shared_path(s, target, a) {
+                    continue;
+                }
                 self.write_wrapped_path(s, target);
             } else if let Value::Vertex(a) = d.value
                 && self.store.v(a).shared

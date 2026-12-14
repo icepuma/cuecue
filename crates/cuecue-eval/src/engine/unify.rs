@@ -29,6 +29,11 @@ pub(crate) struct Disj {
 #[derive(Clone, Debug)]
 pub(crate) enum Pending {
     Conj(Conjunct),
+    /// Retain the prefix until the list retries or its error becomes final.
+    List {
+        literal: Conjunct,
+        prefix: Vec<Conjunct>,
+    },
     /// A concrete operand yielded on a running scheduler.
     Operand {
         target: VertexId,
@@ -56,13 +61,11 @@ pub(crate) struct CycleWait {
     ctx: Box<NodeCtx>,
 }
 
-/// What the queued comprehensions can contribute to the current vertex.
-/// A scalar read may defer fields. A field-set read also needs the fields.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) enum CompOutput {
-    Empty,
-    Fields,
-    Value,
+/// Go's pushDownDeps tracks valueKnown and fieldConjunctsKnown independently.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct CompOutput {
+    pub fields: bool,
+    pub value: bool,
 }
 
 /// Per-expansion state.
@@ -176,7 +179,7 @@ impl NodeCtx {
             v,
             pending: Vec::new(),
             comps: std::collections::VecDeque::new(),
-            comp_output: CompOutput::Empty,
+            comp_output: CompOutput::default(),
             disjunctions: Vec::new(),
             disjunction_source: Pos::NONE,
             alternatives_evaluated: false,
@@ -435,9 +438,7 @@ impl Engine {
                 .extra
                 .as_ref()
                 .and_then(|e| e.scheduled.as_ref())
-                .is_some_and(|(_, ctx)| {
-                    !ctx.comps.is_empty() && ctx.comp_output != CompOutput::Empty
-                })
+                .is_some_and(|(_, ctx)| !ctx.comps.is_empty() && ctx.comp_output.fields)
         {
             self.expand(parent);
         }
@@ -457,6 +458,11 @@ impl Engine {
         let x = self.store.v(v);
         let resume = x.has_deferred_tasks()
             && mode != Some(ReadMode::ForSource)
+            && !(matches!(mode, Some(ReadMode::Scalar | ReadMode::ErrorArgument))
+                && x.extra
+                    .as_ref()
+                    .and_then(|e| e.deferred_tasks.as_ref())
+                    .is_some_and(|ctx| !ctx.comps.is_empty() && !ctx.comp_output.value))
             && !(matches!(mode, Some(ReadMode::Scalar | ReadMode::Concrete))
                 && x.scalar.is_some()
                 && x.err.is_none());
@@ -539,14 +545,13 @@ impl Engine {
         }
         // A diagnostic needs the selected operand, not all of its fields.
         // Leave the reserved arcs live for a later read of this vertex.
-        if mode == Some(ReadMode::ErrorArgument)
+        if matches!(mode, Some(ReadMode::ErrorArgument | ReadMode::Scalar))
             && !ctx.comps.is_empty()
             && ctx.pending.is_empty()
             && ctx.disjunctions.is_empty()
-            && self.internal_read(v)
             && self.store.v(v).err.is_none()
             && self.store.v(v).scalar.is_none()
-            && ctx.comp_output != CompOutput::Value
+            && !ctx.comp_output.value
         {
             self.store.vm(v).extra().deferred_tasks = Some(Box::new(ctx));
             self.leave();
@@ -557,7 +562,7 @@ impl Engine {
             && ctx.disjunctions.is_empty()
             // Go checks structural cycles when processing subfields.
             // A loop only needs the fields that were declared so far.
-            && (ctx.only_cyclic() || !ctx.comps.is_empty() && ctx.comp_output == CompOutput::Empty)
+            && (ctx.only_cyclic() || !ctx.comps.is_empty() && !ctx.comp_output.fields)
         {
             ctx.base_known = true;
             self.store.vm(v).extra().deferred_tasks = Some(Box::new(ctx));
@@ -700,7 +705,7 @@ impl Engine {
                 }
             }
         }
-        if self.finish_sharing(&mut ctx) {
+        if self.finish_sharing(&mut ctx, mode) {
             self.complete_tasks(ctx);
             return;
         }
@@ -1158,6 +1163,12 @@ impl Engine {
                 self.store.vm(ctx.v).extra().failed_cycle = true;
             }
             let comp = matches!(p, Pending::Comp { .. }) && b.is_incomplete();
+            if let Pending::List { literal, prefix } = p {
+                let ConjExpr::Expr(e) = literal.expr else {
+                    unreachable!("list literal")
+                };
+                self.insert_list_items(ctx.v, prefix, literal.close, self.prog.pos(e));
+            }
             let first = self.store.v(ctx.v).err.is_none()
                 || self.store.v(ctx.v).extra.as_ref().is_some_and(|e| {
                     e.blocked_err.is_some()
@@ -1173,7 +1184,7 @@ impl Engine {
     pub(crate) fn run_pending(&mut self, ctx: &mut NodeCtx, p: Pending) {
         match p {
             Pending::Operand { e, env, close, .. } => self.schedule_expr(ctx, e, env, close),
-            Pending::Conj(c) => {
+            Pending::Conj(c) | Pending::List { literal: c, .. } => {
                 ctx.stat.retry = true;
                 self.add_conjunct(ctx, c);
                 ctx.stat.retry = false;
