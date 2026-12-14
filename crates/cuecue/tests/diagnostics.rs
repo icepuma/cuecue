@@ -95,3 +95,31 @@ fn codespan_preserves_unresolved_inputs_and_utf8_boundaries() {
             .all(|l| l.style == LabelStyle::Secondary)
     );
 }
+
+#[test]
+fn import_errors_keep_their_structured_positions() {
+    use cuecue::{ArgOptions, Loader, MemFs};
+
+    let mut fs = MemFs::new();
+    fs.insert(
+        "cue.mod/module.cue",
+        r#"module: "mod.com"
+language: version: "v0.18.0""#,
+    );
+    fs.insert(
+        "root.cue",
+        "package root\n\nimport \"mod.com/x\"\nroot: x.y",
+    );
+    fs.insert("x/y.cue", "package y\ny: 5");
+    let loader = Loader::new(&fs, "");
+    let args = [".".to_owned()];
+    let original = loader.load_args(&args).expect_err("wrong package");
+    let mut ctx = Context::new();
+    let err = ctx
+        .load_instances(&loader, &args, &ArgOptions::default())
+        .expect_err("wrong package");
+    assert_eq!(err.to_string(), original.to_string());
+    let diagnostic = &err.diagnostics[0];
+    assert_eq!(diagnostic.msg, original.message());
+    assert_eq!(diagnostic.primary_position(), Some("./root.cue:3:8"));
+}

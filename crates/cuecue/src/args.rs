@@ -99,9 +99,7 @@ impl Context {
             opts.data.with_context,
             !opts.schema.is_empty(),
         )?;
-        let insts = loader
-            .load_args(args)
-            .map_err(|e| Error::msg(e.to_string()))?;
+        let insts = loader.load_args(args)?;
         self.build_instances(insts, opts)
     }
 

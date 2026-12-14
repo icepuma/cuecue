@@ -142,6 +142,21 @@ impl Error {
     }
 }
 
+impl From<cuecue_load::LoadError> for Error {
+    fn from(err: cuecue_load::LoadError) -> Self {
+        Self {
+            diagnostics: vec![Diagnostic {
+                path: String::new(),
+                msg: err.0,
+                primary: !err.1.is_empty(),
+                positions: err.1.iter().map(ToString::to_string).collect(),
+                incomplete: false,
+                help: None,
+            }],
+        }
+    }
+}
+
 impl fmt::Display for Diagnostic {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if !self.path.is_empty() {
