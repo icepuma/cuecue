@@ -272,6 +272,8 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       on its own and `[2]` in a path.
 - [x] Preserve error paths for explicit errors and nested conflicts.
       Resolve shared values before typed access, including lists without defaults.
+- [x] Keep the original receiver path for field iteration errors. Check
+      aliases, explicit errors, defaults and child paths against Go.
 - [x] Read exact decimal values and byte streams from a host. Apply the
       current limits to cached values and values transferred between contexts.
 - [x] Preserve each source position in grouped loader errors. See
@@ -673,6 +675,17 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 - [x] Keep the first binding for duplicate names in function signatures.
       Identify parameters and named results in type errors. Compare 93 inputs
       with Go CUE, including deferred calls to built-in functions.
+- [x] Report both operand errors in compound assignments. Check the target
+      after the arithmetic operation. Keep the Go diagnostic order for
+      assignments, short declarations, increments and range loops.
+- [x] Reject assignments to local types. Keep unused-variable errors for
+      parenthesized targets. At `f625a4b7`, two existing declarations lost
+      that error. At `e8060a65`, both matched in 180 focused comparisons.
+- [x] Round constant fractions to 512 bits before formatting floating-point
+      diagnostics. Compare 63 conversions, including subnormal values.
+- [x] Compare 324 cases for named types, aliases and channel assignments.
+      Check 276 layout cases for generic structs, embedded fields, method
+      values, zero-size fields and pointer indirection.
 - [ ] Complete Go type checking and constant evaluation in `get go`, including
       builtin calls and diagnostics for invalid expressions.
 - [x] Compare 57 import commands with Go CUE. Check mode selection,
@@ -828,6 +841,10 @@ out on the same four inputs. Rust timed out on `4531.large`. All five count
 as failures. With a separate 25-second limit, both programs returned the
 same exit status, 2,257,823 output bytes and no errors for `4531.large`
 (Rust 11.70 s, Go 3.22 s).
+
+At `f625a4b7` and `e8060a65`, Rust completed all 2,363 inputs within ten seconds each.
+Exit status and both output streams matched for 2,359 inputs. The same
+four Go timeouts as at `4fd12779` still count as failures.
 
 ### Remaining work
 
