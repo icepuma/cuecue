@@ -184,17 +184,9 @@ impl<'a> Body<'a> {
                     constant: None,
                 });
             } else if let Some(ty) = ty {
-                if self.local(lhs).is_some() {
-                    self.bind(c, lhs, false);
-                } else if !self.expr(c, lhs) {
-                    continue;
-                }
-                let Some(dest) = Self::value(c, lhs) else {
+                let Some(dest) = self.lhs(c, lhs) else {
                     continue;
                 };
-                if !Self::writable(c, &dest) {
-                    continue;
-                }
                 let value = Actual {
                     x: lhs,
                     ty: ty.clone(),

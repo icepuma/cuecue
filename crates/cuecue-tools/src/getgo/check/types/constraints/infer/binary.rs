@@ -15,10 +15,28 @@ impl Context<'_> {
         let Expr::Binary { x, op, y, .. } = expr else {
             return false;
         };
-        self.binary_operands(x, *op, y)
+        let operands = (
+            self.standalone_operand(x, "value"),
+            self.standalone_operand(y, "value"),
+        );
+        let (a, b) = match operands {
+            (Ok(Some(a)), Ok(Some(b))) => (a, b),
+            (x, y) => {
+                let errors = [x.err(), y.err()];
+                self.errors.extend(errors.into_iter().flatten());
+                return false;
+            }
+        };
+        self.binary_operands(a, *op, b)
     }
 
-    pub(super) fn binary_operands(&mut self, x: &Expr, token: Token, y: &Expr) -> bool {
+    pub(super) fn binary_operands<'a>(
+        &mut self,
+        mut a: Actual<'a>,
+        token: Token,
+        mut b: Actual<'a>,
+    ) -> bool {
+        let site = self.ty(a.x);
         let op = match token {
             Token::AddAssign => Token::Add,
             Token::SubAssign => Token::Sub,
@@ -32,19 +50,6 @@ impl Context<'_> {
             Token::ShrAssign => Token::Shr,
             Token::AndNotAssign => Token::AndNot,
             op => op,
-        };
-        let site = self.ty(x);
-        let operands = (
-            self.standalone_operand(x, "value"),
-            self.standalone_operand(y, "value"),
-        );
-        let (mut a, mut b) = match operands {
-            (Ok(Some(a)), Ok(Some(b))) => (a, b),
-            (x, y) => {
-                let errors = [x.err(), y.err()];
-                self.errors.extend(errors.into_iter().flatten());
-                return false;
-            }
         };
         if a.ty.invalid_type() || b.ty.invalid_type() {
             return false;

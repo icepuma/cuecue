@@ -156,11 +156,10 @@ impl<'ctx> Context<'ctx> {
 
     // Operators have no target signature for reverse inference. A generic
     // function can only use its explicit arguments and constraints here.
-    fn standalone_operand<'a>(
-        &'a self,
-        x: &'a Expr,
-        usage: &str,
-    ) -> Result<Option<Actual<'a>>, String> {
+    fn standalone_operand<'a>(&self, x: &'a Expr, usage: &str) -> Result<Option<Actual<'a>>, String>
+    where
+        'ctx: 'a,
+    {
         let Some(mut arg) = self.checked_operand(x, usage)? else {
             return Ok(None);
         };

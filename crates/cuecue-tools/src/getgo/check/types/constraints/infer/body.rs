@@ -631,7 +631,25 @@ impl<'a> Body<'a> {
             Stmt::IncDec { x, tok, .. } => {
                 if let Some(v) = self.standalone_expr(c, x) {
                     if v.ty.all_basic(binary::number) {
-                        Self::writable(c, &v);
+                        // Go checks x++ as an arithmetic expression and then
+                        // checks x again as the assignment target.
+                        let one = Expr::BasicLit(ast::BasicLit {
+                            value_pos: x.pos(),
+                            value_end: x.pos() + 1,
+                            kind: Token::Int,
+                            value: "1".into(),
+                        });
+                        let op = if *tok == Token::Inc {
+                            Token::Add
+                        } else {
+                            Token::Sub
+                        };
+                        if let Some(lhs) = self.standalone_expr(c, x)
+                            && let Some(rhs) = Self::value(c, &one)
+                            && c.binary_operands(lhs, op, rhs)
+                        {
+                            self.lhs(c, x);
+                        }
                     } else {
                         let text = c.file.operand_text(x);
                         c.error(

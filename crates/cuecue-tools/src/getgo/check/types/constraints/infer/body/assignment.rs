@@ -2,32 +2,43 @@
 use super::{Actual, BTreeSet, Body, Context, Expr, Initializer, Local, Mode, Token, assign};
 
 impl<'a> Body<'a> {
-    pub(super) fn writable(c: &mut Context<'_>, dest: &Actual<'_>) -> bool {
+    pub(super) fn lhs(&mut self, c: &mut Context<'a>, x: &'a Expr) -> Option<Actual<'a>> {
+        if matches!(x.unparen(),Expr::Ident(n) if n.name=="_") {
+            return None;
+        }
+        let dest = if self.local(x).is_some() {
+            self.bind(c, x.unparen(), false);
+            Self::value(c, x)
+        } else {
+            self.standalone_expr(c, x)
+        }?;
         if matches!(dest.mode, Mode::Variable | Mode::MapIndex) {
-            return true;
+            return Some(dest);
         }
         let text = c.file.operand_text(dest.x);
         let reason = if let Expr::Selector { x, .. } = dest.x.unparen()
-            && Self::value(c, x).is_some_and(|base| base.mode == Mode::MapIndex)
+            && self
+                .standalone_expr(c, x)
+                .is_some_and(|base| base.mode == Mode::MapIndex)
         {
             format!("cannot assign to struct field {text} in map")
         } else {
             format!("cannot assign to {text} (neither addressable nor a map index expression)")
         };
         c.error(dest.x.pos(), reason);
-        false
+        None
     }
 
-    fn lhs(&mut self, c: &mut Context<'a>, x: &'a Expr) -> Option<Actual<'a>> {
-        if matches!(x.unparen(),Expr::Ident(n) if n.name=="_") {
-            return None;
+    // An arity mismatch still checks names. A bare assignment target
+    // does not count as a read and need not be a single value.
+    fn use_lhs(&mut self, c: &mut Context<'a>, lhs: &'a [Expr]) -> bool {
+        let mut valid = true;
+        for x in lhs {
+            if self.local(x).is_none() {
+                valid &= self.operand(c, x, "use");
+            }
         }
-        if self.local(x).is_some() {
-            self.bind(c, x.unparen(), false);
-        } else if !self.expr(c, x) {
-            return None;
-        }
-        Self::value(c, x)
+        valid
     }
 
     pub(super) fn single_expr(&mut self, c: &mut Context<'a>, x: &'a Expr) -> Option<Actual<'a>> {
@@ -84,13 +95,12 @@ impl<'a> Body<'a> {
             );
             return;
         };
-        let valid = self.expr(c, x);
-        if self.expr(c, v)
-            && valid
-            && c.binary_operands(x, tok, v)
-            && let Some(dest) = Self::value(c, x)
+        let lhs = self.standalone_expr(c, x);
+        let rhs = self.standalone_expr(c, v);
+        if let (Some(dest), Some(arg)) = (lhs, rhs)
+            && c.binary_operands(dest, tok, arg)
         {
-            Self::writable(c, &dest);
+            self.lhs(c, x);
         }
     }
 
@@ -116,7 +126,7 @@ impl<'a> Body<'a> {
             let mut names = BTreeSet::new();
             for (i, x) in lhs.iter().enumerate() {
                 let Expr::Ident(id) = x else {
-                    self.lhs(c, x);
+                    self.operand(c, x, "use");
                     c.error(
                         x.pos(),
                         format!("non-name {} on left side of :=", c.file.operand_text(x)),
@@ -141,29 +151,26 @@ impl<'a> Body<'a> {
                 }
             }
         }
-        let before = c.errors.len();
         let direct =
             lhs.len() == rhs.len() && !matches!(rhs,[v] if matches!(v.unparen(),Expr::Call{..}));
         let mut tuple = None;
-        let mut count = rhs.len();
+        let mut valid = true;
         if !direct {
-            if !define && rhs.len() != 1 {
-                for x in lhs {
-                    self.lhs(c, x);
+            if let [v] = rhs {
+                if self.expr(c, v) {
+                    tuple = Self::multi_expr(c, v, lhs.len() == 2);
+                }
+                valid = tuple.is_some();
+            } else {
+                // Check names on both sides before reporting the count.
+                // A recoverable type error can still leave a valid operand.
+                valid = define || self.use_lhs(c, lhs);
+                for v in rhs {
+                    valid &= self.operand(c, v, "use");
                 }
             }
-            let mut valid = true;
-            for v in rhs {
-                valid &= self.expr(c, v);
-            }
-            if let [v] = rhs
-                && valid
-                && let Some(vals) = Self::multi_expr(c, v, lhs.len() == 2)
-            {
-                count = vals.len();
-                tuple = Some(vals);
-            }
         }
+        let count = tuple.as_ref().map_or(rhs.len(), Vec::len);
         if lhs.len() == count {
             let usage = if lhs.len() > 1 {
                 "multiple assignment"
@@ -176,8 +183,13 @@ impl<'a> Body<'a> {
                 let blank = matches!(x.unparen(),Expr::Ident(id) if id.name=="_");
                 let dest = if declared || invalid.contains(&i) || blank {
                     None
+                } else if let Some(dest) = self.lhs(c, x) {
+                    Some(dest)
                 } else {
-                    self.lhs(c, x).filter(|v| Self::writable(c, v))
+                    if direct {
+                        self.operand(c, &rhs[i], "use");
+                    }
+                    continue;
                 };
                 let arg = if direct {
                     self.single_expr(c, &rhs[i])
@@ -203,14 +215,12 @@ impl<'a> Body<'a> {
                 };
                 let target = if let Some(dest) = &dest {
                     &dest.ty
-                } else if declared || blank || invalid.contains(&i) {
+                } else {
                     if v.untyped == Some("nil") {
                         c.error(v.x.pos(), format!("use of untyped nil in {context}"));
                         continue;
                     }
                     &v.ty
-                } else {
-                    continue;
                 };
                 match assign::check_value(&c.ty(v.x), &v, target, || context.into()) {
                     Ok(errors) => c.report(errors),
@@ -218,13 +228,11 @@ impl<'a> Body<'a> {
                 }
             }
         } else {
-            if tuple.is_some() || c.errors.len() == before {
+            if valid {
                 c.assignment_mismatch(lhs.len(), rhs, count);
             }
             if !define && rhs.len() == 1 {
-                for x in lhs {
-                    self.lhs(c, x);
-                }
+                self.use_lhs(c, lhs);
             }
         }
         if define {
