@@ -284,7 +284,7 @@ impl Engine {
                 MessageArg::Scalar(s) => Cow::Borrowed(s.as_slice()),
                 MessageArg::Node(s, _) => Cow::Borrowed(s.as_bytes()),
                 MessageArg::Terms(w) => Cow::Owned(self.fmt_terms(*w).into_bytes()),
-                MessageArg::Vertex(w) => {
+                MessageArg::Vertex(w) | MessageArg::BaseValue(w) => {
                     Cow::Owned(self.fmt_value(&Value::Vertex(*w)).into_bytes())
                 }
             })
@@ -312,6 +312,18 @@ impl Engine {
                     ),
                     MessageArg::Vertex(w) | MessageArg::Node(_, MessageNode::Vertex(w)) => {
                         ("*adt.Vertex", engine.store.v(*w))
+                    }
+                    MessageArg::BaseValue(w) => {
+                        let id = engine.store.deref(*w);
+                        let node = engine.store.v(id);
+                        let kind = match engine.sole_check(id) {
+                            Some(Value::Bound(..)) => "*adt.BoundValue",
+                            Some(Value::Validator(_)) => "*adt.BuiltinValidator",
+                            _ if !node.constraints().is_empty() => "*adt.Conjunction",
+                            _ if matches!(node.scalar, Some(Value::Null)) => "*adt.Null",
+                            _ => "*adt.BasicType",
+                        };
+                        (kind, node)
                     }
                     MessageArg::Terms(w) => {
                         let target = engine.wrapped_disjunction(*w).unwrap_or(*w);
@@ -355,7 +367,7 @@ impl Engine {
             .iter()
             .filter_map(|d| d.message.as_ref())
             .flat_map(|m| &m.args)
-            .any(|arg| matches!(arg, MessageArg::Vertex(w) | MessageArg::Terms(w) if self.printing.contains(&self.store.deref(*w))))
+            .any(|arg| matches!(arg, MessageArg::Vertex(w) | MessageArg::BaseValue(w) | MessageArg::Terms(w) if self.printing.contains(&self.store.deref(*w))))
         {
             s.push_str("_|_");
             return;

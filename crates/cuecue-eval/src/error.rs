@@ -83,6 +83,8 @@ pub(crate) enum MessageArg {
     Scalar(Vec<u8>),
     Node(String, MessageNode),
     Vertex(crate::store::VertexId),
+    /// An evaluated scalar returned by close, with its source vertex.
+    BaseValue(crate::store::VertexId),
     /// The original elements of an and/or call, before simplification.
     Terms(crate::store::VertexId),
 }

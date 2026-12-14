@@ -670,6 +670,13 @@ fn typed_nodes_follow_the_destination_arena() {
         ("len", "Builtin"),
         ("1/0", "BinaryExpr"),
         ("int8", "Conjunction"),
+        ("close(_)", "Top"),
+        ("close(_ & _)", "BasicType"),
+        ("close(int8)", "Conjunction"),
+        ("close(int & >0)", "Conjunction"),
+        ("close(close(int & >0))", "Conjunction"),
+        ("close(number & >0)", "BoundValue"),
+        ("close(matchN(1,[int]) & _)", "BuiltinValidator"),
         ("and([])", "Top"),
         ("and([int])", "Conjunction"),
         ("or([1,2])", "Disjunction"),
@@ -692,4 +699,60 @@ fn typed_nodes_follow_the_destination_arena() {
         }
     }
     message(r#"a: error("%#[1]v|\(1)")"#, r#""1"|%!v(MISSING)"#, None);
+}
+
+#[test]
+fn closed_scalar_formats_the_original_value_for_each_index() {
+    for (arg, kind, expected) in [
+        ("int8", "Conjunction", "int8"),
+        ("_", "BasicType", "_"),
+        ("null", "Null", "null"),
+        ("int", "BasicType", "int"),
+        (">1", "BoundValue", ">1"),
+        ("matchN(1,[1])", "BuiltinValidator", "matchN(1, [1])"),
+    ] {
+        let src = format!(
+            r#"_x: {arg}
+a: error("%#[1]v|%#[2]v|%[1]f|%[2]s|%[3]?|\(close(_x))\(close(_x))")"#
+        );
+        let (mut rt, root) = compile(&src);
+        let runtime = std::ptr::from_ref(rt.engine()).addr();
+        let errors = rt.export_json(root).unwrap_err();
+        let msg = &errors[0].err.msg;
+        let parts: Vec<_> = msg.split('|').collect();
+        let node = formatter_node(parts[0], kind, runtime);
+        assert_ne!(node, 0);
+        assert_eq!(parts[0], parts[1], "{arg}");
+        assert!(
+            parts[2].starts_with(&format!("{{%!f(*adt.{kind}=")),
+            "{msg}"
+        );
+        assert!(parts[2].contains(" %!f(*runtime.Runtime="), "{msg}");
+        assert_eq!(parts[3], expected, "{msg}");
+        assert_eq!(
+            parts[4..],
+            ["%!?(BADINDEX)", "%!v(MISSING)%!v(MISSING)"],
+            "{msg}"
+        );
+    }
+}
+
+#[test]
+fn incomplete_inline_values_keep_their_evaluated_errors() {
+    for (arg, want) in [
+        ("({a:1}.b)&_", "_|_(undefined field: b)"),
+        (
+            "([1][int])&_",
+            "_|_(invalid non-ground value int (must be concrete int))",
+        ),
+        (
+            "({a:1}.b)|_|_",
+            "_|_(2 errors in empty disjunction: (and 2 more errors))",
+        ),
+        ("([1][2])&_", "([1][2] & _)"),
+        ("1/0 & _", "((1 / 0) & _)"),
+    ] {
+        message(&format!(r#"a:error("\({arg})")"#), want, Some(arg));
+    }
+    message(r#"a:error("\({a:1}.b)")"#, "{a:1}.b", Some("{a:1}.b"));
 }

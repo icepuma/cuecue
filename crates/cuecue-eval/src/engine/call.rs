@@ -14,16 +14,23 @@ use crate::store::{CallPart, CloseCtx, ConjExpr, Conjunct, EnvId, VertexId};
 use crate::value::{FuncType, Validator, Value};
 
 impl Engine {
-    /// Go's getValidators returns a sole validator directly, unless a
+    /// Go's getValidators returns a sole check directly, unless a
     /// narrower kind is also needed to describe the value.
+    pub(super) fn sole_check(&self, w: VertexId) -> Option<&Value> {
+        let x = self.store.v(w);
+        match x.constraints() {
+            [(check, _)] if x.kind == self.constraint_kind(check) => Some(check),
+            _ => None,
+        }
+    }
+
     pub(crate) fn unwrap_validator(&self, value: Value) -> Value {
         if let Value::Vertex(w) = value {
             let x = self.store.v(w);
             if !x.is_struct
                 && !x.is_list
                 && !x.is_disjunction
-                && let [(check @ Value::Validator(_), _)] = x.constraints()
-                && x.kind == self.constraint_kind(check)
+                && let Some(check @ Value::Validator(_)) = self.sole_check(w)
             {
                 return check.clone();
             }

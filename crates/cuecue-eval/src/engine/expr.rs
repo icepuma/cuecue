@@ -1802,8 +1802,15 @@ impl Engine {
             return MessageArg::Scalar(scalar.into_owned());
         }
         match c {
-            Value::Bottom(_) => {
+            Value::Bottom(err) => {
                 inputs.push(self.prog.pos(x));
+                // evalStateCI keeps a vertex whose error is incomplete.
+                // A failed expression without a vertex keeps its syntax.
+                if err.is_incomplete()
+                    && let Some(w) = origin
+                {
+                    return MessageArg::Vertex(self.message_value(w));
+                }
                 let kind = error_expr_type(self.prog.ir(x));
                 MessageArg::Node(self.fmt_expr(x), MessageNode::Expression(x, kind))
             }
@@ -1818,7 +1825,7 @@ impl Engine {
                         // Closing a scalar constraint returns the value itself,
                         // without the wrapper's conjuncts or a shared path.
                         inputs.extend(self.value_pos(w));
-                        return MessageArg::Vertex(w);
+                        return MessageArg::BaseValue(source);
                     }
                     if !node.is_disjunction {
                         inputs.extend(self.node_positions(w));
@@ -1861,6 +1868,9 @@ impl Engine {
                         inputs.extend(self.value_pos(self.store.deref(w)));
                     } else if closing && let Some(w) = source {
                         inputs.extend(self.value_pos(self.store.deref(w)));
+                        if matches!(c, Value::Top | Value::Basic(_) | Value::Null) {
+                            return MessageArg::BaseValue(w);
+                        }
                     } else {
                         inputs.extend(self.arg_pos(&c, Some((arg, env))));
                     }

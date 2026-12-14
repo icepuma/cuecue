@@ -104,6 +104,7 @@ impl Transfer<'_> {
                 for arg in &mut msg.args {
                     match arg {
                         MessageArg::Vertex(v)
+                        | MessageArg::BaseValue(v)
                         | MessageArg::Terms(v)
                         | MessageArg::Node(_, MessageNode::Vertex(v)) => *v = self.vertex(*v),
                         MessageArg::Node(_, MessageNode::Expression(e, _)) => *e = self.expr(*e),
