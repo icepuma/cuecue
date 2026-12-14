@@ -1207,7 +1207,7 @@ impl<'a> Pending<'a> {
                     if !c.builtin(t, usage) {
                         invalid.insert(std::ptr::from_ref(t));
                     }
-                } else if !c.conversion(t) && errors.len() > before {
+                } else if !c.conversion(t) {
                     invalid.insert(std::ptr::from_ref(t));
                 }
             }

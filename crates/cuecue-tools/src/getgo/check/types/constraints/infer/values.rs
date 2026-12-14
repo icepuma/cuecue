@@ -335,26 +335,33 @@ impl<'a> Ty<'a> {
                         let mut init = self.rebind(pkg, v.file, expr);
                         if v.token == Token::Const {
                             init.iota = v.index;
-                            // Inherited expressions share syntax, but their values
-                            // and errors depend on the declaration's own iota.
-                            if expr.pos() < v.name.pos() {
-                                match self.e.is_constant(&init, Some(v.name.pos()), expr) {
-                                    Ok(true) => {}
-                                    Err(err) if err.unknown => {}
-                                    _ => return None,
-                                }
-                            } else if self
-                                .invalid
-                                .is_some_and(|set| set.contains(&std::ptr::from_ref(expr)))
-                            {
-                                return None;
-                            }
                         }
-                        init.assignment_values(expr, seen, v.result_index.is_some())?
-                            .into_iter()
-                            .nth(v.result_index.unwrap_or(0))?
+                        // Inherited constants share syntax, but their values
+                        // and errors depend on the declaration's own iota.
+                        if v.token == Token::Const && expr.pos() < v.name.pos() {
+                            match self.e.is_constant(&init, Some(v.name.pos()), expr) {
+                                Ok(true) => {}
+                                Err(err) if err.unknown => {}
+                                _ => return None,
+                            }
+                        } else if self.invalid.is_some_and(|set| {
+                            set.contains(&std::ptr::from_ref(expr))
+                                || set.contains(&std::ptr::from_ref(expr.unparen()))
+                        }) {
+                            return None;
+                        }
+                        // A failed assignment count leaves every inferred name
+                        // without a type. Only a pair permits the comma-ok form.
+                        let values = init.assignment_values(expr, seen, v.names.len() == 2)?;
+                        if values.len() != v.names.len() {
+                            return None;
+                        }
+                        values.into_iter().nth(v.result_index.unwrap_or(0))?
                     };
                     if v.token == Token::Var {
+                        if value.untyped == Some("nil") {
+                            return None;
+                        }
                         value.instantiate_without_target(v.file).ok()?;
                         value.mode = Mode::Variable;
                         value.untyped = None;

@@ -829,6 +829,8 @@ pub(in crate::getgo) struct Binding<'a> {
     pub(in crate::getgo) file: &'a crate::getgo::File,
     pub(in crate::getgo) token: Token,
     pub(in crate::getgo) name: &'a crate::go::ast::Ident,
+    // A multi-result initializer checks its entire declaration together.
+    pub(in crate::getgo) names: &'a [crate::go::ast::Ident],
     pub(in crate::getgo) index: usize,
     pub(in crate::getgo) typ: Option<&'a Expr>,
     pub(in crate::getgo) initializer: Option<&'a Expr>,
@@ -867,6 +869,11 @@ impl crate::getgo::Package {
                             file,
                             token: *tok,
                             name: &names[i],
+                            names: if result_index.is_some() {
+                                names
+                            } else {
+                                &names[i..=i]
+                            },
                             index,
                             typ: typ.as_ref(),
                             initializer: values.get(if result_index.is_some() { 0 } else { i }),

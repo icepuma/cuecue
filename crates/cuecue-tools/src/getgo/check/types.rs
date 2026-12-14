@@ -24,7 +24,7 @@ pub(super) struct Checks {
     // A named composite literal requires the underlying type immediately.
     pub(super) literal_types: super::BTreeMap<*const Expr, Vec<(*const Expr, String)>>,
     aliases: super::BTreeSet<*const Expr>,
-    constants: super::BTreeSet<*const super::Ident>,
+    checked_values: super::BTreeSet<*const super::Ident>,
     package_complete: bool,
     // A reference may be evaluated again while resolving a cycle.
     // Report argument errors after its missing callee on each visit.
@@ -408,7 +408,7 @@ impl<'a> Checker<'a, '_> {
         self.checks.invalid.contains(&key)
     }
 
-    fn constant_dependency(&mut self, name: &str) {
+    fn value_dependency(&mut self, name: &str) {
         if self.checks.package_complete
             || self.bounds.contains_key(name)
             || !self.names.contains_key(name)
@@ -418,11 +418,10 @@ impl<'a> Checker<'a, '_> {
         let Some(binding) = self.pkg.value_decl(name) else {
             return;
         };
-        if binding.token != Token::Const
-            || self
-                .checks
-                .constants
-                .contains(&std::ptr::from_ref(binding.name))
+        if self
+            .checks
+            .checked_values
+            .contains(&std::ptr::from_ref(binding.name))
         {
             return;
         }
@@ -436,7 +435,8 @@ impl<'a> Checker<'a, '_> {
             bindings: None,
             file: binding.file,
             dots: binding.file.dot_imports(self.e),
-            iota: Some(binding.index),
+            iota: (binding.token == Token::Const).then_some(binding.index),
+            in_argument: false,
             inherited: None,
             bounds: Rc::default(),
             checks: self.checks,
@@ -446,10 +446,10 @@ impl<'a> Checker<'a, '_> {
         };
         stacker::maybe_grow(256 * 1024, 4 * 1024 * 1024, || {
             checker.declaration(
-                std::slice::from_ref(binding.name),
+                binding.names,
                 binding.typ,
                 std::slice::from_ref(init),
-                Token::Const,
+                binding.token,
             );
         });
         for msg in errors {
@@ -465,18 +465,16 @@ impl<'a> Checker<'a, '_> {
         tok: Token,
     ) {
         use constraints::Check;
-        // A declared type can itself contain a reference to this constant.
-        // Mark the names before walking either the type or the initializer.
+        // A declared type or initializer can refer to this declaration again.
+        // Mark every name before resolving dependencies, including tuple results.
         let mut checked = Vec::new();
-        if tok == Token::Const {
-            for (i, name) in names.iter().enumerate() {
-                if !self.checks.constants.insert(std::ptr::from_ref(name)) {
-                    checked.push(i);
-                }
+        for (i, name) in names.iter().enumerate() {
+            if !self.checks.checked_values.insert(std::ptr::from_ref(name)) {
+                checked.push(i);
             }
-            if checked.len() == names.len() {
-                return;
-            }
+        }
+        if checked.len() == names.len() {
+            return;
         }
         self.bounds = Rc::default();
         let before_type = self.errors.len();
@@ -1103,10 +1101,8 @@ impl<'a> Checker<'a, '_> {
                 {
                     self.checks.invalid.insert(std::ptr::from_ref(expr));
                 }
-                Expr::Ident(id)
-                    if self.in_argument && Local::lookup(self.locals, expr).is_none() =>
-                {
-                    self.constant_dependency(&id.name);
+                Expr::Ident(id) if Local::lookup(self.locals, expr).is_none() => {
+                    self.value_dependency(&id.name);
                 }
                 Expr::CompositeLit { typ, elts, .. } => {
                     if let Some(t) = typ {

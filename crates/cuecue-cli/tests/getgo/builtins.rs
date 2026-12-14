@@ -1,4 +1,26 @@
 &[
+    // A failed operand can invalidate inferred names. Declared types and
+    // calls with usable results must still be checked at later uses.
+    ("var A int;var V=len(A);var W=cap(V)", false),
+    ("var A int;var W=cap(V);var V=len(A)", false),
+    ("var A int;var V=copy(A,A);var W=V[1]", false),
+    ("var A int;var V=append(A,A);var W=cap(V)", false),
+    ("var A int;var V=make(int,A);var W=len(V)", false),
+    ("var A int;var V=append([]int{},true);var W=V+true", false),
+    ("var A int;var V int=len(A);var W=cap(V)", false),
+    ("func f()int;var V=len(f());var W=V+true", false),
+    ("var A int;var W=cap(V);var V int=len(A)", false),
+    ("var A int;var V=A+true;var W=cap(V)", false),
+    ("var W=cap(V);var B,V=f();func f()(bool,int)", false),
+    ("var W=cap(V);var V,B=len(1),2", false),
+    ("var A int;var V=len(A);var W=int(V);var X=cap(W)", false),
+    ("var V=nil;var W=cap(V)", false),
+    ("var V=1<<100;var W=cap(V)", false),
+    ("func f()(int,int);var V,W,X=f();var _=cap(V)", false),
+    ("var V,W=123;var _=cap(V)", false),
+    ("var V,W=1,nil;var _=cap(W)", false),
+    ("func pair()(int,int);var V=pair();var W=cap(V)", false),
+    ("var m map[int]int;var V,W=m[0];var X=cap(W)", false),
     // Recursive initializer references do not acquire a builtin's result type.
     ("var V=len(V)", false),
     ("const N=len(N)", false),
