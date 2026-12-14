@@ -406,6 +406,9 @@ pub(crate) struct Extra {
     pub inline_ancestor_cycle: bool,
     /// `CompleteArcsShallow` leaves the cycle check for subfield processing.
     pub pending_structural_cycle: bool,
+    /// A loop finalized the field set, which published the scheduler's
+    /// error as the base value before recursive finalization.
+    pub field_set_failed: bool,
     /// Errors of tasks waiting for shallow or recursive completion.
     pub pending_error: Option<Arc<Bottom>>,
     /// No alternative survived. The disjunction already owns the field errors.

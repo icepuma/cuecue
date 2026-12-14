@@ -31,6 +31,8 @@ impl Engine {
                 self.add_err(v, b);
                 return;
             }
+            let waits = self.waits;
+            let first_read = self.blocked_reads.len();
             match el {
                 ListElem::Vertex(w) => items.push(Conjunct {
                     expr: ConjExpr::value(crate::value::Value::Vertex(*w)),
@@ -69,13 +71,23 @@ impl Engine {
                             close,
                         };
                         if b.is_incomplete() {
-                            self.defer(
+                            // Go's processListLit keeps a returned error.
+                            // Only a scheduler wait or a remaining producer
+                            // can change the completed comprehension.
+                            let failed = b.code == crate::error::ErrCode::Incomplete
+                                && self.waits == waits
+                                && self.blocked_reads.len() == first_read
+                                && ctx.queue.is_empty()
+                                && ctx.comps.is_empty()
+                                && ctx.disjunctions.is_empty();
+                            self.defer_failed(
                                 ctx,
                                 Pending::List {
                                     literal,
                                     prefix: items,
                                 },
                                 b,
+                                failed,
                             );
                         } else {
                             if !items.is_empty() {

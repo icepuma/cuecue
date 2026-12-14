@@ -1205,7 +1205,10 @@ impl Printer<'_> {
                 value,
             } => {
                 let k = self.expr(key, depth, 0);
-                let l = if matches!(key, Expr::Interpolation { .. }) {
+                let l = if matches!(
+                    self.t.node(k),
+                    Node::Interpolation { .. } | Node::BasicLit { .. }
+                ) {
                     k
                 } else {
                     self.paren(k)

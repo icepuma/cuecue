@@ -126,7 +126,14 @@ impl Engine {
                 }
                 typed(self);
                 if let Some(s) = self.store.v(v).scalar.clone() {
-                    if !scalar_eq(&s, &concrete) {
+                    // BinOpBool requires a true boolean. NewBool consumes
+                    // a pending context error instead of returning a bool,
+                    // even when the scalar values compare equal.
+                    let failed = self
+                        .resolver_error
+                        .take_if(|(owner, _)| *owner == v)
+                        .is_some();
+                    if failed || !scalar_eq(&s, &concrete) {
                         let msg = format!(
                             "conflicting values {} and {}",
                             self.fmt_value(&concrete),

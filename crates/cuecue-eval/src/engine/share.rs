@@ -14,6 +14,7 @@
 //! `let`, disjuncts being evaluated), a descendant, or a vertex that already has fields or an
 //! error. A rooted cyclic reference can share an ancestor until finalization.
 
+use super::expr::ReadMode;
 use crate::engine::Engine;
 use crate::engine::unify::NodeCtx;
 use crate::error::{Bottom, ErrCode};
@@ -30,6 +31,10 @@ impl Engine {
             || ctx.share.is_some()
             || !x.arcs.is_empty()
             || x.err.is_some()
+            || self
+                .resolver_error
+                .as_ref()
+                .is_some_and(|(owner, _)| *owner == v)
         {
             return false;
         }
@@ -508,11 +513,7 @@ impl Engine {
     /// Makes the vertex being expanded forward to the vertex it shares, if it still does
     /// (Go's `finalizeSharing`); reports whether it did. A vertex with disjunctions takes its
     /// value from its disjuncts, which share on their own (Go's `dropSharing`).
-    pub(super) fn finish_sharing(
-        &mut self,
-        ctx: &mut NodeCtx,
-        mode: Option<super::expr::ReadMode>,
-    ) -> bool {
+    pub(super) fn finish_sharing(&mut self, ctx: &mut NodeCtx, mode: Option<ReadMode>) -> bool {
         let Some(w) = ctx.share else {
             return false;
         };
@@ -576,10 +577,16 @@ impl Engine {
             self.add_err(v, b.arc());
             return true;
         }
-        // A diagnostic reads the target to the same depth as the alias.
+        // processRef follows a shared target with the same requirements
+        // as the alias. A stronger read would start unrelated producers.
         self.expand_to(
             w,
-            mode.filter(|m| *m == super::expr::ReadMode::ErrorArgument),
+            mode.filter(|m| {
+                matches!(
+                    m,
+                    ReadMode::ErrorArgument | ReadMode::Selector | ReadMode::ForSource
+                )
+            }),
         );
         // Keep the link while the ancestor completes its fields. Otherwise
         // break the cycle here before a reader walks back into its own value.

@@ -215,6 +215,9 @@ pub struct Engine {
     /// The last lookup that found nothing yet without an error (Go's `nil` arc in
     /// `attemptOnly` mode, see `lookup_arc`).
     pub(crate) nil_lookup: Option<Arc<crate::error::Bottom>>,
+    /// Go's `OpContext` can return a member with a pending lookup error.
+    /// Its resolver still schedules the member before reporting the error.
+    resolver_error: Option<(VertexId, Arc<crate::error::Bottom>)>,
     /// The predeclared range whose parts are being added (see [`Program::ranges`]).
     pub(crate) cur_range: Option<crate::ir::ExprId>,
     /// The strongest closing of the values spread into a vertex (Go's `embedClosedness`).
@@ -306,6 +309,7 @@ impl Engine {
             scalar_readers: FxMap::default(),
             attempt_only: false,
             nil_lookup: None,
+            resolver_error: None,
             cur_range: None,
             embed_closing: crate::hash::FxMap::default(),
             printing: Vec::new(),

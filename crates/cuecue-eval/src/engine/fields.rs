@@ -1,7 +1,7 @@
 //! Struct fields: struct literals, dynamic fields, pattern constraints and arcs.
 
 use crate::engine::Engine;
-use crate::engine::unify::{NodeCtx, Pending};
+use crate::engine::unify::{CompOutput, NodeCtx, Pending};
 use crate::error::Bottom;
 use crate::ir::{ArcType, BoundOp, Decl, ExprId, Ir, Pos, StructId};
 use crate::label::Label;
@@ -89,62 +89,65 @@ impl Engine {
         a
     }
 
-    /// Go's pushDownDeps reserves literal labels in both branches. A body
-    /// that can supply a value or field must run before a for-source read.
+    /// Go's pushDownDeps reserves literal labels in both branches. Only
+    /// declarations that cannot be pushed down block the enclosing scope.
     fn push_down_deps(
         &mut self,
-        ctx: &mut NodeCtx,
+        output: &mut CompOutput,
         v: VertexId,
         body: ExprId,
         fallback: Option<ExprId>,
     ) {
         for expr in std::iter::once(body).chain(fallback) {
             let Ir::Struct(sid) = *self.prog.ir(expr) else {
-                if v == ctx.v {
-                    ctx.comp_output.value = true;
-                    // Go ADT values cannot supply fields. Expressions such as
-                    // calls and list literals need both completion conditions.
-                    ctx.comp_output.fields |= !matches!(
-                        self.prog.ir(expr),
-                        Ir::Null
-                            | Ir::Bool(_)
-                            | Ir::Num(_)
-                            | Ir::Str(_)
-                            | Ir::Bytes(_)
-                            | Ir::Top
-                            | Ir::Basic(_)
-                            | Ir::Builtin(_)
-                            | Ir::Bottom(_)
-                            | Ir::Vertex(_)
-                    );
-                }
+                output.value = true;
+                // Go ADT values cannot supply fields. Expressions such as
+                // calls and list literals need both completion conditions.
+                output.field_conjuncts |= !matches!(
+                    self.prog.ir(expr),
+                    Ir::Null
+                        | Ir::Bool(_)
+                        | Ir::Num(_)
+                        | Ir::Str(_)
+                        | Ir::Bytes(_)
+                        | Ir::Top
+                        | Ir::Basic(_)
+                        | Ir::Builtin(_)
+                        | Ir::Bottom(_)
+                        | Ir::Vertex(_)
+                );
                 continue;
             };
+            if !self.prog.struct_lets(sid).is_empty() {
+                output.field_conjuncts = true;
+            }
             for i in 0..self.prog.strukt(sid).decls.len() {
                 let decl = &self.prog.strukt(sid).decls[i];
-                if !matches!(decl, Decl::Comprehension(_) | Decl::Embed(_)) {
-                    ctx.comp_output.fields = true;
-                }
                 match decl {
                     Decl::Field { label, value, .. } => {
                         let value = *value;
                         let label = *label;
+                        output.reserved = true;
                         self.record_reservation(v, label);
                         let a = self.field_arc(v, label);
                         if self.store.v(a).status != Status::Final {
-                            crate::engine::grow_stack(|| self.push_down_deps(ctx, a, value, None));
+                            crate::engine::grow_stack(|| {
+                                self.push_down_deps(&mut CompOutput::default(), a, value, None);
+                            });
                         }
                     }
                     Decl::Comprehension(c) => {
                         let (body, fallback) = (c.body, c.fallback);
-                        crate::engine::grow_stack(|| self.push_down_deps(ctx, v, body, fallback));
+                        crate::engine::grow_stack(|| {
+                            self.push_down_deps(output, v, body, fallback);
+                        });
                     }
                     Decl::Embed(body) => {
                         // An embedded literal reserves fields in this same scope.
                         let body = *body;
-                        crate::engine::grow_stack(|| self.push_down_deps(ctx, v, body, None));
+                        crate::engine::grow_stack(|| self.push_down_deps(output, v, body, None));
                     }
-                    _ => {}
+                    _ => output.field_conjuncts = true,
                 }
             }
         }
@@ -263,6 +266,7 @@ impl Engine {
             x.opened_shared = false;
             x.closed_recursive = ctx.closed_before_share;
         }
+        ex.field_set_failed = false;
         x.fields_known = false;
         x.status = Status::Unprocessed;
     }
@@ -478,18 +482,20 @@ impl Engine {
                     self.add_expr(ctx, x, env2, close);
                 }
                 Decl::Comprehension(c) => {
-                    self.push_down_deps(ctx, v, c.body, c.fallback);
+                    let mut output = CompOutput::default();
+                    self.push_down_deps(&mut output, v, c.body, c.fallback);
                     let close = embed_ctx(self, Some(c.pos));
                     self.store
                         .vm(ctx.v)
                         .comps_mut()
                         .active
                         .push((c.body, c.fallback));
-                    ctx.comps.push_back(Pending::Comp {
+                    let task = Pending::Comp {
                         comp: Box::new(c),
                         env: env2,
                         close,
-                    });
+                    };
+                    ctx.comps.push_back((task, output));
                 }
             }
         }

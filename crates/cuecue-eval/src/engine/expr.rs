@@ -17,7 +17,7 @@ use crate::value::Value;
 const IN_PROGRESS: &str = "cycle in evaluation";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum ReadMode {
+pub(crate) enum ReadMode {
     Scalar,
     Value,
     Concrete,
@@ -28,6 +28,10 @@ pub(super) enum ReadMode {
     /// Go's ignore mode looks at scheduled state without running tasks.
     Ignore,
     Selector,
+    /// Resolve a conjunct into its destination vertex.
+    Resolver(VertexId),
+    /// Run the parent tasks of a reserved selector or index.
+    Lookup(Label),
     FieldSet,
     ForSource,
     /// Schedule the arc without running its value tasks.
@@ -271,7 +275,10 @@ impl Engine {
             | Ir::LetRef { .. }
             | Ir::ValueRef { .. }
             | Ir::SelfRef
-            | Ir::Import(_) => match self.resolve(e, env).inspect(|w| *source = *w) {
+            | Ir::Import(_) => match self
+                .resolve_ref(e, env, Some(mode))
+                .inspect(|w| *source = *w)
+            {
                 // Go's `unifyNode`: a finalized value whose field failed is that error.
                 Ok(Some(w)) if let Some(b) = self.operand_fault(w, mode) => Value::Bottom(b),
                 // Go evalStateCI: a concrete operand outside an evaluating
@@ -1094,10 +1101,21 @@ impl Engine {
                 self.expand_to(w, Some(mode));
             }
             self.operand_source = outer;
-            if mode == ReadMode::ForSource
-                && let Some(value) = self.fields_known_source(self.store.deref(w))
-            {
-                return value;
+            if mode == ReadMode::ForSource {
+                let target = self.store.deref(w);
+                if let Some(value) = self.fields_known_source(target) {
+                    return value;
+                }
+                // forSource unifies to fieldSetKnown in finalize mode.
+                // A failed field set is now the base value. An active
+                // cycle can still be resumed by its producer.
+                let node = self.store.v(target);
+                if node.status == Status::Expanded
+                    && node.err.is_some()
+                    && !self.cycle_waits.contains_key(&target)
+                {
+                    self.store.vm(target).extra().field_set_failed = true;
+                }
             }
         } else {
             self.expand_to(w, Some(mode));

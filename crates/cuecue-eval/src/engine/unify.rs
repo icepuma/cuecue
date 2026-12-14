@@ -64,7 +64,8 @@ pub(crate) struct CycleWait {
 /// Go's pushDownDeps tracks valueKnown and fieldConjunctsKnown independently.
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct CompOutput {
-    pub fields: bool,
+    pub field_conjuncts: bool,
+    pub reserved: bool,
     pub value: bool,
 }
 
@@ -75,8 +76,7 @@ pub(crate) struct NodeCtx {
     /// Work that could not complete, with its error and whether it failed for good (it
     /// read nothing that was still being evaluated: Go's task fails rather than waits).
     pub(crate) pending: Vec<(Pending, Arc<Bottom>, bool)>,
-    pub(crate) comps: std::collections::VecDeque<Pending>,
-    pub(super) comp_output: CompOutput,
+    pub(super) comps: std::collections::VecDeque<(Pending, CompOutput)>,
     pub(crate) disjunctions: Vec<Disj>,
     pub(super) disjunction_source: Pos,
     pub(super) alternatives_evaluated: bool,
@@ -179,7 +179,6 @@ impl NodeCtx {
             v,
             pending: Vec::new(),
             comps: std::collections::VecDeque::new(),
-            comp_output: CompOutput::default(),
             disjunctions: Vec::new(),
             disjunction_source: Pos::NONE,
             alternatives_evaluated: false,
@@ -217,6 +216,28 @@ impl NodeCtx {
             released: Vec::new(),
             stat: crate::engine::stats::NodeStats::new(true),
         }
+    }
+
+    // A blocked guard does not require the other reserved fields to
+    // run. Cycles and non-comprehension tasks need the full retry loop.
+    pub(super) fn only_pending_guards(&self) -> bool {
+        self.pending.iter().all(|(task, err, _)| {
+            matches!(task, Pending::Comp { .. }) && err.code == ErrCode::Incomplete
+        })
+    }
+
+    pub(super) fn can_defer_comps(&self, mode: Option<ReadMode>) -> bool {
+        !self.comps.is_empty()
+            && match mode {
+                Some(ReadMode::Selector) => {
+                    self.only_pending_guards()
+                        && self.comps.iter().all(|(_, output)| !output.field_conjuncts)
+                }
+                Some(ReadMode::Scalar | ReadMode::ErrorArgument) => {
+                    self.pending.is_empty() && self.comps.iter().all(|(_, output)| !output.value)
+                }
+                _ => false,
+            }
     }
 
     fn only_cyclic(&self) -> bool {
@@ -438,7 +459,11 @@ impl Engine {
                 .extra
                 .as_ref()
                 .and_then(|e| e.scheduled.as_ref())
-                .is_some_and(|(_, ctx)| !ctx.comps.is_empty() && ctx.comp_output.fields)
+                .is_some_and(|(_, ctx)| {
+                    ctx.comps
+                        .iter()
+                        .any(|(_, output)| output.reserved || output.field_conjuncts)
+                })
         {
             self.expand(parent);
         }
@@ -456,13 +481,17 @@ impl Engine {
             self.resume_cycle(v);
         }
         let x = self.store.v(v);
-        let resume = x.has_deferred_tasks()
-            && mode != Some(ReadMode::ForSource)
-            && !(matches!(mode, Some(ReadMode::Scalar | ReadMode::ErrorArgument))
-                && x.extra
-                    .as_ref()
-                    .and_then(|e| e.deferred_tasks.as_ref())
-                    .is_some_and(|ctx| !ctx.comps.is_empty() && !ctx.comp_output.value))
+        let resume = x
+            .extra
+            .as_ref()
+            .and_then(|e| e.deferred_tasks.as_ref())
+            .is_some_and(|ctx| {
+                if mode == Some(ReadMode::ForSource) {
+                    !ctx.base_known && !ctx.comps.is_empty() && !self.field_set_known(ctx)
+                } else {
+                    !ctx.can_defer_comps(mode)
+                }
+            })
             && !(matches!(mode, Some(ReadMode::Scalar | ReadMode::Concrete))
                 && x.scalar.is_some()
                 && x.err.is_none());
@@ -489,6 +518,27 @@ impl Engine {
         }
     }
 
+    /// A loop needs the membership of each reserved arc, but can read
+    /// its value after the field set is fixed.
+    fn field_set_known(&self, ctx: &NodeCtx) -> bool {
+        ctx.pending.is_empty()
+            && ctx.can_defer_comps(Some(ReadMode::Selector))
+            && (!ctx.comps.iter().any(|(_, output)| output.reserved)
+                || self
+                    .store
+                    .v(ctx.v)
+                    .arcs
+                    .iter()
+                    .all(|&a| self.store.v(a).arc_type != crate::ir::ArcType::NotPresent))
+    }
+
+    fn can_suspend(&self, ctx: &NodeCtx, mode: Option<ReadMode>) -> bool {
+        ctx.can_defer_comps(mode)
+            && ctx.disjunctions.is_empty()
+            && self.store.v(ctx.v).err.is_none()
+            && self.store.v(ctx.v).scalar.is_none()
+    }
+
     fn expand_ready(&mut self, v: VertexId, mode: Option<ReadMode>, resume: bool) {
         if let Err(b) = self.enter() {
             let vx = self.store.vm(v);
@@ -497,8 +547,18 @@ impl Engine {
             return;
         }
         let first_read = self.blocked_reads.len();
-        if resume && let Some(ctx) = self.store.vm(v).extra().deferred_tasks.take() {
-            self.finish_expansion(*ctx, mode, first_read);
+        if resume && let Some(mut ctx) = self.store.vm(v).extra().deferred_tasks.take() {
+            let suspend = if let Some(ReadMode::Lookup(label)) = mode {
+                self.run_lookup_producers(&mut ctx, Some(label));
+                self.can_suspend(&ctx, Some(ReadMode::Selector))
+            } else {
+                false
+            };
+            if suspend {
+                self.store.vm(v).extra().deferred_tasks = Some(ctx);
+            } else {
+                self.finish_expansion(*ctx, mode, first_read);
+            }
             self.leave();
             return;
         }
@@ -543,16 +603,16 @@ impl Engine {
                 crate::engine::grow_stack(|| self.complete_tasks(waiting));
             }
         }
-        // A diagnostic needs the selected operand, not all of its fields.
-        // Leave the reserved arcs live for a later read of this vertex.
-        if matches!(mode, Some(ReadMode::ErrorArgument | ReadMode::Scalar))
-            && !ctx.comps.is_empty()
-            && ctx.pending.is_empty()
-            && ctx.disjunctions.is_empty()
-            && self.store.v(v).err.is_none()
-            && self.store.v(v).scalar.is_none()
-            && !ctx.comp_output.value
+        // processRef requests fieldConjunctsKnown before Vertex.lookup
+        // selects an arc. Run only the producers of unreserved labels.
+        if mode == Some(ReadMode::Selector)
+            && ctx.comps.iter().any(|(_, output)| !output.field_conjuncts)
         {
+            self.run_lookup_producers(&mut ctx, None);
+        }
+        // A selector only needs the declarations for its requested arc.
+        // A scalar or diagnostic can leave all field producers pending.
+        if self.can_suspend(&ctx, mode) {
             self.store.vm(v).extra().deferred_tasks = Some(Box::new(ctx));
             self.leave();
             return;
@@ -562,8 +622,11 @@ impl Engine {
             && ctx.disjunctions.is_empty()
             // Go checks structural cycles when processing subfields.
             // A loop only needs the fields that were declared so far.
-            && (ctx.only_cyclic() || !ctx.comps.is_empty() && !ctx.comp_output.fields)
+            && (ctx.only_cyclic() || self.field_set_known(&ctx))
         {
+            if !ctx.only_cyclic() {
+                self.mark_embedding_struct(&ctx);
+            }
             ctx.base_known = true;
             self.store.vm(v).extra().deferred_tasks = Some(Box::new(ctx));
             self.leave();
@@ -935,7 +998,7 @@ impl Engine {
 
     /// The comprehension tasks of `ctx` that never ran, dropped with it.
     fn drop_comps(&mut self, ctx: &mut NodeCtx) {
-        let comps = std::mem::take(&mut ctx.comps).into_iter();
+        let comps = std::mem::take(&mut ctx.comps).into_iter().map(|(p, _)| p);
         let pending = std::mem::take(&mut ctx.pending)
             .into_iter()
             .map(|(p, ..)| p);
@@ -1013,7 +1076,13 @@ impl Engine {
         let structs = x.extra.as_ref().is_some_and(|e| !e.structs.is_empty());
         if structs
             && !ctx.base_known
-            && !ctx.has_top
+            // Go's validateValue recognizes a struct before all embeddings
+            // finish if a regular, non-optional field establishes its kind.
+            && ((!ctx.has_top && ctx.comps.is_empty())
+                || x.arcs.iter().any(|&a| {
+                    let field = self.store.v(a);
+                    field.label.is_regular() && field.arc_type <= crate::ir::ArcType::Required
+                }))
             && ctx.pending.is_empty()
             && ctx.disjunctions.is_empty()
             && x.err.is_none()
@@ -1107,7 +1176,7 @@ impl Engine {
                 }
             }
             self.drain(ctx);
-            while let Some(task) = ctx.comps.pop_front() {
+            while let Some((task, _)) = ctx.comps.pop_front() {
                 self.run_pending(ctx, task);
             }
             self.drain(ctx);
@@ -1216,7 +1285,13 @@ impl Engine {
     }
 
     /// [`Engine::defer`], with whether the work failed for good.
-    fn defer_failed(&mut self, ctx: &mut NodeCtx, p: Pending, b: Arc<Bottom>, failed: bool) {
+    pub(super) fn defer_failed(
+        &mut self,
+        ctx: &mut NodeCtx,
+        p: Pending,
+        b: Arc<Bottom>,
+        failed: bool,
+    ) {
         if b.is_incomplete() {
             ctx.pending.push((p, b, failed));
         } else {
@@ -1507,6 +1582,18 @@ impl Engine {
         env: EnvId,
         close: CloseCtx,
     ) {
+        // A nested resolver has its own OpContext error frame. Restore
+        // the caller's frame even when an overlay takes over this task.
+        let saved = self.resolver_error.take();
+        self.resolve_task_inner(ctx, e, env, close);
+        if let Some((v, err)) = std::mem::replace(&mut self.resolver_error, saved)
+            && !ctx.alternatives_evaluated
+        {
+            self.add_err(v, err);
+        }
+    }
+
+    fn resolve_task_inner(&mut self, ctx: &mut NodeCtx, e: ExprId, env: EnvId, close: CloseCtx) {
         let target = ctx.v;
         let pos = self.prog.pos(e);
         let prior = ctx.resolver.replace((e, close.refs));
@@ -1520,7 +1607,7 @@ impl Engine {
             .is_some_and(|&a| self.store.v(a).in_temp);
         let waits = self.waits;
         let resolved = self.parked(ctx, |s| {
-            let result = s.resolve_ref(e, env, Some(target));
+            let result = s.resolve_ref(e, env, Some(ReadMode::Resolver(target)));
             // Bare value aliases and self references have no label lookup.
             if let Ok(Some(w)) = &result {
                 s.record_read(*w, None);

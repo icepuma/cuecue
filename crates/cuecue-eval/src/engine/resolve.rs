@@ -1,5 +1,6 @@
 //! Resolving references, selectors and index expressions to vertices.
 
+use super::expr::ReadMode;
 use crate::engine::Engine;
 use crate::error::{Bottom, ErrCode, EvalResult};
 use crate::ir::{ArcType, ExprId, Ir, LetId, Pos};
@@ -73,14 +74,26 @@ impl Engine {
         &mut self,
         e: ExprId,
         env: EnvId,
-        target: Option<VertexId>,
+        mode: Option<ReadMode>,
     ) -> EvalResult<Option<VertexId>> {
         let pos = self.prog.pos(e);
         match self.prog.ir(e).clone() {
             Ir::FieldRef { up, label } => {
                 let env = self.env_up(env, up);
                 let p = self.store.env(env).vertex;
-                self.lookup_ref(e, p, label, pos, target).map(Some)
+                // A lexical reference goes straight to Vertex.lookup.
+                // A finalized scope has no active scheduler to propagate
+                // errors from other declarations. Selectors instead
+                // evaluate the whole operand through OpContext.node.
+                let scope = self.store.deref(p);
+                if self.store.v(scope).status == Status::Final
+                    && let Some(a) = self.store.arc(scope, label)
+                    && self.store.v(a).arc_type == ArcType::Member
+                {
+                    self.record_read(p, Some(label));
+                    return Ok(Some(self.lookup_target(a, mode)));
+                }
+                self.lookup_ref(e, p, label, pos, mode).map(Some)
             }
             Ir::LetRef { up, id, .. } => {
                 let env = self.env_up(env, up);
@@ -95,7 +108,7 @@ impl Engine {
                         let label = Label::ident(&mut self.int, self.prog.let_name(id), "");
                         self.record_read(self.store.env(env).vertex, Some(label));
                     }
-                    return self.resolve_ref(x, env, target);
+                    return self.resolve_ref(x, env, mode);
                 }
                 // Go looks up the let arc in its enclosing vertex before it
                 // reads the per-environment cache. Other keys can finish first.
@@ -108,7 +121,7 @@ impl Engine {
                 let env = self.env_up(env, up);
                 let x = *self.store.env(env);
                 match x.label {
-                    Some(l) => self.lookup(x.vertex, l, pos, target).map(Some),
+                    Some(l) => self.lookup(x.vertex, l, pos, mode).map(Some),
                     None => Ok(Some(x.vertex)),
                 }
             }
@@ -119,7 +132,7 @@ impl Engine {
                 let w = self.resolve_vertex(x, env)?;
                 self.operand_node(e, x, w, label.is_data())?;
                 // Go reports selector errors at the selector (`b` of `x.b`).
-                self.lookup_ref(e, w, label, self.prog.sel_pos(x), target)
+                self.lookup_ref(e, w, label, self.prog.sel_pos(x), mode)
                     .map(Some)
             }
             Ir::Index { x, index } => {
@@ -131,7 +144,7 @@ impl Engine {
                 };
                 let label = self.index_label(index, &raw, env, pos)?;
                 // Go reports at the index (`x.Src.Index.Pos()`).
-                self.lookup_ref(e, w, label, self.prog.pos(index), target)
+                self.lookup_ref(e, w, label, self.prog.pos(index), mode)
                     .map(Some)
             }
             _ => Ok(None),
@@ -146,9 +159,9 @@ impl Engine {
         base: VertexId,
         label: Label,
         pos: Pos,
-        target: Option<VertexId>,
+        mode: Option<ReadMode>,
     ) -> EvalResult<VertexId> {
-        let result = self.lookup(base, label, pos, target);
+        let result = self.lookup(base, label, pos, mode);
         if self.trials.is_empty() || !result.as_ref().is_err_and(|e| e.is_incomplete()) {
             return result;
         }
@@ -291,6 +304,9 @@ impl Engine {
         scalar: bool,
     ) -> EvalResult<()> {
         use crate::kind::Kind;
+        if self.selector_pending(self.store.deref(w)) {
+            return Ok(());
+        }
         self.expand(w);
         let wd = self.store.deref(w);
         let kind = self.kind_of(&Value::Vertex(wd));
@@ -341,7 +357,10 @@ impl Engine {
             std::sync::Arc::make_mut(&mut err).close_check = false;
             return Err(err);
         }
-        if wx.err.is_some() {
+        if let Some(err) = &wx.err {
+            if wx.extra.as_ref().is_some_and(|e| e.field_set_failed) {
+                return Err(err.clone());
+            }
             return Ok(());
         }
         // Go's node selects the default before checking its kind. Only a
@@ -442,7 +461,7 @@ impl Engine {
             let outer = self
                 .operand_source
                 .replace((self.store.deref(w), self.prog.pos(x)));
-            self.process_ref(w, Some(super::expr::ReadMode::Selector));
+            self.process_ref(w, Some(ReadMode::Selector));
             // If an outer operand is already evaluating this node, its
             // lookup owns the disjunction and any missing-field error.
             let owner = self.store.deref(w);
@@ -469,7 +488,7 @@ impl Engine {
             return Ok(w);
         }
         let mut source = None;
-        let value = self.eval_with_source(x, env, super::expr::ReadMode::Value, &mut source);
+        let value = self.eval_with_source(x, env, ReadMode::Value, &mut source);
         if let Value::Bottom(b) = value {
             return Err(b);
         }
@@ -511,7 +530,7 @@ impl Engine {
     /// and on the vertex that one comes to share once evaluated.
     /// Go calls it from `unifyNode`, for the operands of selectors and indices and the
     /// sources of `for` clauses.
-    pub(super) fn process_ref(&mut self, w: VertexId, mode: Option<super::expr::ReadMode>) {
+    pub(super) fn process_ref(&mut self, w: VertexId, mode: Option<ReadMode>) {
         let mut v = self.store.deref(w);
         loop {
             let status = self.store.v(v).status;
@@ -535,17 +554,29 @@ impl Engine {
         p: VertexId,
         label: Label,
         pos: Pos,
-        target: Option<VertexId>,
+        mode: Option<ReadMode>,
     ) -> EvalResult<VertexId> {
-        // A resolver task checks the declared field's openness before it
-        // follows the reference. Other reads can use the shared value.
-        self.lookup_arc(p, label, pos, target).map(|a| {
-            if target.is_some() || self.shares_opened(a) {
-                a
-            } else {
-                self.store.deref(a)
-            }
-        })
+        self.lookup_arc(p, label, pos, mode)
+            .map(|a| self.lookup_target(a, mode))
+    }
+
+    // A resolver task checks the declared field's openness before it
+    // follows the reference. Other reads can use the shared value.
+    fn lookup_target(&self, a: VertexId, mode: Option<ReadMode>) -> VertexId {
+        if matches!(mode, Some(ReadMode::Resolver(_))) || self.shares_opened(a) {
+            a
+        } else {
+            self.store.deref(a)
+        }
+    }
+
+    fn selector_pending(&self, v: VertexId) -> bool {
+        self.store
+            .v(v)
+            .extra
+            .as_ref()
+            .and_then(|e| e.deferred_tasks.as_ref())
+            .is_some_and(|ctx| ctx.can_defer_comps(Some(ReadMode::Selector)))
     }
 
     /// Go's Vertex.lookup starts the remaining tasks of the lookup scope.
@@ -569,11 +600,21 @@ impl Engine {
         p: VertexId,
         label: Label,
         pos: Pos,
-        target: Option<VertexId>,
+        mode: Option<ReadMode>,
     ) -> EvalResult<VertexId> {
+        let target = match mode {
+            Some(ReadMode::Resolver(v)) => Some(v),
+            _ => None,
+        };
         // A missing label can become available after an edit.
         self.record_read(p, Some(label));
-        self.expand(p);
+        // Vertex.lookup observes existing failures before running the
+        // parent tasks of the requested arc. A reserved sibling cannot
+        // change this arc, so its producer can wait for a later read.
+        let owner = self.store.deref(p);
+        let deferred = self.selector_pending(owner);
+        let prior = deferred.then(|| self.foreign_lookup_error(owner)).flatten();
+        self.expand_to(p, deferred.then_some(ReadMode::Lookup(label)));
         let mut p = self.start_lookup_tasks(p, pos);
         // Selecting into a disjunction uses its default, a vertex without conjuncts of its
         // own in Go.
@@ -612,6 +653,25 @@ impl Engine {
                 _ => {}
             }
         }
+        let mut foreign = self.foreign_lookup_error(p);
+        // Vertex.lookup unifies an unprocessed nonmember before reporting
+        // its absence. The arc's getErr consumes the pending context error
+        // once. Later reads find a completed arc and retain the error.
+        if (foreign.is_some() || prior.is_some())
+            && !self.attempt_only
+            && matches!(
+                mode,
+                Some(ReadMode::Resolver(_) | ReadMode::FieldSet | ReadMode::ClosedArgument)
+            )
+            && let Some(a) = self.store.arc(p, label)
+            && self.store.v(a).arc_type != ArcType::Member
+            && self.store.v(a).status == Status::Unprocessed
+        {
+            self.expand_to(a, Some(ReadMode::FieldSet));
+            foreign = None;
+        } else if deferred {
+            foreign = prior;
+        }
         let px = self.store.v(p);
         // Selecting into an erroneous value fails with its error; a value still incomplete
         // because of a reference cycle may yet resolve. A let is evaluated per reference
@@ -642,11 +702,6 @@ impl Engine {
             });
         let scheduled = self.store.arc(p, label);
         let arc = scheduled.filter(|&a| self.store.v(a).arc_type != ArcType::NotPresent);
-        if arc.is_some()
-            && let Some(error) = self.foreign_lookup_error(p)
-        {
-            return Err(error);
-        }
         // During completeAllArcs a struct can still read its declared fields.
         if let Some(e) = &px.err
             && !(px.status == Status::Finalizing && px.is_struct && arc.is_some())
@@ -657,13 +712,23 @@ impl Engine {
             return Err(e.clone());
         }
         // Go's `unblockTasks`: an arc no waiting task declares is absent.
-        let expanding = px.status == Status::Expanding && !self.absent_now(p, label);
+        let expanding = px.status == Status::Expanding && !deferred && !self.absent_now(p, label);
         let scalar = px.scalar.clone();
         match arc {
             Some(a) => {
                 let at = self.store.v(a).arc_type;
                 match at {
-                    ArcType::Member => Ok(a),
+                    ArcType::Member => {
+                        if let Some(error) = foreign {
+                            let Some(v) = target else {
+                                return Err(error);
+                            };
+                            // processResolver schedules the member even if
+                            // the lookup also set an OpContext error.
+                            self.resolver_error = Some((v, error));
+                        }
+                        Ok(a)
+                    }
                     _ => {
                         let n = label.selector(&self.int);
                         let msg = if at == ArcType::Required {
@@ -672,7 +737,10 @@ impl Engine {
                             format!("cannot reference optional field: {n}")
                         };
                         // Go's `NewPosf(pos, …)`.
-                        let error = Bottom::incomplete(msg).at(pos).primary().arc();
+                        let mut error = Bottom::incomplete(msg).at(pos).primary().arc();
+                        if let Some(other) = foreign {
+                            error = crate::error::combine(error, other);
+                        }
                         // Vertex.lookup returns arcReturn after AddBottom for ArcRequired.
                         // A pending let can still expose the arc's fields to a selector.
                         if at == ArcType::Required
@@ -725,7 +793,7 @@ impl Engine {
                     || (label.as_index().is_some()
                         && !self.kind_of(&Value::Vertex(p)).overlaps(Kind::LIST))
                 {
-                    return self.missing_arc(p, label, pos, disjunct, unrelated);
+                    return self.missing_arc(p, label, pos, disjunct, unrelated, foreign);
                 }
                 Err(self.not_yet(p, label, pos))
             }
@@ -741,7 +809,7 @@ impl Engine {
                     .at(pos)
                     .arc());
                 }
-                self.missing_arc(p, label, pos, disjunct, unrelated)
+                self.missing_arc(p, label, pos, disjunct, unrelated, foreign)
             }
         }
     }
@@ -759,14 +827,25 @@ impl Engine {
         v
     }
 
-    fn foreign_lookup_error(&self, v: VertexId) -> Option<std::sync::Arc<Bottom>> {
+    fn foreign_lookup_error(&mut self, v: VertexId) -> Option<std::sync::Arc<Bottom>> {
         let x = self.store.v(v);
-        let error = x.err.as_ref()?;
+        let error = x.err.as_ref().or_else(|| {
+            // Before finalization the guard error belongs to the task.
+            // Combining several failures leaves no single lookup root.
+            let ctx = x.extra.as_ref()?.deferred_tasks.as_ref()?;
+            let [(_, err, _)] = ctx.pending.as_slice() else {
+                return None;
+            };
+            Some(err)
+        })?;
         if x.status >= Status::Finalizing || error.code != ErrCode::Incomplete {
             return None;
         }
         let source = error.deferred.as_ref()?.lookup_node?;
-        (self.lookup_root(source) != self.lookup_root(v)).then(|| error.clone())
+        if self.lookup_root(source) == self.lookup_root(v) {
+            return None;
+        }
+        Some(self.at_node(v, error.clone()))
     }
 
     fn missing_arc(
@@ -776,6 +855,7 @@ impl Engine {
         pos: Pos,
         disjunct: bool,
         unrelated: bool,
+        foreign: Option<std::sync::Arc<Bottom>>,
     ) -> EvalResult<VertexId> {
         // Go's reportFieldIndexError: an index into a value that can never be a list.
         let x = self.store.v(p);
@@ -830,7 +910,7 @@ impl Engine {
             err.deferred().lookup_node = Some(p);
         }
         let err = err.at(pos).at_all(&decls).primary().arc();
-        if let Some(other) = self.foreign_lookup_error(p) {
+        if let Some(other) = foreign {
             return Err(crate::error::combine(err, other));
         }
         Err(err)
@@ -905,7 +985,11 @@ impl Engine {
                             .count();
             }
         };
-        let k = self.kind_of(&Value::Vertex(p));
+        let k = if self.selector_pending(p) {
+            x.kind
+        } else {
+            self.kind_of(&Value::Vertex(p))
+        };
         // A conflict can erase the struct kind. Go's Vertex.Accept
         // still checks its declarations, but rejects scalar bottoms.
         let struct_error = k.is_bottom()

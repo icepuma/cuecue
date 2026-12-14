@@ -82,7 +82,7 @@ impl Transfer<'_> {
             self.pending(p);
             *err = self.bottom(err.clone());
         }
-        for p in &mut c.comps {
+        for (p, _) in &mut c.comps {
             self.pending(p);
         }
         for d in &mut c.disjunctions {

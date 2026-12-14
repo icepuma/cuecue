@@ -91,10 +91,10 @@ impl Engine {
         while let Some(j) = self.parked[i]
             .comps
             .iter()
-            .position(|task| self.task_produces(task, &path, field_set))
+            .position(|(task, _)| self.task_produces(task, &path, field_set))
         {
             let mut ctx = self.parked.remove(i);
-            let task = ctx.comps.remove(j).expect("ready parent task");
+            let (task, _) = ctx.comps.remove(j).expect("ready parent task");
             crate::engine::grow_stack(|| self.run_pending(&mut ctx, task));
             self.parked.insert(i, ctx);
         }
@@ -103,11 +103,28 @@ impl Engine {
         }
     }
 
+    /// Go's scheduler selects tasks by the conditions they complete.
+    /// A lookup also runs the parent tasks of the arc it actually reads.
+    pub(super) fn run_lookup_producers(&mut self, ctx: &mut NodeCtx, label: Option<Label>) {
+        while ctx.disjunctions.is_empty()
+            && ctx.only_pending_guards()
+            && self.store.v(ctx.v).err.is_none()
+            && let Some(i) = ctx.comps.iter().position(|(task, output)| {
+                output.field_conjuncts
+                    || label.is_some_and(|l| output.value || self.task_produces(task, &[l], false))
+            })
+        {
+            let (task, _) = ctx.comps.remove(i).expect("ready producer");
+            crate::engine::grow_stack(|| self.run_pending(ctx, task));
+            self.drain(ctx);
+        }
+    }
+
     pub(super) fn has_ready_producer(&self, p: VertexId, label: Label) -> bool {
         self.parked.iter().rev().filter(|c| c.v == p).any(|ctx| {
             ctx.comps
                 .iter()
-                .any(|task| self.task_produces(task, &[label], false))
+                .any(|(task, _)| self.task_produces(task, &[label], false))
         })
     }
 
@@ -129,6 +146,9 @@ impl Engine {
         };
         self.prog.strukt(*sid).decls.iter().any(|d| match d {
             Decl::Dynamic { .. } => field_set,
+            Decl::Embed(body) => {
+                crate::engine::grow_stack(|| self.produces(*body, path, field_set))
+            }
             Decl::Field { label, value, .. } if label == first => {
                 crate::engine::grow_stack(|| self.produces(*value, rest, field_set))
             }
@@ -576,6 +596,18 @@ impl Engine {
                             return Err(b.at(pos).primary().arc());
                         }
                         self.freeze_fields(w, FieldRead::Iteration(*at));
+                        // Membership is fixed. Resolve any producers that
+                        // can still contribute values to the member arcs.
+                        if self
+                            .store
+                            .v(w)
+                            .extra
+                            .as_ref()
+                            .and_then(|e| e.deferred_tasks.as_ref())
+                            .is_some_and(|ctx| ctx.comps.iter().any(|(_, output)| output.reserved))
+                        {
+                            self.expand(w);
+                        }
                         // Go's ForClause.yield requests arcTypeKnown even when
                         // the body never reads the value.
                         for i in 0..self.store.v(w).arcs.len() {

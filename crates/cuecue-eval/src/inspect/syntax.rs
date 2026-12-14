@@ -2536,7 +2536,15 @@ impl Syn<'_> {
                         IrDecl::Dynamic {
                             key, arc, value, ..
                         } => Decl::Dynamic {
-                            key: self.inner(key, f, d),
+                            // Go's Evaluate keeps direct references as
+                            // vertices. Only an adt.String becomes a label.
+                            key: if !self.rt.eng.is_resolver(key)
+                                && let Value::Str(s) = self.rt.eng.eval_expr(key, f)
+                            {
+                                Expr::String(s.to_string())
+                            } else {
+                                self.inner(key, f, d)
+                            },
                             optional: arc == ArcType::Optional,
                             required: arc == ArcType::Required,
                             value: self.ir_syntax(value, f, d),

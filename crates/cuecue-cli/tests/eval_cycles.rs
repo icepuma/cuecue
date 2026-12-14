@@ -665,3 +665,165 @@ fn forward_lookups_use_the_partial_fields_of_a_failed_choice() -> io::Result<()>
     }
     Ok(())
 }
+
+#[test]
+fn forward_lookups_run_the_producers_of_the_requested_fields() -> io::Result<()> {
+    for source in [
+        "out: _a.v\n_a: _b\n_b: _c\n_c: {v:[2], if {}.missing {x:1}}",
+        "out: _a.p.x\n_a: {p:_c}\n_c: {v:[2], if {}.missing {x:1}}",
+        "out: [for x in _a[0].v {x}]\n_a: [_c]\n_c: {v:[2], if {}.missing {x:1}}",
+        "out: *_c.v | 9\n_c: {v:[2], if {}.missing {x:1}}",
+        "out: _c.v\n_c: {v:1, if {}.missing {(\"x\"):2}}",
+        "out: _c.v\n_c: {v:int, if true {{v:2}}}",
+        "out: _c.v\n_c: {v:1, if true {v:2}}",
+        "out: [for x in _c {x}]\n_c: {v:1, if {}.missing {x:2}}",
+        "out: [for x in _c {x}]\n_c: {v:1, if {}.missing {v:2}}",
+        "out: [for x in _c {x}]\n_c: {v:int, if true {v:2}}",
+        "_c: {v:1, if {}.missing {x:2}}\nout: _c.v",
+    ] {
+        for args in [&["export", "-"], &["eval", "-"], &["def", "-"]] {
+            compare(source, args)?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn dynamic_labels_use_evaluated_strings_and_keep_direct_references() -> io::Result<()> {
+    for source in [
+        r#"if bool {("x"): 2}"#,
+        r##"if bool {("#x"): 2}"##,
+        r#"if bool {("x"+"y"): 2}"#,
+        "if bool {(1): 2}",
+        "_k: \"s\"\n_a: {(_k): 2}",
+        "_z: {y:\"str\"}\nfor x in [1,2] {(_z.y): 2}",
+        "_k: \"s\"\nif bool {(\"x\"+_k): 2}",
+        "_k: \"s\"\nif {}.foo {(\"x\"+_k): 2}",
+        "_k: \"s\"\nbad: 1&2, if bool {(\"x\"+_k): 2}",
+    ] {
+        for args in [&["eval", "-"], &["def", "-"]] {
+            compare(source, args)?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn mixed_comprehensions_observe_each_requested_arc_in_order() -> io::Result<()> {
+    for source in [
+        "o: _c.w\np: _c.v\n_c: {v:1, if {}.missing {x:2}, if true {w:3}}",
+        "o: _c.v\np: _c.w\n_c: {v:1, if {}.missing {x:2}, if true {w:3}}",
+        "o: _c.v\np: _c.v\n_c: {v:1, if {}.missing {x:2}, if true {v:1}}",
+        "o: _c.w\np: _c.x\n_c: {v:1, if {}.missing {x:2}, if false {w:3}}",
+        "o: _c.w\np: _c.v\n_c: {v:1, if {}.missing {x:2}, if true {(\"w\"):3}}",
+        "o: _c.v\np: _c.w\n_c: {v:1, if {}.missing {x:2}, if true {(\"w\"):3}}",
+        "o: _c.v\n_c: {v:1, if {}.missing {(\"x\"):2}, if true {w:3}}",
+    ] {
+        for args in [&["export", "-"], &["eval", "-"], &["def", "-"]] {
+            compare(source, args)?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_failed_loop_source_publishes_its_error_before_the_next_selector() -> io::Result<()> {
+    for source in [
+        "o: [for x in _c {x}]\np: _c.y\n_c: {v:1, if {}.missing {x:2}}",
+        "o: [for x in _c {x}]\np: _c.x\n_c: {v:1, if bool {x:2}}",
+        "o: [for x in _c {x}]\np: _c[2]\n_c: [1, if {}.missing {2}]",
+        "o: [for x in _c {x}]\np: _c[0]\n_c: {v:1} & _z.missing\n_z: {}",
+        "o: [for x in _a.p.q {x}]\np: _c.y\n_a: {p:{q:_b}}\n_b: _c\n_c: {v:1, if bool {x:2}}",
+        "o: [for x in _c {x}]\np: _a.p.q.y\n_a: {p:{q:_b}}\n_b: _c\n_c: {v:1, if bool {x:2}}",
+        "o: _c.v\np: [for x in _c {x}]\n_c: {v:1, if {}.missing {x:2}}",
+        "o: [for x in _c {x}]\np: _c.v\n_c: {v:1, if false {x:2}}",
+    ] {
+        for args in [&["export", "-"], &["eval", "-"], &["def", "-"]] {
+            compare(source, args)?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn reserved_arcs_consume_pending_errors_during_finalization() -> io::Result<()> {
+    for source in [
+        "p: _c.x\n_c: {v:1, if {}.missing {x: 2, (\"y\"):1}}",
+        "p: _c.y\n_c: {v:1, if {}.missing {x: 2, (\"y\"):1}}",
+        "p: _c.v\n_c: {v:1, if {}.missing {x: 2, (\"y\"):1}}",
+        "p: _c.x + 1\n_c: {v:1, if {}.missing {x: 2, (\"y\"):1}}",
+        "p: [for x in _c.x {x}]\n_c: {v:1, if {}.missing {x: 2, (\"y\"):1}}",
+        "p: len(_c.x)\n_c: {v:1, if {}.missing {x: 2, (\"y\"):1}}",
+        "p: _c.x\n_c: {v:1, x?:1, if {}.missing {(\"y\"):1}}",
+        "p: _c.x\n_c: {v:1, x!:1, if {}.missing {(\"y\"):1}}",
+        "p: [if _c.x {2}]\n_c: {v:1, x?:1, if {}.missing {(\"y\"):1}}",
+        "p: _c.x\n_c: {v:1, if false {x:2}} & {}.missing",
+        "p: [for x in _c.x {x}]\n_c: {v:1, if {}.missing {x:2}, if true {(\"y\"):1}}",
+        "p: [if _c.x {2}]\n_c: {v:1, if {}.missing {x:2}, if true {(\"y\"):1}}",
+    ] {
+        compare(source, &["export", "-"])?;
+    }
+    Ok(())
+}
+
+#[test]
+fn loops_distinguish_reserved_optional_and_required_fields() -> io::Result<()> {
+    for source in [
+        "p: [for x in _c {x}]\n_c: {v?:1, if true {v:1}}",
+        "p: [for x in _c {x}]\n_c: {v?:1, if bool {v:1}}",
+        "p: [for x in _c {x}]\n_c: {v!:1, if true {v:1}}",
+        "p: [for x in _c {x}]\n_c: {v!:1, if bool {v:1}}",
+        "p: [for x in _c {x}]\n_c: {v:1, z?:3, if bool {v:1}}",
+        "p: [for x in _c {x}]\n_c: {v:1, z!:3, if bool {v:1}}",
+        "p: [for x in _c {x}]\n_c: {v:1, z?:3, if bool {x:1}}",
+    ] {
+        compare(source, &["export", "-"])?;
+    }
+    Ok(())
+}
+
+#[test]
+fn repeated_lookups_use_the_completed_state_of_a_reserved_arc() -> io::Result<()> {
+    for source in [
+        "o: _c.x\np: _c.x\n_c: {v:1, if {}.missing {x: 2}}",
+        "o: _c.x\np: [_c.x]\n_c: {v:1, if {}.missing {x: 2, ...}}",
+        "o: _c.x\np: _c.x\n_c: {v:1, x?:1, if {}.missing {(\"y\"):1}}",
+        "o: _c.x\np: _c.x\n_c: {v:1, x!:1, if {}.missing {(\"y\"):1}}",
+        "o: _c.x\np: _c.x\n_c: {v:1, if false {x:2}} & {}.missing",
+    ] {
+        compare(source, &["export", "-"])?;
+    }
+    Ok(())
+}
+
+#[test]
+fn resolver_errors_follow_member_evaluation_and_stay_scoped() -> io::Result<()> {
+    for source in [
+        "p: _c.v\n_c: {v:1, if {}.missing {(\"x\"):2}, if true {v:1}}",
+        "p: _c.v\n_c: {v:true, if {}.missing {(\"x\"):2}, if true {v:true}}",
+        "p: _c.v\n_c: {v:\"s\", if {}.missing {(\"x\"):2}, if true {v:\"s\"}}",
+        "p: _c.v\n_c: {v:1, if {}.missing {(\"x\"):2}, if true {v:3}}",
+        "p: _c.v\n_c: {v:[1], if {}.missing {(\"x\"):2}, if true {v:[1]}}",
+        "p: _c.v\n_c: {v:1, if false {(\"x\"):2}, if true {v:1}}",
+        "p: _c.v\nq: 1 & 1\n_c: {v:1, if {}.missing {(\"x\"):2}}",
+        "p: _c.x\nq: _c.v\n_c: {v:1, if {}.missing {x:2}, if true {v:1}}",
+    ] {
+        compare(source, &["export", "-"])?;
+    }
+    Ok(())
+}
+
+#[test]
+fn mixed_guard_failures_do_not_start_unrelated_producers() -> io::Result<()> {
+    for source in [
+        "o: _c.v\n_c: {v:1, if {}.missing {(\"y\"):1}, if {}.missing2 {x:2}}",
+        "o: _c.y\n_c: {v:1, if {}.missing {(\"y\"):1}, if {}.missing2 {x:2}}",
+        "o: _c.w\n_c: {v:1, if {}.missing {(\"y\"):1}, if {}.missing2 {x:2}}",
+        "o: _c.x\n_c: {v:1, if {}.missing {(\"y\"):1}, if {}.missing2 {x:2}}",
+        "o: _c.x\n_c: {v:1, if {}.missing {(\"y\"):1}, if true {x:2}}",
+        "o: _c.w\n_c: {v:1, if {}.missing {(\"y\"):1}, if true {x:2}}",
+    ] {
+        compare(source, &["export", "-"])?;
+    }
+    Ok(())
+}
