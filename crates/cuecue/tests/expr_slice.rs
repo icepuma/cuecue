@@ -104,6 +104,7 @@ fn failed_collections_and_scope_links_have_distinct_operands() -> Result<(), Err
         let v = ctx.lookup(root, name).expect("declared field");
         let (actual, args) = ctx.expr(v);
         assert_eq!(actual, op, "{name}");
+        assert_eq!(ctx.incomplete_kind(args[0]), kind, "{name}");
         assert_eq!(ctx.is_concrete(args[0]), concrete, "{name}");
         assert_eq!(ctx.incomplete_kind(args[0]), kind, "{name}");
     }
@@ -124,6 +125,50 @@ fn comparing_validator_arguments_does_not_evaluate_list_members() -> Result<(), 
     for (name, op) in [("same", Op::Call), ("longer", Op::Or), ("count", Op::Or)] {
         let v = ctx.lookup(root, name).expect("declared field");
         assert_eq!(ctx.eval_expr(v).0, op, "{name}");
+    }
+    Ok(())
+}
+
+#[test]
+fn incomplete_kind_uses_surviving_alternatives() -> Result<(), Error> {
+    let mut ctx = Context::new();
+    let root = ctx.compile_str("in.cue", "a: int | [1/0], b: {x: {}.n} | 1, c: [1/0,...]")?;
+    for name in ["a", "b"] {
+        let v = ctx.lookup(root, name).expect("choice");
+        assert_eq!(ctx.incomplete_kind(v), Kind::INT);
+        assert_eq!(ctx.expr(v).0, Op::Or);
+        let (op, args) = ctx.eval_expr(v);
+        assert_eq!(op, Op::None);
+        assert_eq!(ctx.incomplete_kind(args[0]), Kind::INT);
+    }
+    let list = ctx.lookup(root, "c").expect("failed list");
+    assert_eq!(ctx.default(list), None);
+    Ok(())
+}
+
+#[test]
+fn evaluated_choices_compare_the_data_in_each_default() -> Result<(), Error> {
+    let mut ctx = Context::new();
+    let root = ctx.compile_str(
+        "in.cue",
+        "
+        a: *[...int] | []
+        b: *[1,...int] | [int]
+        c: *{x:1} | {x:1,y?:int}
+        d: *{x:1,y?:int} | {...}
+    ",
+    )?;
+    for (name, expected) in [
+        ("a", Op::None),
+        ("b", Op::None),
+        ("c", Op::None),
+        ("d", Op::Or),
+    ] {
+        let v = ctx.lookup(root, name).expect("choice");
+        assert_eq!(ctx.expr(v).0, Op::Or, "{name}");
+        let data = ctx.eval(v);
+        assert_eq!(ctx.expr(data).0, expected, "{name}");
+        assert_eq!(ctx.eval_expr(v).0, expected, "{name}");
     }
     Ok(())
 }

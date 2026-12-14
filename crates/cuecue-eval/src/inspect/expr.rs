@@ -286,6 +286,8 @@ impl Runtime {
         let tx = self.eng.store.vm(t);
         tx.arc_type = ArcType::Member;
         tx.conjuncts.push(c);
+        // Go's remakeValue manifests the operand before attaching its parent.
+        self.eng.finalize(t);
         t
     }
 

@@ -374,6 +374,13 @@ impl Runtime {
         )
     }
 
+    // Go's Vertex.IsData also includes vertices without conjuncts. A Rust
+    // disjunction overlay retains the original declaration to replay its choices.
+    fn is_data(&self, v: VertexId) -> bool {
+        let x = self.eng.store.v(v);
+        x.evaluated_data() || x.conjuncts.is_empty() || x.has_choices()
+    }
+
     // Under OpenLists, a list without an ellipsis can still grow.
     // ConcreteDefault closes only lists with an explicit ellipsis.
     fn list_closed(&mut self, v: VertexId, defaults: bool) -> bool {
@@ -397,9 +404,8 @@ impl Runtime {
             return false;
         }
         let extra = &ys[xs.len()..];
-        let closed = s.options.final_data
-            || self.eng.store.v(b).evaluated_data()
-            || self.list_closed(b, s.options.defaults());
+        let closed =
+            s.options.final_data || self.is_data(b) || self.list_closed(b, s.options.defaults());
         if closed && extra.is_empty() {
             return true;
         }
@@ -449,7 +455,7 @@ impl Runtime {
                     if !constraint {
                         return s.fail(Failure::Absent(a.label));
                     }
-                    if s.options.final_data || self.eng.store.v(y).evaluated_data() {
+                    if s.options.final_data || self.is_data(y) {
                         continue;
                     }
                     // Go: a field `y` does not accept is bottom there, so subsumed
@@ -484,7 +490,8 @@ impl Runtime {
                 return s.fail(Failure::Extra(b.label));
             }
             if let Some(a) = self.constraint_field(wx, b.label)
-                && !self.subsumes_at(a, b.value, s)
+                && (self.eng.store.v(a).arc_type < self.eng.store.v(b.value).arc_type
+                    || !self.subsumes_at(a, b.value, s))
             {
                 return false;
             }
@@ -494,7 +501,7 @@ impl Runtime {
 
     /// Go's `subsumer.patterns`: the pattern constraints of `x` against those of `y`.
     fn patterns_subsume(&mut self, x: VertexId, y: VertexId, x_closed: bool, s: &mut Sub) -> bool {
-        let final_data = s.options.final_data || self.eng.store.v(y).evaluated_data();
+        let final_data = s.options.final_data || self.is_data(y);
         let (px, py) = (self.patterns(x), self.patterns(y));
         if py.is_empty() {
             // Any field `x`'s patterns allow is bottom in a closed `y`.

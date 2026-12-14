@@ -379,20 +379,15 @@ impl Runtime {
 
     /// The kinds `v` can still take (Go `IncompleteKind`).
     pub fn incomplete_kind(&mut self, v: VertexId) -> Kind {
-        if self.eng.finalized_fault(v).is_some() {
+        self.eng.finalize(v);
+        self.vertex_kind(v)
+    }
+
+    fn vertex_kind(&mut self, v: VertexId) -> Kind {
+        if self.eng.fault(v).is_some() {
             return Kind::BOTTOM;
         }
-        // A disjunction is of the kinds of its terms (Go's `Disjunction.Kind`), unevaluated
-        // as `disjunction` splits them; a disjunct (such as the vertex `default` returns, Go's
-        // `ConcreteDefault`) is of its own value.
-        if !self.eng.store.v(v).is_disjunct
-            && let Some(d) = self.expr_disjunction(v)
-        {
-            return d.values.iter().fold(Kind::BOTTOM, |k, &x| {
-                k | self.eng.kind_of(&Value::Vertex(x))
-            });
-        }
-        // Go's `Vertex.Kind`: `_|_` for an incomplete value too.
+        // Vertex.Kind uses surviving alternatives, not the terms written in Expr.
         self.eng.kind_of(&Value::Vertex(v))
     }
 
@@ -498,7 +493,10 @@ impl Runtime {
 
     /// Go's `Value.Default`, including tied defaults and explicit open lists.
     pub fn concrete_default(&mut self, v: VertexId) -> Option<VertexId> {
-        self.eng.expand(v);
+        self.eng.finalize(v);
+        if self.eng.fault(v).is_some() {
+            return None;
+        }
         self.eng.concrete_default(v)
     }
 

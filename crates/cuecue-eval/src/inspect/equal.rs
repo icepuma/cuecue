@@ -82,7 +82,8 @@ impl Runtime {
             return false;
         }
         if dx.is_empty() {
-            let (kx, ky) = (self.incomplete_kind(x), self.incomplete_kind(y));
+            // Compare the current base values without forcing validator arguments.
+            let (kx, ky) = (self.vertex_kind(x), self.vertex_kind(y));
             // An int and a float may still be equal; other kinds may not.
             if kx != ky
                 && ((kx | Kind::NUMBER) != Kind::NUMBER || (ky | Kind::NUMBER) != Kind::NUMBER)

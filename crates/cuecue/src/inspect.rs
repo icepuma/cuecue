@@ -1093,7 +1093,13 @@ mod recursion_tests {
         assert_eq!((tags.values.len(), tags.default), (2, Some(0)));
         assert_eq!(ctx.list_info(tags.values[0]), Some(false));
         assert_eq!(ctx.list_info(tags.values[1]), Some(true));
-        assert_eq!(ctx.incomplete_kind(fs[1].value), Kind::NULL | Kind::STRUCT);
+        // Go keeps the recursive reference in Expr, but only null survives
+        // evaluation of the optional field in its enclosing definition.
+        assert_eq!(ctx.incomplete_kind(n.values[0]), Kind::NULL);
+        assert_eq!(ctx.incomplete_kind(n.values[1]), Kind::STRUCT);
+        assert_eq!(ctx.incomplete_kind(fs[1].value), Kind::NULL);
+        assert_eq!(ctx.kind(fs[1].value), Kind::NULL);
+        assert!(ctx.is_concrete(fs[1].value));
     }
 
     #[test]
