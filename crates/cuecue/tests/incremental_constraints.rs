@@ -200,3 +200,33 @@ fn selected_literal_reaches_a_changed_yaml_consumer() -> Result<(), Box<dyn std:
     assert_eq!(ctx.export_json(second.value())?, expected);
     Ok(())
 }
+
+#[test]
+fn frozen_edit_releases_obsolete_bound_sources() -> Result<(), Box<dyn std::error::Error>> {
+    let source = |pad| {
+        package(&format!(
+            "pad: {pad}, base: 2, direct: >=(base+1), ref: >=base, selected: +(0x11 | *0x12)"
+        ))
+    };
+    let mut ctx = Context::new();
+    let old = source(0)?;
+    let parsed = std::sync::Arc::downgrade(&old.files[0].parsed);
+    let first = ctx.build_incremental(&old, None)?;
+    let edited = source(10000)?;
+    let second = ctx.build_incremental(&edited, Some(&first))?;
+    assert!(second.reused_fields().iter().any(|field| field == "direct"));
+    let frozen = ctx.freeze(second.value());
+    drop(old);
+    drop(ctx);
+    assert!(parsed.upgrade().is_none());
+
+    let mut worker = Context::new();
+    let schema = frozen.thaw(&mut worker);
+    let data = worker.compile_str("extra.cue", "direct: 3, ref: 2")?;
+    let result = worker.unify(&[schema, data]);
+    assert_eq!(
+        worker.export_json(result)?,
+        r#"{"pad":10000,"base":2,"direct":3,"ref":2,"selected":18}"#
+    );
+    Ok(())
+}

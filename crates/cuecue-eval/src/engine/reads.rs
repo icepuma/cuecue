@@ -434,9 +434,13 @@ impl Engine {
         {
             return false;
         }
-        // The selected scalar literal is immutable. It supplies the spelling
-        // for encoders. The fresh conjunct supplies the diagnostic position.
+        // A selected literal can belong to another declaration. Let the
+        // scheduler resolve it unless the new conjunct supplies it directly.
         let literal = src.extra.as_ref().and_then(|extra| extra.literal);
+        if literal.is_some_and(|lit| lit != *x) {
+            return false;
+        }
+        let literal = literal.map(|_| *y);
         let known = src.fields_known;
         self.meet(field, value.clone(), self.prog.pos(*y), to.close.def.id);
         if self.stop_reason().is_some() {
@@ -506,33 +510,42 @@ impl Engine {
                     (Ir::Unify(..) | Ir::Disjunction { .. }, _)
                     | (_, Ir::Unify(..) | Ir::Disjunction { .. }) => return,
                     (a, b) if self.prog.pos(x) == pos => {
-                        let direct = match value {
-                            Value::Bound(op, ..) => matches!((a, b),
-                                (Ir::Bound { op: left, .. }, Ir::Bound { op: right, .. })
-                                    if left == op && right == op),
-                            _ => {
-                                src.scalar_def == from.close.def.id
-                                    && std::mem::discriminant(a) == std::mem::discriminant(b)
-                                    && matches!(
-                                        a,
-                                        Ir::Null
-                                            | Ir::Bool(_)
-                                            | Ir::Num(_)
-                                            | Ir::Str(_)
-                                            | Ir::Bytes(_)
-                                            | Ir::Binary { .. }
-                                            | Ir::Interpolation { .. }
-                                            | Ir::Slice { .. }
-                                            | Ir::Call { .. }
-                                            | Ir::Unary {
-                                                op: crate::ir::UnOp::Neg | crate::ir::UnOp::Not,
-                                                ..
-                                            }
-                                    )
-                                    && self.closing_call(x).is_none()
+                        let saved = match (value, a, b) {
+                            // A reference can supply a position outside this
+                            // term. Resolve it again in the new environment.
+                            (
+                                Value::Bound(op, inner, source),
+                                Ir::Bound { op: left, x },
+                                Ir::Bound { op: right, x: next },
+                            ) if left == op && right == op && self.prog.pos(*x) == *source => {
+                                Value::Bound(*op, inner.clone(), self.prog.pos(*next))
                             }
+                            (Value::Bound(..), _, _) => return,
+                            _ if src.scalar_def == from.close.def.id
+                                && std::mem::discriminant(a) == std::mem::discriminant(b)
+                                && matches!(
+                                    a,
+                                    Ir::Null
+                                        | Ir::Bool(_)
+                                        | Ir::Num(_)
+                                        | Ir::Str(_)
+                                        | Ir::Bytes(_)
+                                        | Ir::Binary { .. }
+                                        | Ir::Interpolation { .. }
+                                        | Ir::Slice { .. }
+                                        | Ir::Call { .. }
+                                        | Ir::Unary {
+                                            op: crate::ir::UnOp::Neg | crate::ir::UnOp::Not,
+                                            ..
+                                        }
+                                )
+                                && self.closing_call(x).is_none() =>
+                            {
+                                value.clone()
+                            }
+                            _ => return,
                         };
-                        if !direct || target.replace((field, y, to.env)).is_some() {
+                        if target.replace(((field, y, to.env), saved)).is_some() {
                             return;
                         }
                     }
@@ -540,11 +553,11 @@ impl Engine {
                 }
             }
         }
-        if let Some(key) = target
+        if let Some((key, saved)) = target
             && let Some(t) = &mut self.tracking
             && let Some(Some(label)) = t.field(&self.store, field)
         {
-            t.tasks.insert(key, (label, value.clone()));
+            t.tasks.insert(key, (label, saved));
         }
     }
 
