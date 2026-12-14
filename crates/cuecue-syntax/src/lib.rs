@@ -42,6 +42,7 @@ mod diagnostic;
 pub mod go;
 pub mod lexer;
 pub mod literal;
+pub mod module_path;
 mod parser;
 pub mod scope;
 pub mod semver;

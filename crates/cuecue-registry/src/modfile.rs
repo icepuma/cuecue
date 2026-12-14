@@ -259,23 +259,7 @@ impl ModFile {
 
     /// Validates derived invariants (`File.init`).
     pub(crate) fn init(&self, strict: bool) -> Result<(), String> {
-        let (main_path, main_major) = match split_path_version(&self.module) {
-            (path, major, true) => {
-                if semver::major(major) != major {
-                    return Err(format!(
-                        "module path {} should contain the major version only",
-                        self.module
-                    ));
-                }
-                (path, major)
-            }
-            ("", _, _) => return Err("empty module path".into()),
-            (path, _, _) => {
-                module::check_path_without_version(path)
-                    .map_err(|e| format!("module path {path:?} is not valid: {e}"))?;
-                (path, "v0")
-            }
-        };
+        let (main_path, main_major) = cuecue_syntax::module_path::split_main_path(&self.module)?;
         if let Some(v) = &self.language {
             if !semver::is_valid(v) {
                 return Err(format!("language version {v:?} is not well formed"));
@@ -303,9 +287,7 @@ impl ModFile {
                 ));
             }
         }
-        Version::new(&format!("{main_path}@{main_major}"), "")
-            .map(drop)
-            .map_err(|e| e.to_string())
+        cuecue_syntax::module_path::check_main_version(main_path, main_major)
     }
 }
 

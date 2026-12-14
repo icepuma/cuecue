@@ -3,6 +3,9 @@
 
 use crate::error::{Error, Result};
 use crate::semver;
+use cuecue_syntax::module_path;
+pub(crate) use cuecue_syntax::module_path::is_oci_repository;
+pub use cuecue_syntax::module_path::{check_path_without_version, split_path_version};
 use std::cmp::Ordering;
 use std::fmt;
 
@@ -118,14 +121,6 @@ impl fmt::Display for Version {
         } else {
             write!(f, "{}@{}", self.base_path(), self.version)
         }
-    }
-}
-
-/// Splits `path@version`; `ok` is false if there is no `@` or the version is empty.
-pub fn split_path_version(path: &str) -> (&str, &str, bool) {
-    match path.split_once('@') {
-        Some((p, v)) => (p, v, !v.is_empty()),
-        None => (path, "", false),
     }
 }
 
@@ -253,51 +248,7 @@ pub(crate) fn check(path: &str, version: &str) -> Result<()> {
 
 /// `module.CheckPath`: a module path, optionally with a major version.
 pub fn check_path(mpath: &str) -> Result<()> {
-    if mpath == "local" {
-        return Ok(());
-    }
-    let wrap = |e: String| invalid_path("module", mpath, e);
-    let base = match split_path_version(mpath) {
-        (base, vers, true) => {
-            if semver::major(vers) != vers {
-                return Err(wrap("path can contain major version only".into()));
-            }
-            if vers.len() > 128 {
-                return Err(wrap(format!("non-conforming version {vers:?}")));
-            }
-            base
-        }
-        _ => mpath,
-    };
-    check_path_without_version(base).map_err(wrap)
-}
-
-/// `module.CheckPathWithoutVersion`; the error is the bare reason.
-pub fn check_path_without_version(base: &str) -> std::result::Result<(), String> {
-    if split_path_version(base).2 {
-        return Err("module path inappropriately contains version".into());
-    }
-    check_elems(base, Kind::Module)?;
-    let first = base.split('/').next().unwrap_or("");
-    if first.is_empty() {
-        return Err("leading slash".into());
-    }
-    if !first.contains('.') {
-        return Err("missing dot in first path element".into());
-    }
-    if base.starts_with('-') {
-        return Err("leading dash in first path element".into());
-    }
-    if let Some(c) = first
-        .chars()
-        .find(|&c| !(c == '-' || c == '.' || c.is_ascii_digit() || c.is_ascii_lowercase()))
-    {
-        return Err(format!("invalid char {c:?} in first path element"));
-    }
-    if !is_oci_repository(base) {
-        return Err("path does not conform to OCI repository name restrictions; see https://github.com/opencontainers/distribution-spec/blob/HEAD/spec.md#pulling-manifests".into());
-    }
-    Ok(())
+    module_path::check_path(mpath).map_err(|e| invalid_path("module", mpath, e))
 }
 
 /// `module.CheckImportPath`.
@@ -315,128 +266,12 @@ pub fn check_import_path(path: &str) -> Result<()> {
             "import paths can only contain a major version specifier".into(),
         ));
     }
-    check_elems(&parts.path, Kind::Import).map_err(wrap)
+    module_path::check_import_elements(&parts.path).map_err(wrap)
 }
 
 /// `module.CheckFilePath`.
 pub fn check_file_path(path: &str) -> Result<()> {
-    check_elems(path, Kind::File).map_err(|e| invalid_path("file", path, e))
-}
-
-/// Whether `s` matches the OCI distribution repository name grammar
-/// (`[a-z0-9]+((\.|_|__|-+)[a-z0-9]+)*` components joined by `/`).
-pub(crate) fn is_oci_repository(s: &str) -> bool {
-    s.split('/').all(|comp| {
-        let b = comp.as_bytes();
-        let alnum = |c: u8| c.is_ascii_lowercase() || c.is_ascii_digit();
-        let mut i = 0;
-        loop {
-            let start = i;
-            while i < b.len() && alnum(b[i]) {
-                i += 1;
-            }
-            if i == start {
-                return false;
-            }
-            if i == b.len() {
-                return true;
-            }
-            match b[i] {
-                b'.' => i += 1,
-                b'_' => i += if b.get(i + 1) == Some(&b'_') { 2 } else { 1 },
-                b'-' => {
-                    while i < b.len() && b[i] == b'-' {
-                        i += 1;
-                    }
-                }
-                _ => return false,
-            }
-        }
-    })
-}
-
-#[derive(Clone, Copy, PartialEq)]
-enum Kind {
-    Module,
-    Import,
-    File,
-}
-
-const BAD_WINDOWS_NAMES: [&str; 22] = [
-    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
-    "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
-];
-
-fn check_elems(path: &str, kind: Kind) -> std::result::Result<(), String> {
-    if path.is_empty() {
-        return Err("empty string".into());
-    }
-    if path.starts_with('-') && kind != Kind::File {
-        return Err("leading dash".into());
-    }
-    if path.contains("//") {
-        return Err("double slash".into());
-    }
-    if path.ends_with('/') {
-        return Err("trailing slash".into());
-    }
-    path.split('/').try_for_each(|e| check_elem(e, kind))
-}
-
-fn check_elem(elem: &str, kind: Kind) -> std::result::Result<(), String> {
-    if elem.is_empty() {
-        return Err("empty path element".into());
-    }
-    if elem.bytes().all(|c| c == b'.') {
-        return Err(format!("invalid path element {elem:?}"));
-    }
-    let (first, last) = (elem.as_bytes()[0], elem.as_bytes()[elem.len() - 1]);
-    if kind == Kind::Module {
-        if matches!(first, b'.' | b'_' | b'-') {
-            return Err(format!("leading {:?} in path element", first as char));
-        }
-        if matches!(last, b'.' | b'_' | b'-') {
-            return Err(format!("trailing {:?} in path element", last as char));
-        }
-    } else if last == b'.' {
-        return Err("trailing dot in path element".into());
-    }
-    for r in elem.chars() {
-        let mod_ok = |r: char| {
-            r == '-' || r == '.' || r == '_' || r.is_ascii_digit() || r.is_ascii_lowercase()
-        };
-        let ok = match kind {
-            Kind::Module => mod_ok(r),
-            Kind::Import => mod_ok(r) || r == '+' || r == '~' || r.is_ascii_uppercase(),
-            Kind::File => {
-                if r.is_ascii() {
-                    r.is_ascii_alphanumeric() || "!#$%&()+,-.=@[]^_{}~ ".contains(r)
-                } else {
-                    r.is_alphabetic()
-                }
-            }
-        };
-        if !ok {
-            return Err(format!("invalid char {r:?}"));
-        }
-    }
-    let short = elem.split('.').next().unwrap_or(elem);
-    if BAD_WINDOWS_NAMES
-        .iter()
-        .any(|b| b.eq_ignore_ascii_case(short))
-    {
-        return Err(format!(
-            "{short:?} disallowed as path element component on Windows"
-        ));
-    }
-    if kind != Kind::File
-        && let Some(t) = short.rfind('~')
-        && t < short.len() - 1
-        && short[t + 1..].bytes().all(|c| c.is_ascii_digit())
-    {
-        return Err("trailing tilde and digits in path element".into());
-    }
-    Ok(())
+    module_path::check_file_path(path).map_err(|e| invalid_path("file", path, e))
 }
 
 /// `module.EscapePath`: upper-case letters become `!` + lower case, for case-insensitive file
@@ -451,7 +286,7 @@ pub fn escape_version(v: &str) -> Result<String> {
     if !semver::is_valid(v) {
         return Err(invalid_version(v, "version is not in semver syntax"));
     }
-    if check_elem(v, Kind::File).is_err() || v.contains('!') {
+    if module_path::check_file_path(v).is_err() || v.contains('!') {
         return Err(invalid_version(v, "disallowed version string"));
     }
     Ok(escape_string(v))

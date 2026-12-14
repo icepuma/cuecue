@@ -1,0 +1,258 @@
+//! CUE module paths and the path rules shared with imports and module files.
+
+use crate::semver;
+
+/// Splits `path@version`; `ok` is false if there is no `@` or the version is empty.
+pub fn split_path_version(path: &str) -> (&str, &str, bool) {
+    match path.split_once('@') {
+        Some((p, v)) => (p, v, !v.is_empty()),
+        None => (path, "", false),
+    }
+}
+
+/// Read the module field as in Go's `modfiledata.File.init`. A path without
+/// a suffix defaults to v0. Explicit versions are checked before dependencies.
+pub fn split_main_path(module: &str) -> Result<(&str, &str), String> {
+    match split_path_version(module) {
+        (path, major, true) => {
+            if semver::major(major) != major {
+                return Err(format!(
+                    "module path {module} should contain the major version only"
+                ));
+            }
+            Ok((path, major))
+        }
+        ("", _, _) => Err("empty module path".into()),
+        (path, _, _) => {
+            check_path_without_version(path)
+                .map_err(|e| format!("module path {path:?} is not valid: {e}"))?;
+            Ok((path, "v0"))
+        }
+    }
+}
+
+/// Check the qualified main module after language and dependency validation.
+/// This second step gives explicit and implicit major versions distinct errors.
+pub fn check_main_version(path: &str, major: &str) -> Result<(), String> {
+    if path == "local" {
+        return Err("module 'local' cannot have version".into());
+    }
+    let qualified = format!("{path}@{major}");
+    check_path(&qualified).map_err(|e| format!("malformed module path {qualified:?}: {e}"))
+}
+
+/// `module.CheckPath`: a module path, optionally with a major version.
+pub fn check_path(mpath: &str) -> Result<(), String> {
+    if mpath == "local" {
+        return Ok(());
+    }
+    let base = match split_path_version(mpath) {
+        (base, vers, true) => {
+            if semver::major(vers) != vers {
+                return Err("path can contain major version only".into());
+            }
+            if vers.len() > 128 {
+                return Err(format!("non-conforming version {vers:?}"));
+            }
+            base
+        }
+        _ => mpath,
+    };
+    check_path_without_version(base)
+}
+
+/// `module.CheckPathWithoutVersion`; the error is the bare reason.
+pub fn check_path_without_version(base: &str) -> Result<(), String> {
+    if split_path_version(base).2 {
+        return Err("module path inappropriately contains version".into());
+    }
+    check_elems(base, Kind::Module)?;
+    let first = base.split('/').next().unwrap_or("");
+    if first.is_empty() {
+        return Err("leading slash".into());
+    }
+    if !first.contains('.') {
+        return Err("missing dot in first path element".into());
+    }
+    if base.starts_with('-') {
+        return Err("leading dash in first path element".into());
+    }
+    if let Some(c) = first
+        .chars()
+        .find(|&c| !(c == '-' || c == '.' || c.is_ascii_digit() || c.is_ascii_lowercase()))
+    {
+        return Err(format!("invalid char {c:?} in first path element"));
+    }
+    if !is_oci_repository(base) {
+        return Err("path does not conform to OCI repository name restrictions; see https://github.com/opencontainers/distribution-spec/blob/HEAD/spec.md#pulling-manifests".into());
+    }
+    Ok(())
+}
+
+/// Check the path component of an import after removing its version and qualifier.
+pub fn check_import_elements(path: &str) -> Result<(), String> {
+    check_elems(path, Kind::Import)
+}
+
+/// Check a file path relative to the module root.
+pub fn check_file_path(path: &str) -> Result<(), String> {
+    check_elems(path, Kind::File)
+}
+
+/// Whether `s` matches the OCI distribution repository name grammar
+/// (`[a-z0-9]+((\.|_|__|-+)[a-z0-9]+)*` components joined by `/`).
+pub fn is_oci_repository(s: &str) -> bool {
+    s.split('/').all(|comp| {
+        let b = comp.as_bytes();
+        let alnum = |c: u8| c.is_ascii_lowercase() || c.is_ascii_digit();
+        let mut i = 0;
+        loop {
+            let start = i;
+            while i < b.len() && alnum(b[i]) {
+                i += 1;
+            }
+            if i == start {
+                return false;
+            }
+            if i == b.len() {
+                return true;
+            }
+            match b[i] {
+                b'.' => i += 1,
+                b'_' => i += if b.get(i + 1) == Some(&b'_') { 2 } else { 1 },
+                b'-' => {
+                    while i < b.len() && b[i] == b'-' {
+                        i += 1;
+                    }
+                }
+                _ => return false,
+            }
+        }
+    })
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    Module,
+    Import,
+    File,
+}
+
+const BAD_WINDOWS_NAMES: [&str; 22] = [
+    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
+    "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+];
+
+fn check_elems(path: &str, kind: Kind) -> Result<(), String> {
+    if path.is_empty() {
+        return Err("empty string".into());
+    }
+    if path.starts_with('-') && kind != Kind::File {
+        return Err("leading dash".into());
+    }
+    if path.contains("//") {
+        return Err("double slash".into());
+    }
+    if path.ends_with('/') {
+        return Err("trailing slash".into());
+    }
+    path.split('/').try_for_each(|e| check_elem(e, kind))
+}
+
+fn check_elem(elem: &str, kind: Kind) -> Result<(), String> {
+    if elem.is_empty() {
+        return Err("empty path element".into());
+    }
+    if elem.bytes().all(|c| c == b'.') {
+        return Err(format!("invalid path element {elem:?}"));
+    }
+    let (first, last) = (elem.as_bytes()[0], elem.as_bytes()[elem.len() - 1]);
+    if kind == Kind::Module {
+        if matches!(first, b'.' | b'_' | b'-') {
+            return Err(format!("leading {:?} in path element", first as char));
+        }
+        if matches!(last, b'.' | b'_' | b'-') {
+            return Err(format!("trailing {:?} in path element", last as char));
+        }
+    } else if last == b'.' {
+        return Err("trailing dot in path element".into());
+    }
+    for r in elem.chars() {
+        let mod_ok = |r: char| {
+            r == '-' || r == '.' || r == '_' || r.is_ascii_digit() || r.is_ascii_lowercase()
+        };
+        let ok = match kind {
+            Kind::Module => mod_ok(r),
+            Kind::Import => mod_ok(r) || r == '+' || r == '~' || r.is_ascii_uppercase(),
+            Kind::File => {
+                if r.is_ascii() {
+                    r.is_ascii_alphanumeric() || "!#$%&()+,-.=@[]^_{}~ ".contains(r)
+                } else {
+                    r.is_alphabetic()
+                }
+            }
+        };
+        if !ok {
+            return Err(format!("invalid char {r:?}"));
+        }
+    }
+    let short = elem.split('.').next().unwrap_or(elem);
+    if BAD_WINDOWS_NAMES
+        .iter()
+        .any(|b| b.eq_ignore_ascii_case(short))
+    {
+        return Err(format!(
+            "{short:?} disallowed as path element component on Windows"
+        ));
+    }
+    if kind != Kind::File
+        && let Some(t) = short.rfind('~')
+        && t < short.len() - 1
+        && short[t + 1..].bytes().all(|c| c.is_ascii_digit())
+    {
+        return Err("trailing tilde and digits in path element".into());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn module_elements() {
+        for (path, reason) in [
+            ("/foo.com", "empty path element"),
+            ("foo.com/", "trailing slash"),
+            ("foo.com//bar", "double slash"),
+            ("foo.com/../bar", r#"invalid path element "..""#),
+            ("foo.com/.bar", "leading '.' in path element"),
+            ("foo.com/x-", "trailing '-' in path element"),
+            ("foo_bar.com", "invalid char '_' in first path element"),
+            ("foo.com/é", "invalid char 'é'"),
+            (
+                "foo.com/aux.txt",
+                r#""aux" disallowed as path element component on Windows"#,
+            ),
+        ] {
+            assert_eq!(
+                check_path_without_version(path),
+                Err(reason.to_owned()),
+                "{path}"
+            );
+        }
+        assert!(is_oci_repository("example.org/a__b--c.d"));
+        assert!(!is_oci_repository("example.org/a___b"));
+        assert!(!is_oci_repository("example..org/a"));
+    }
+
+    #[test]
+    fn major_version_tag_limit() {
+        let major = format!("v{}", "1".repeat(127));
+        assert_eq!(check_path(&format!("example.org@{major}")), Ok(()));
+        assert_eq!(
+            check_path(&format!("example.org@{major}1")),
+            Err(format!(r#"non-conforming version "{major}1""#))
+        );
+    }
+}

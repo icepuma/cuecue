@@ -2,6 +2,7 @@
 //! Full module-file handling (dependencies, validation for publishing) is `cuecue-registry`'s.
 
 use cuecue_syntax::literal::unquote;
+use cuecue_syntax::module_path;
 use cuecue_syntax::{Ast, Decl, ExprKind, Label, parse_file};
 
 use crate::error::LoadError;
@@ -31,7 +32,7 @@ pub struct Module {
 impl Module {
     /// The module path without its major version suffix.
     pub fn path_unversioned(&self) -> &str {
-        self.path.split('@').next().unwrap_or(&self.path)
+        module_path::split_path_version(&self.path).0
     }
 
     /// Check a module file or its local overlay for a top-level `deps` field.
@@ -102,17 +103,15 @@ pub(crate) fn parse_module(root: &str, src: &str, display: &str) -> Result<Modul
         ));
     };
     cuecue_syntax::version::module_schema(&version).map_err(LoadError::new)?;
-    if cuecue_syntax::semver::canonical(&version) != version {
-        return Err(LoadError::new(format!(
-            "invalid module file {display}: language version {version} is not canonical"
-        )));
-    }
     let path = get("module").unwrap_or_default();
-    if path.is_empty() {
-        return Err(LoadError::new(format!(
-            "invalid module file {display}: empty module path"
+    let invalid = |reason| LoadError::new(format!("invalid module file {display}: {reason}"));
+    let (main_path, major) = module_path::split_main_path(&path).map_err(invalid)?;
+    if cuecue_syntax::semver::canonical(&version) != version {
+        return Err(invalid(format!(
+            "language version {version} is not canonical"
         )));
     }
+    module_path::check_main_version(main_path, major).map_err(invalid)?;
     Ok(Module {
         root: root.to_owned(),
         display_root: None,
@@ -158,6 +157,52 @@ mod tests {
         ] {
             let msg = err(&format!(r#"module: "a.b", language: version: "{v}""#));
             assert!(msg.contains(expected), "{msg}");
+        }
+    }
+
+    #[test]
+    fn main_module_paths() {
+        let read = |path: &str| {
+            let src = format!(r#"module: "{path}", language: version: "v0.18.0""#);
+            parse_module("", &src, "cue.mod/module.cue")
+        };
+        for path in ["example.org", "example.org/a__b@v0", "example.org/lib@v12"] {
+            let module = read(path).unwrap();
+            assert_eq!(module.path, path);
+        }
+        for (path, reason) in [
+            ("", "empty module path"),
+            (
+                "foo",
+                r#"module path "foo" is not valid: missing dot in first path element"#,
+            ),
+            (
+                "foo@v1",
+                r#"malformed module path "foo@v1": missing dot in first path element"#,
+            ),
+            (
+                "example.org/A",
+                r#"module path "example.org/A" is not valid: invalid char 'A'"#,
+            ),
+            (
+                "example.org/A@v2",
+                r#"malformed module path "example.org/A@v2": invalid char 'A'"#,
+            ),
+            ("local@v0", "module 'local' cannot have version"),
+        ] {
+            assert_eq!(
+                read(path).unwrap_err().0,
+                format!("invalid module file cue.mod/module.cue: {reason}")
+            );
+        }
+        for suffix in ["1", "v01", "v1.2", "v1.2.3", "v1/x", "v1@v2", "latest"] {
+            let path = format!("example.org/lib@{suffix}");
+            assert_eq!(
+                read(&path).unwrap_err().0,
+                format!(
+                    "invalid module file cue.mod/module.cue: module path {path} should contain the major version only"
+                )
+            );
         }
     }
 }
