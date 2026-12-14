@@ -942,6 +942,19 @@ impl<'a> Loader<'a> {
             }).into());
         }
         let mut inst = self.instance(loc, b, dir, path, path);
+        // Go load.importPkg adds a missing major only for resolved dependencies.
+        let mut id = ip.unqualified();
+        if ip.version.is_empty()
+            && let Some((_, version)) = loc.dep.and_then(|m| m.rsplit_once('@'))
+        {
+            id.push('@');
+            id.push_str(version.split('.').next().unwrap_or(version));
+        }
+        if ip.explicit && ip.qualifier != implied_qualifier(&ip.path) {
+            id.push(':');
+            id.push_str(&ip.qualifier);
+        }
+        inst.id = id;
         if let Err(diagnostic) = self.finish_with(loc, &mut inst) {
             return Err(match inst.import_error {
                 Some(edge) => FailedImport {
@@ -954,7 +967,7 @@ impl<'a> Loader<'a> {
         Ok(inst)
     }
 
-    // ---- finishing: embeds, imports, fingerprints ----
+    // ---- finishing: embeds and imports ----
 
     pub(crate) fn finish(&self, inst: &mut Instance) -> Result<(), LoadError> {
         let loc = self.main_loc();
@@ -1089,9 +1102,6 @@ impl<'a> Loader<'a> {
             Self::inject_embeds(inst, &embeds)?;
         }
         inst.embeds = embeds;
-        if !self.source_only {
-            inst.compute_fingerprint();
-        }
         Ok(())
     }
 

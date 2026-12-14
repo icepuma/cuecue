@@ -10,7 +10,7 @@ use cuecue_eval::builtin::Registry;
 use cuecue_eval::{
     Bottom, ExportError, Exported, Injection, PkgId, Pos, Runtime, SourceFile, VertexId,
 };
-use cuecue_load::{FileSystem, Instance, Loader};
+use cuecue_load::{FileSystem, ImportFingerprints, Instance, Loader};
 use cuecue_syntax::SourceMap;
 
 use crate::error::{Diagnostic, Error};
@@ -458,7 +458,13 @@ impl Context {
         opts: &DataOptions,
         options: CompileOptions<'_>,
     ) -> Result<Value, Error> {
-        let id = self.compile_instance(Arc::new(inst.clone()), None, None, options)?;
+        let id = self.compile_instance(
+            Arc::new(inst.clone()),
+            None,
+            None,
+            options,
+            &inst.import_fingerprints(),
+        )?;
         let root = self.id.value(self.rt.root(id));
         if inst.data.is_empty() {
             return Ok(root);
@@ -1752,6 +1758,7 @@ impl Context {
             None,
             Some(scope),
             CompileOptions::default(),
+            &inst.import_fingerprints(),
         )?;
         Ok(self.id.value(self.rt.root(id)))
     }
@@ -1767,6 +1774,7 @@ impl Context {
         &mut self,
         dep: &Arc<Instance>,
         options: CompileOptions<'_>,
+        hashes: &ImportFingerprints<'_>,
     ) -> Result<PkgId, Error> {
         let key = ImportKey {
             package: dep.key(),
@@ -1775,7 +1783,9 @@ impl Context {
                 .as_ref()
                 .map(|m| m.resolved_module.as_ref().unwrap_or(&m.path).clone()),
             dir: self.dir.clone(),
-            fingerprint: dep.fingerprint(),
+            fingerprint: hashes
+                .get(dep)
+                .expect("import reachable from the build root"),
             scope: options.scope,
             infer_builtins: options.infer_builtins,
             import_path: options.import_path.to_owned(),
@@ -1785,7 +1795,8 @@ impl Context {
         }
         // The loader rejects cycles. Only publish an import after all its files
         // and dependencies have compiled successfully.
-        let id = self.compile_instance(Arc::clone(dep), Some(&key.package), None, options)?;
+        let id =
+            self.compile_instance(Arc::clone(dep), Some(&key.package), None, options, hashes)?;
         self.pkgs.insert(key, id);
         Ok(id)
     }
@@ -1822,6 +1833,7 @@ impl Context {
         key: Option<&str>,
         outer: Option<Value>,
         options: CompileOptions<'_>,
+        hashes: &ImportFingerprints<'_>,
     ) -> Result<PkgId, Error> {
         if !options.import_path.is_empty() {
             Arc::make_mut(&mut inst).set_import_path(options.import_path);
@@ -1842,7 +1854,7 @@ impl Context {
                 let pid = if let Some(p) = self.rt.builtin_package(imp) {
                     p
                 } else if let Some(dep) = inst.import(imp) {
-                    self.compile_import(dep, options)?
+                    self.compile_import(dep, options, hashes)?
                 } else if !imp.contains('.') {
                     // An undefined builtin package, which compiling reports.
                     continue;
@@ -1882,11 +1894,7 @@ impl Context {
         let injections = injections(&parsed);
         // Go qualifies hidden fields with build.Instance.ID(). The cache key is
         // private to this context and can contain a filesystem path.
-        let scope = if inst.id.is_empty() {
-            inst.import_path.as_str()
-        } else {
-            inst.id.as_str()
-        };
+        let scope = inst.package_id();
         self.rt
             .set_language_version(inst.language_version.as_deref().unwrap_or(""));
         let id = self.rt.new_package(&key);
@@ -2177,7 +2185,43 @@ mod tests {
     }
 
     #[test]
-    fn import_cache_shares_hidden_fields_across_import_spellings() {
+    fn import_cache_tracks_host_edits_to_nested_instances() {
+        let mut fs = import_files();
+        fs.insert(
+            "root.cue",
+            "package app\nimport \"example.org/app/middle\"\nx: middle.x",
+        );
+        let mut root = cuecue_load::Loader::new(&fs, "")
+            .load(&[".".into()])
+            .unwrap()
+            .remove(0);
+        let mut ctx = super::Context::new();
+        let original = ctx.build(&root).unwrap();
+        let before = root.fingerprint();
+        let middle = std::sync::Arc::make_mut(&mut root.imports[0].1);
+        let leaf = std::sync::Arc::make_mut(&mut middle.imports[0].1);
+        leaf.files[0] = cuecue_load::File::parse(
+            "leaf/l.cue".into(),
+            "package leaf\nx: 9".into(),
+            leaf.language_version.clone(),
+        );
+        let edited = ctx.build(&root).unwrap();
+        let mut fresh = super::Context::new();
+        let expected = fresh.build(&root).unwrap();
+        assert_eq!(
+            ctx.export_json(edited).unwrap(),
+            fresh.export_json(expected).unwrap()
+        );
+        assert_eq!(ctx.export_json(edited).unwrap(), r#"{"x":9}"#);
+        assert_eq!(ctx.export_json(original).unwrap(), r#"{"x":1}"#);
+        assert_ne!(before, root.fingerprint());
+        let count = ctx.files.len();
+        ctx.build(&root).unwrap();
+        assert_eq!(ctx.files.len(), count + 1);
+    }
+
+    #[test]
+    fn import_cache_scopes_hidden_fields_by_canonical_id() {
         let mut fs = import_files();
         fs.insert(
             "root.cue",
@@ -2197,7 +2241,12 @@ y: (a.#Input & c.#Output).x
         );
         let mut ctx = super::Context::new();
         let root = ctx.load(&fs, "", &[".".into()]).unwrap()[0];
-        assert_eq!(ctx.export_json(root).unwrap(), r#"{"x":7,"y":7}"#);
+        let x = ctx.lookup(root, "x").unwrap();
+        let y = ctx.lookup(root, "y").unwrap();
+        assert_eq!(ctx.export_json(x).unwrap(), "7");
+        // In the main module Go keeps an explicit major in build.Instance.ID().
+        assert_eq!(ctx.format(y), "int");
+        assert!(ctx.export_json(y).is_err());
     }
 
     #[test]

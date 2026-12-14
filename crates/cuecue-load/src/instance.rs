@@ -1,6 +1,6 @@
 //! What loading produces: parsed files, package instances, data files and embedded files.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
@@ -21,6 +21,7 @@ pub struct File {
     pub path: String,
     /// The source, as read.
     pub src: String,
+    /// The parse of `src`. Replace the complete file with [`File::parse`] when editing it.
     pub parsed: Arc<ParseResult>,
     /// The package clause, if any.
     pub package: Option<String>,
@@ -372,7 +373,21 @@ pub struct Instance {
     /// How `cue` identifies the instance (Go's `build.Instance.ID()`): the canonical import
     /// path (`mod.com/x@v0`, `mod.com/x@v0:pkg`) of a package named on the command line.
     pub id: String,
-    pub(crate) fingerprint: u64,
+}
+
+/// Import hashes for one borrowed instance graph. Only the lookup uses
+/// addresses. The hashes themselves depend on the inputs alone.
+#[derive(Debug)]
+pub struct ImportFingerprints<'a> {
+    root: &'a Instance,
+    hashes: HashMap<*const Instance, u64>,
+}
+
+impl ImportFingerprints<'_> {
+    /// Look up an imported instance in this graph.
+    pub fn get(&self, dep: &Instance) -> Option<u64> {
+        self.hashes.get(&std::ptr::from_ref(dep)).copied()
+    }
 }
 
 /// The inputs an instance was built from (Go: `instance_sources`), for watching and caching.
@@ -409,20 +424,17 @@ impl Instance {
             embeds: Vec::new(),
             data: Vec::new(),
             id: String::new(),
-            fingerprint: 0,
         }
     }
 
     /// A builtin package supplied by the runtime, without source files.
     pub fn builtin(path: &str) -> Self {
-        let mut inst = Self {
+        Self {
             import_path: path.into(),
             package: path.rsplit('/').next().unwrap_or(path).into(),
             id: path.into(),
             ..Self::empty()
-        };
-        inst.compute_fingerprint();
-        inst
+        }
     }
 
     /// The standalone instance for a parsed file compiled with an optional import path.
@@ -440,7 +452,6 @@ impl Instance {
             } else {
                 format!(":{}", inst.package)
             };
-            inst.compute_fingerprint();
         } else {
             inst.set_import_path(import_path);
         }
@@ -460,37 +471,79 @@ impl Instance {
         }
         path.clone_into(&mut self.import_path);
         self.package = cuecue_syntax::scope::import_qualifier(path);
-        self.compute_fingerprint();
     }
 
-    /// A hash of everything the instance's value depends on: file paths and contents, the
-    /// language version, injected tags, embedded and data files, and the fingerprints of its
-    /// imports. Two loads with the same fingerprint evaluate the same (incremental evaluation
-    /// re-evaluates a package only when this changes).
+    /// The package identity for hidden fields, including host-built instances.
+    pub fn package_id(&self) -> &str {
+        if self.id.is_empty() {
+            &self.import_path
+        } else {
+            &self.id
+        }
+    }
+
+    /// Hash the current build inputs, including transitive imports.
+    /// Hosts can replace files or dependencies after loading an instance.
     pub fn fingerprint(&self) -> u64 {
-        self.fingerprint
+        let graph = self.import_fingerprints();
+        graph.root.input_hash(&graph.hashes)
     }
 
-    pub(crate) fn compute_fingerprint(&mut self) {
+    /// Compute the hashes of all imports once for this build. The loader
+    /// rejects cycles. Visit shared dependencies before their importers.
+    pub fn import_fingerprints(&self) -> ImportFingerprints<'_> {
+        let mut hashes = HashMap::new();
+        let mut stack: Vec<_> = self
+            .imports
+            .iter()
+            .map(|(_, dep)| (dep.as_ref(), false))
+            .collect();
+        while let Some((inst, ready)) = stack.pop() {
+            let key = std::ptr::from_ref(inst);
+            if hashes.contains_key(&key) {
+                continue;
+            }
+            if ready {
+                hashes.insert(key, inst.input_hash(&hashes));
+            } else {
+                stack.push((inst, true));
+                stack.extend(inst.imports.iter().map(|(_, dep)| (dep.as_ref(), false)));
+            }
+        }
+        ImportFingerprints { root: self, hashes }
+    }
+
+    fn input_hash(&self, imports: &HashMap<*const Self, u64>) -> u64 {
         let mut h = DefaultHasher::new();
         self.package.hash(&mut h);
+        self.dir.hash(&mut h);
+        self.module
+            .as_ref()
+            .map(|m| m.resolved_module.as_ref().unwrap_or(&m.path))
+            .hash(&mut h);
+        self.package_id().hash(&mut h);
         self.language_version.hash(&mut h);
         for f in &self.files {
             f.path.hash(&mut h);
             f.src.hash(&mut h);
+            f.parsed.diagnostics.is_empty().hash(&mut h);
+            f.language_version.hash(&mut h);
+            f.imports.hash(&mut h);
             f.injections.hash(&mut h);
         }
         for e in &self.embeds {
-            e.attr.start.hash(&mut h);
+            e.file.hash(&mut h);
+            e.attr.hash(&mut h);
+            e.target.hash(&mut h);
             e.value.as_ref().ok().hash(&mut h);
             e.value.as_ref().err().map(|e| &e.0).hash(&mut h);
         }
         self.data.hash(&mut h);
         for (p, i) in &self.imports {
             p.hash(&mut h);
-            i.fingerprint.hash(&mut h);
+            imports[&Arc::as_ptr(i)].hash(&mut h);
         }
-        self.fingerprint = h.finish();
+        h.finish()
     }
 
     /// Every input of the instance, including transitive imports.

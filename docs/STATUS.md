@@ -237,6 +237,9 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 - [x] Cache successful imports by package, module, display directory and
       transitive input fingerprint. Check repeated loads, edits to a shared
       dependency, old values, repeated errors and recovery in one context.
+      Recompute hashes once per build to detect host edits to nested imports.
+      Use the Go package ID for hidden fields. Remove redundant qualifiers.
+      Keep explicit major versions and infer missing ones for resolved dependencies.
 - [ ] Debug formats such as `%#v` on an `adt.Formatter` expose Go object
       addresses. Rust currently formats the node text for these directives.
 - [x] Match `cue/benchmarks/issue3517`. Retry pending reads when a conflict

@@ -229,6 +229,8 @@ fn resolver_modules() {
         .load(&[])
         .unwrap();
     let x = insts[0].import("dep.com/x").unwrap();
+    assert_eq!(x.id, "dep.com/x@v0");
+    assert_eq!(x.import("dep.com/z").unwrap().id, "dep.com/z@v0");
     assert_eq!(
         paths(x),
         [
