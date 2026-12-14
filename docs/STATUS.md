@@ -280,6 +280,13 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       checking the value kind. Report unresolved choices at the clause.
       Compare 1,080 list and slice checks and 932 checks for comprehensions
       and operand positions with Go CUE.
+- [x] Keep the source of each operand through selectors, defaults, unary
+      plus and slices. Check 1,257 operator cases, 1,440 bound cases and
+      864 slice cases against Go CUE.
+- [x] Resolve loop bindings in their own scope. Keep earlier list items
+      when a guard reports a child error. Check ordered bounds after a
+      struct conflict. All 9,000 generated comparisons of `eval`, `def`
+      and `export` matched after fixes for 441 differences.
 - [x] Read exact decimal values and byte streams from a host. Apply the
       current limits to cached values and values transferred between contexts.
 - [x] Preserve each source position in grouped loader errors. See
@@ -692,6 +699,9 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 - [x] Check conversion to an interface before assigning the default type
       of a constant. Check nested parentheses and later uses of the result.
       Compare 246 conversions with Go CUE.
+- [x] Preserve parentheses in call diagnostics, including calls with
+      multiple results. Check constant operations before assigning the
+      arguments. Compare 23 parenthesized calls and 388 constant cases.
 - [x] Compare 324 cases for named types, aliases and channel assignments.
       Check 276 layout cases for generic structs, embedded fields, method
       values, zero-size fields and pointer indirection.
@@ -851,8 +861,8 @@ as failures. With a separate 25-second limit, both programs returned the
 same exit status, 2,257,823 output bytes and no errors for `4531.large`
 (Rust 11.70 s, Go 3.22 s).
 
-At `f625a4b7`, `e8060a65` and `3d0e724f`, Rust completed all 2,363 inputs
-within ten seconds each.
+At `f625a4b7`, `e8060a65`, `3d0e724f` and `d6e6f2fe`, Rust completed
+all 2,363 inputs within ten seconds each.
 Exit status and both output streams matched for 2,359 inputs. The same
 four Go timeouts as at `4fd12779` still count as failures.
 
