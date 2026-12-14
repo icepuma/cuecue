@@ -80,7 +80,6 @@ pub(crate) fn classify(env: &Env, args: &[String], cue: CueFiles) -> Result<Vec<
     if args.is_empty() {
         return Ok(inp);
     }
-    stat(args)?;
     let mut cfg = LoadConfig::new(env.cwd.clone());
     if args.iter().any(|a| a == "-") {
         cfg.stdin = Some(read_stdin()?);
@@ -202,27 +201,6 @@ pub(crate) struct Loaded {
     /// Per value: its instance's ID (Go's `build.Instance.ID()`) when there are several
     /// instances, else empty; `cue eval` heads its errors with it.
     pub ids: Vec<String>,
-}
-
-/// Fails like `cue` for file arguments that do not exist.
-fn stat(args: &[String]) -> Result<()> {
-    for a in args {
-        let name = a.rsplit_once(": ").map_or(a.as_str(), |(_, n)| n).trim();
-        let file = name.rsplit('/').next().unwrap_or(name);
-        let known = a.contains(": ") || cuecue_load::FileKind::of_path(file).is_some();
-        if name == "-" || name.ends_with(':') || !known {
-            continue;
-        }
-        let p = std::path::Path::new(name);
-        if !p.exists() {
-            let abs = getwd().map_or_else(|_| p.into(), |d| d.join(p));
-            return Err(Fail::new(format!(
-                "stat {}: no such file or directory",
-                abs.display()
-            )));
-        }
-    }
-    Ok(())
 }
 
 /// Host values for `@tag(x, var=name)` (`-T`).
@@ -358,7 +336,6 @@ pub(crate) fn instances(
     args: &[String],
     opts: &LoadOpts<'_>,
 ) -> Result<(Vec<cuecue::Instance>, cuecue::Context)> {
-    stat(args)?;
     let mut cfg = LoadConfig::new(env.cwd.clone());
     cfg.embed_decoder = Some(cuecue_schema::embed_decoder());
     cfg.tags = opts.tags.to_vec();

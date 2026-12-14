@@ -141,13 +141,18 @@ impl Loader<'_> {
         if matches!(a.as_str(), "std" | "cmd" | "all") {
             return Err(LoadError::new(format!("cue: {a:?} matched no packages")));
         }
-        let ip = ImportPath::parse(a);
+        // A local :* asks Go to infer the package even with an explicit
+        // package option. The selected package gets the normal import path.
+        let inferred = a.strip_suffix(":*").filter(|p| is_local(p));
+        let ip = ImportPath::parse(inferred.unwrap_or(a));
         if ip.explicit && ip.qualifier == "_" {
             return Err(LoadError::new(format!(
                 "invalid import path qualifier _ in {a:?}"
             )));
         }
-        let mode = if ip.explicit {
+        let mode = if inferred.is_some() {
+            Mode::First
+        } else if ip.explicit {
             Mode::Named(ip.qualifier.clone())
         } else {
             match self.cfg.package.as_deref() {
@@ -174,7 +179,10 @@ impl Loader<'_> {
             let out = self.match_fs(path, &mode, a)?;
             // Go's `warnUnmatched`.
             if out.is_empty() {
-                return Err(LoadError::new(format!("cue: {a:?} matched no packages")));
+                let pattern = inferred.unwrap_or(a);
+                return Err(LoadError::new(format!(
+                    "cue: {pattern:?} matched no packages"
+                )));
             }
             return Ok(out);
         }
@@ -185,7 +193,7 @@ impl Loader<'_> {
         let display = Self::local_display(path);
         let loc = self.main_loc();
         let mode = if mode == Mode::First {
-            self.dir_package(&loc, &dir, &ip)?
+            self.dir_package(&loc, &dir, &ip, inferred)?
         } else {
             mode
         };
@@ -231,14 +239,20 @@ impl Loader<'_> {
             if let Some(e) = b.no_files(&display) {
                 return Err(e);
             }
-            out.push(self.instance(&loc, b, &dir, &display, a));
+            out.push(self.instance(&loc, b, &dir, &display, inferred.unwrap_or(a)));
         }
         Ok(out)
     }
 
     /// The package of a directory argument without qualifier: the one named like the
     /// directory, else the only one (Go's `appendExpandedUnqualifiedPackagePath`).
-    fn dir_package(&self, loc: &Loc<'_>, dir: &str, ip: &ImportPath) -> Result<Mode, LoadError> {
+    fn dir_package(
+        &self,
+        loc: &Loc<'_>,
+        dir: &str,
+        ip: &ImportPath,
+        display: Option<&str>,
+    ) -> Result<Mode, LoadError> {
         let Some(names) = self.file_names(loc.fs, dir)? else {
             return Ok(Mode::First);
         };
@@ -261,7 +275,8 @@ impl Loader<'_> {
             return Ok(Mode::First);
         };
         if let Some((p, f)) = pkgs.iter().find(|(p, _)| p != first) {
-            return Err(multiple_packages(&self.rel_dir(dir), [first, p], [ff, f]));
+            let name = display.map_or_else(|| self.rel_dir(dir), str::to_owned);
+            return Err(multiple_packages(&name, [first, p], [ff, f]));
         }
         Ok(Mode::Named(first.clone()))
     }
@@ -310,7 +325,12 @@ impl Loader<'_> {
                     format!("./{r}")
                 };
                 let m = if *mode == Mode::First {
-                    self.dir_package(&loc, &dir, &ImportPath::default())?
+                    self.dir_package(
+                        &loc,
+                        &dir,
+                        &ImportPath::default(),
+                        arg.ends_with(":*").then_some(display.as_str()),
+                    )?
                 } else {
                     mode.clone()
                 };
@@ -323,7 +343,7 @@ impl Loader<'_> {
                 };
                 for b in self.import_pkg(&req)? {
                     if b.no_files(&display).is_none() {
-                        let ip = if arg.contains(':') {
+                        let ip = if arg.contains(':') && !arg.ends_with(":*") {
                             format!("{display}:{}", b.name)
                         } else {
                             display.clone()
@@ -392,49 +412,19 @@ impl Loader<'_> {
     #[allow(clippy::too_many_lines)] // mirrors Go's cueFilesPackage
     pub(crate) fn load_files(&self, args: &[&str], inputs: Inputs) -> Result<Instance, LoadError> {
         let loc = self.main_loc();
-        let mut scope = Scope::default();
         let mut b = Built::default();
         let mut data = Vec::new();
         let mut first_file = String::new();
         let mut has_data = false;
-        for (i, a) in args.iter().enumerate() {
-            if let Some(q) = a.strip_suffix(':').filter(|q| !q.contains(['/', ':'])) {
-                if i + 1 == args.len() {
-                    return Err(LoadError::new(format!(
-                        "scoped qualifier {a:?} without file"
-                    )));
-                }
-                scope = qualifier(q)?;
-                continue;
-            }
-            if a.is_empty() {
-                // Go's `filetypes.ParseArgs`.
-                return Err(LoadError::new("empty file name"));
-            }
+        for FileArg {
+            name: a,
+            kind,
+            scope,
+        } in parse_file_args(args)?
+        {
             let form = scope.form;
-            // Go's `encodingPinned`: `auto:`, `jsonschema:` and `openapi:` default their
-            // encoding to JSON (`encoding: *"json" | _`), so the file extension is not consulted.
-            let kind = match scope.kind {
-                Some(k) => k,
-                None if scope.interpretation.is_some() => FileKind::Json,
-                None if *a == "-" => FileKind::Cue,
-                None => FileKind::of_path(a).ok_or_else(|| {
-                    let ext = extension(a);
-                    LoadError::new(if ext.is_empty() {
-                        format!("no encoding specified for file {a:?}")
-                    } else {
-                        format!("unknown file extension {ext}")
-                    })
-                })?,
-            };
-            // XML without a variant (`xml+koala:`) fails when it is decoded, as Go's decoder
-            // does (`internal/encoding`).
-            let kind = match kind {
-                FileKind::Ini(f) => FileKind::Ini(scope.flavor.or(f)),
-                k => k,
-            };
             // `-` is the configured stdin, else a file named `-` (e.g. an overlay entry).
-            let path = if *a == "-" && self.cfg.stdin.is_some() {
+            let path = if a == "-" && self.cfg.stdin.is_some() {
                 Some("-".to_owned())
             } else {
                 resolve(&self.dir, a)
@@ -453,18 +443,22 @@ impl Loader<'_> {
             });
             // CUE read as a schema (`openapi+cue:`) is data to convert.
             let schema = interpretation.is_some_and(|i| i != Interpretation::Auto);
+            if path != "-" {
+                self.fs.stat(&path).map_err(|e| {
+                    let display = self.fs.display_path(&path);
+                    let reason = if e.kind() == std::io::ErrorKind::NotFound {
+                        "no such file or directory".to_owned()
+                    } else {
+                        crate::error::os_err(&e)
+                    };
+                    LoadError::new(format!("stat {display}: {reason}"))
+                })?;
+            }
             // Format only original CUE sources. In particular, never write the
             // result of protobuf extraction back to the .proto input.
-            if inputs == Inputs::CueSource {
-                if path != "-" {
-                    self.fs.stat(&path).map_err(|e| {
-                        LoadError::new(format!("stat /{path}: {}", crate::error::os_err(&e)))
-                    })?;
-                }
-                if schema || kind != FileKind::Cue {
-                    has_data = true;
-                    continue;
-                }
+            if inputs == Inputs::CueSource && (schema || kind != FileKind::Cue) {
+                has_data = true;
+                continue;
             }
             if schema || !matches!(kind, FileKind::Cue | FileKind::Unsupported("proto")) {
                 let display = self.display(&loc, &path);
@@ -557,6 +551,82 @@ impl Loader<'_> {
         inst.data = data;
         Ok(inst)
     }
+}
+
+struct FileArg<'a> {
+    name: &'a str,
+    scope: Scope,
+    kind: FileKind,
+}
+
+/// Go's filetypes.ParseArgs validates the complete argument list before
+/// the loader checks whether any of the named files exist.
+fn parse_file_args<'a>(args: &[&'a str]) -> Result<Vec<FileArg<'a>>, LoadError> {
+    let mut files = Vec::new();
+    let mut scope = Scope::default();
+    let mut pending = None;
+    for (i, &a) in args.iter().enumerate() {
+        let drive = matches!(
+            a.as_bytes(),
+            [b'a'..=b'z' | b'A'..=b'Z', b':', b'/' | b'\\', ..]
+        );
+        if !drive
+            && !a.starts_with(['/', '\\'])
+            && let Some((q, file)) = a.split_once(':')
+        {
+            if q.is_empty() {
+                return Err(LoadError::new(format!("empty filetype prefix in {a:?}")));
+            }
+            if !file.is_empty() {
+                let suggestion = format!("{q}: {file}");
+                return Err(LoadError::new(format!(
+                    "cannot combine file type and file name; did you mean {suggestion:?}?"
+                )));
+            }
+            if i + 1 == args.len() {
+                pending = Some(a);
+            }
+            if let Some(prefix) = pending {
+                return Err(LoadError::new(format!(
+                    "scoped qualifier {prefix:?} without file"
+                )));
+            }
+            scope = qualifier(q)?;
+            pending = Some(a);
+            continue;
+        }
+        pending = None;
+        if a.is_empty() {
+            return Err(LoadError::new("empty file name"));
+        }
+        // Go's `encodingPinned`: `auto:`, `jsonschema:` and `openapi:` default their
+        // encoding to JSON (`encoding: *"json" | _`), so the file extension is not consulted.
+        let kind = match scope.kind {
+            Some(k) => k,
+            None if scope.interpretation.is_some() => FileKind::Json,
+            None if a == "-" => FileKind::Cue,
+            None => FileKind::of_path(a).ok_or_else(|| {
+                let ext = extension(a);
+                LoadError::new(if ext.is_empty() {
+                    format!("no encoding specified for file {a:?}")
+                } else {
+                    format!("unknown file extension {ext}")
+                })
+            })?,
+        };
+        // XML without a variant (`xml+koala:`) fails when it is decoded, as Go's decoder
+        // does (`internal/encoding`).
+        let kind = match kind {
+            FileKind::Ini(f) => FileKind::Ini(scope.flavor.or(f)),
+            k => k,
+        };
+        files.push(FileArg {
+            name: a,
+            scope,
+            kind,
+        });
+    }
+    Ok(files)
 }
 
 /// A `qualifier:` scope: `+`-separated encoding, form and tag qualifiers (`json`, `data`,
@@ -711,10 +781,7 @@ pub(crate) fn split_args(args: &[String]) -> (Vec<&str>, Vec<&str>) {
     let mut files = Vec::new();
     let mut file_scope = false;
     for a in args {
-        let scope = a
-            .strip_suffix(':')
-            .is_some_and(|q| !q.is_empty() && !q.contains(['/', ':', '.']));
-        if scope {
+        if a.ends_with(':') {
             file_scope = true;
             files.push(a.as_str());
         } else if !file_scope && is_package(a) {

@@ -433,6 +433,7 @@ name = "cuecue-load"
 version = "0.1.0"
 dependencies = [
  "cuecue-encoding",
+ "cuecue-num",
  "cuecue-registry",
  "cuecue-syntax",
  "stacker",

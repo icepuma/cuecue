@@ -68,6 +68,11 @@ impl From<LoadError> for FailedImport {
     }
 }
 
+struct CachedImport {
+    result: Result<Arc<Instance>, FailedImport>,
+    tags: BTreeSet<String>,
+}
+
 /// Loads instances from a filesystem. One loader caches directory scans, parsed files and
 /// imported packages; create a new one (sharing a [`ParseCache`]) to see filesystem changes.
 pub struct Loader<'a> {
@@ -86,7 +91,7 @@ pub struct Loader<'a> {
     pub(crate) used_tags: RefCell<BTreeSet<String>>,
     pub(crate) source_only: bool,
     embed_sources: RefCell<embed::SourceCache>,
-    imports: RefCell<HashMap<String, Result<Arc<Instance>, FailedImport>>>,
+    imports: RefCell<HashMap<String, CachedImport>>,
     pub(crate) loading: RefCell<Vec<String>>,
     pub(crate) skipped: RefCell<Vec<SkippedDir>>,
 }
@@ -275,11 +280,7 @@ impl<'a> Loader<'a> {
     /// means `.`. Imports are loaded too ([`Instance::imports`]), tags injected and `@embed`s
     /// resolved.
     pub fn load(&self, args: &[String]) -> Result<Vec<Instance>, LoadError> {
-        let mut out = self.unfinished(args, Inputs::All)?;
-        for inst in &mut out {
-            self.finish(inst)?;
-        }
-        Ok(out)
+        self.load_instances(args, Inputs::All, None)
     }
 
     /// Loads source trees for editor navigation, including files with syntax
@@ -304,7 +305,7 @@ impl<'a> Loader<'a> {
     /// # Errors
     /// Returns package loading errors before the formatter writes any files.
     pub fn files_for_format(&self, args: &[String]) -> Result<Vec<(String, File)>, LoadError> {
-        let instances = self.unfinished(args, Inputs::CueSource)?;
+        let instances = self.load_instances(args, Inputs::CueSource, None)?;
         if instances.is_empty() {
             return Err(LoadError::new("invalid args"));
         }
@@ -369,37 +370,44 @@ impl<'a> Loader<'a> {
         &self,
         args: &[String],
     ) -> Result<Vec<(Instance, Option<LoadError>)>, LoadError> {
-        let loc = self.main_loc();
-        let mut out = Vec::new();
-        for mut inst in self.unfinished(args, Inputs::All)? {
-            let mut errs = Vec::new();
-            inst.invalid_files = inst
-                .files
-                .extract_if(.., |f| match f.parsed.diagnostics.first() {
-                    Some(d) => {
-                        errs.push(self.syntax_error(&loc, f, d));
-                        true
-                    }
-                    None => false,
-                })
-                .collect();
-            // Go finalizes a directory's file set before adding syntax to
-            // the build. Named files go directly through build.Complete.
-            if !inst.import_path.is_empty() && !errs.is_empty() {
-                inst.id = self.id(&inst);
-            } else {
-                if let Err(e) = self.finish(&mut inst) {
-                    errs.push(e);
-                }
-                inst.incomplete = !errs.is_empty();
-            }
-            out.push((inst, LoadError::join(errs)));
-        }
-        Ok(out)
+        let mut errors = Vec::new();
+        let instances = self.load_instances(args, Inputs::All, Some(&mut errors))?;
+        Ok(instances.into_iter().zip(errors).collect())
     }
 
-    /// The instances `args` name, with tags injected but imports and embeds not resolved.
-    fn unfinished(&self, args: &[String], inputs: Inputs) -> Result<Vec<Instance>, LoadError> {
+    fn finish_each(&self, inst: &mut Instance) -> Option<LoadError> {
+        let loc = self.main_loc();
+        let mut errs = Vec::new();
+        inst.invalid_files = inst
+            .files
+            .extract_if(.., |f| match f.parsed.diagnostics.first() {
+                Some(d) => {
+                    errs.push(self.syntax_error(&loc, f, d));
+                    true
+                }
+                None => false,
+            })
+            .collect();
+        // Go finalizes a directory's file set before adding syntax to
+        // the build. Named files go directly through build.Complete.
+        if !inst.import_path.is_empty() && !errs.is_empty() {
+            inst.id = self.id(inst);
+        } else {
+            if let Err(e) = self.finish(inst) {
+                errs.push(e);
+            }
+            inst.incomplete = !errs.is_empty();
+        }
+        LoadError::join(errs)
+    }
+
+    fn load_instances(
+        &self,
+        args: &[String],
+        inputs: Inputs,
+        errors: Option<&mut Vec<Option<LoadError>>>,
+    ) -> Result<Vec<Instance>, LoadError> {
+        self.used_tags.borrow_mut().clear();
         if let Some(e) = &self.module_err {
             return Err(e.clone());
         }
@@ -436,16 +444,11 @@ impl<'a> Loader<'a> {
             let mut cfg = self.cfg.clone();
             cfg.module_root = Some(abs.module_root.clone());
             cfg.overlay.clone_from(&self.fs.files);
-            let loader = Loader::with_config(self.fs.base, cfg)
+            let mut loader = Loader::with_config(self.fs.base, cfg)
                 .with_resolver(&*abs.resolver)
                 .with_cache(Arc::clone(&self.cache));
-            if self.source_only {
-                return loader.load_sources(&args);
-            }
-            return match inputs {
-                Inputs::All => loader.load(&args),
-                Inputs::CueSource => loader.unfinished(&args, inputs),
-            };
+            loader.source_only = self.source_only;
+            return loader.load_instances(&args, inputs, errors);
         }
         let mut out = Vec::new();
         for a in pkgs {
@@ -454,12 +457,27 @@ impl<'a> Loader<'a> {
         if !files.is_empty() {
             out.push(self.load_files(&files, inputs)?);
         }
-        if self.source_only {
-            return Ok(out);
+        let mut failures = Vec::new();
+        if !self.source_only
+            && let Err(e) = self.check_imports(&out)
+        {
+            failures.push(e);
         }
-        let imports = self.check_imports(&out);
-        let tags = self.inject_tags(&mut out);
-        if let Some(e) = LoadError::join(imports.err().into_iter().chain(tags.err()).collect()) {
+        // Local imports can use build tags. Resolve them before checking for
+        // unused tags. Only the requested packages receive @tag values.
+        if inputs == Inputs::All {
+            if let Some(list) = errors {
+                list.extend(out.iter_mut().map(|inst| self.finish_each(inst)));
+            } else if let Err(e) = out.iter_mut().try_for_each(|inst| self.finish(inst)) {
+                failures.push(e);
+            }
+        }
+        if !self.source_only
+            && let Err(e) = self.inject_tags(&mut out)
+        {
+            failures.insert(0, e);
+        }
+        if let Some(e) = LoadError::join(failures) {
             return Err(e);
         }
         Ok(out)
@@ -639,8 +657,11 @@ impl<'a> Loader<'a> {
     }
 
     pub(crate) fn tag_is_set(&self, t: &str) -> bool {
-        self.used_tags.borrow_mut().insert(t.to_owned());
-        self.cfg.tags.iter().any(|x| x == t)
+        if self.cfg.tags.iter().any(|x| x == t) {
+            self.used_tags.borrow_mut().insert(t.to_owned());
+            return true;
+        }
+        false
     }
 
     #[allow(clippy::unused_self)]
@@ -693,8 +714,11 @@ impl<'a> Loader<'a> {
     }
 
     fn import_detailed(&self, path: &str) -> Result<Arc<Instance>, FailedImport> {
-        if let Some(r) = self.imports.borrow().get(path) {
-            return r.clone();
+        if let Some(cached) = self.imports.borrow().get(path) {
+            self.used_tags
+                .borrow_mut()
+                .extend(cached.tags.iter().cloned());
+            return cached.result.clone();
         }
         if self.loading.borrow().iter().any(|p| p == path) {
             return Err(FailedImport {
@@ -703,10 +727,20 @@ impl<'a> Loader<'a> {
             });
         }
         self.loading.borrow_mut().push(path.to_owned());
-        let r = self.import_uncached(path).map(Arc::new);
+        // Keep only this import's transitive tag uses for the next load.
+        let outer = self.used_tags.take();
+        let result = self.import_uncached(path).map(Arc::new);
         self.loading.borrow_mut().pop();
-        self.imports.borrow_mut().insert(path.to_owned(), r.clone());
-        r
+        let tags = self.used_tags.replace(outer);
+        self.used_tags.borrow_mut().extend(tags.iter().cloned());
+        self.imports.borrow_mut().insert(
+            path.to_owned(),
+            CachedImport {
+                result: result.clone(),
+                tags,
+            },
+        );
+        result
     }
 
     #[allow(clippy::too_many_lines)] // mirrors Go's importFromModules
@@ -723,7 +757,7 @@ impl<'a> Loader<'a> {
             .is_some_and(|e| e.is_empty() || e.contains('.'))
         {
             return Err(LoadError::new(format!(
-                "standard library import path {unq:?} cannot be imported as a CUE package"
+                "standard library import path {path:?} cannot be imported as a CUE package"
             )));
         }
         let (Some(root), Some(module)) = (&self.root, &self.module) else {

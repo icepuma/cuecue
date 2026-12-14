@@ -13,6 +13,7 @@ registry = ["dep:cuecue-registry"]
 
 [dependencies]
 cuecue-encoding = { path = "../cuecue-encoding" }
+cuecue-num = { path = "../cuecue-num" }
 cuecue-registry = { path = "../cuecue-registry", optional = true }
 cuecue-syntax = { path = "../cuecue-syntax" }
 stacker = { workspace = true }

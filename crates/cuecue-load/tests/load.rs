@@ -722,3 +722,132 @@ data: lib.Data @embed(file="missing.json")
         );
     }
 }
+
+#[test]
+fn numeric_tags_use_literal_syntax_and_diagnostics() {
+    for kind in ["number", "int"] {
+        let src = format!("package p\nx: _ @tag(v,type={kind})");
+        let files = fs(&[("a.cue", &src)]);
+        let load = |value: &str| {
+            let cfg = LoadConfig::new("").with_tags([format!("v={value}")]);
+            Loader::with_config(&files, cfg).load(&[])
+        };
+        for (value, reason) in [
+            ("+ 2", r#"illegal number start "+ 2""#),
+            ("01", r#"illegal integer number "01""#),
+            ("2e+", r#"illegal exponent "2e+""#),
+            ("0x", r#"illegal hexadecimal number "0x""#),
+            ("1__2", "illegal '_' in number"),
+            ("1.2Ki", "number cannot be represented as int"),
+            ("", r#"invalid number """#),
+        ] {
+            let error = load(value).unwrap_err();
+            assert_eq!(
+                error.to_string(),
+                format!(r#"invalid number for injection tag "v": {reason}"#)
+            );
+        }
+        for (value, expected) in [("_01", "1"), ("-_1", "-1"), ("1.5K", "1.5K")] {
+            let instances = load(value).unwrap();
+            assert_eq!(
+                instances[0].files[0].injections[0].value,
+                Injected::Cue(expected.into())
+            );
+        }
+        if kind == "number" {
+            let instances = load("._2").unwrap();
+            assert_eq!(
+                instances[0].files[0].injections[0].value,
+                Injected::Cue("0.2".into())
+            );
+        }
+    }
+}
+
+#[test]
+fn local_wildcard_qualifier_infers_the_package() {
+    let files = fs(&[
+        ("cue.mod/module.cue", MODULE),
+        ("dep/a.cue", "package other\nx: 1"),
+        ("dep/b.cue", "package dep\nx: 2"),
+        ("single/a.cue", "package named\nx: 3"),
+    ]);
+    let loader = Loader::with_config(&files, LoadConfig::new("").with_package("other"));
+    let selected = loader.load(&["./dep:*".into()]).unwrap();
+    assert_eq!(paths(&selected[0]), ["dep/b.cue"]);
+    assert_eq!(selected[0].package_id(), "mod.com/dep@v0");
+    let single = loader.load(&["./single:*".into()]).unwrap();
+    assert_eq!(single[0].package, "named");
+    assert_eq!(single[0].package_id(), "mod.com/single@v0:named");
+    let absent = loader.load(&["./absent/...:*".into()]).unwrap_err();
+    assert_eq!(
+        absent.to_string(),
+        r#"cue: "./absent/..." matched no packages"#
+    );
+    let recursive = loader.load(&["./...:*".into()]).unwrap_err();
+    assert_eq!(
+        recursive.to_string(),
+        r#"found packages "other" (a.cue) and "dep" (b.cue) in "./dep""#
+    );
+}
+
+#[test]
+fn build_tags_apply_to_transitive_local_imports_for_each_load() {
+    let files = fs(&[
+        ("cue.mod/module.cue", MODULE),
+        ("main.cue", "package p\nimport \"mod.com/mid\"\nx: mid.x"),
+        ("mid/a.cue", "package mid\nimport \"mod.com/dep\"\nx: dep.x"),
+        ("dep/a.cue", "@if(dev)\npackage dep\nx: 1"),
+        ("dep/b.cue", "@if(!dev)\npackage dep\nx: 2"),
+        ("other/b.cue", "package other\nb: 1"),
+    ]);
+    let loader = Loader::with_config(&files, LoadConfig::new("").with_tags(["dev"]));
+    let first = loader.load(&[]).unwrap();
+    let mid = first[0].import("mod.com/mid").unwrap();
+    assert_eq!(paths(mid.import("mod.com/dep").unwrap()), ["dep/a.cue"]);
+
+    // Another root must not inherit tag uses from this package.
+    let err = loader.load(&["./other".into()]).unwrap_err();
+    assert_eq!(err.to_string(), r#"tag "dev" not used in any file"#);
+
+    // Resolving a cached import must restore the uses of its dependencies.
+    let second = loader.load_each(&["main.cue".into()]).unwrap();
+    assert_eq!(second[0].1, None);
+    assert!(Arc::ptr_eq(second[0].0.import("mod.com/mid").unwrap(), mid));
+}
+
+#[test]
+fn file_scopes_are_checked_before_accessing_named_inputs() {
+    let files = fs(&[("a.json", "{}"), ("b", "x: 2"), ("C:/a.json", "{}")]);
+    let loader = Loader::new(&files, "");
+    for (args, expected) in [
+        (&[":foo.cue"][..], r#"empty filetype prefix in ":foo.cue""#),
+        (
+            &["missing.cue", "json:a.json"],
+            r#"cannot combine file type and file name; did you mean "json: a.json"?"#,
+        ),
+        (
+            &["json:", "yaml:", "a.json"],
+            r#"scoped qualifier "json:" without file"#,
+        ),
+        (
+            &["json:", "yaml:"],
+            r#"scoped qualifier "yaml:" without file"#,
+        ),
+        (
+            &["cue:", "main.cue", "json:", "yaml:", "a.json"],
+            r#"scoped qualifier "json:" without file"#,
+        ),
+        (
+            &["yaml:foo"],
+            r#"standard library import path "yaml:foo" cannot be imported as a CUE package"#,
+        ),
+    ] {
+        let args: Vec<_> = args.iter().map(|arg| (*arg).to_owned()).collect();
+        let err = loader.load(&args).unwrap_err();
+        assert_eq!(err.to_string(), expected, "{args:?}");
+    }
+    let args = ["json:", "C:/a.json", "yaml:", "b"].map(str::to_owned);
+    let valid = loader.load(&args).unwrap();
+    assert_eq!(valid[0].data.len(), 2);
+}

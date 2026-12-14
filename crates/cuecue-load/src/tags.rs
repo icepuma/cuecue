@@ -127,51 +127,24 @@ pub(crate) fn find_tags(ast: &Ast, src: &str) -> (Vec<Tag>, Vec<TagError>) {
 
 pub(crate) use cuecue_syntax::literal::quote;
 
-/// Whether `s` is a CUE number literal, and whether an integer (Go's `literal.ParseNum`).
-fn number(s: &str) -> Result<bool, String> {
-    let text = format!("_x: {s}\n");
-    let p = cuecue_syntax::parse_file(&text, cuecue_syntax::FileId(0));
-    let ast = &p.ast;
-    let ok_kind = |e: cuecue_syntax::ExprId| match ast[e].kind {
-        cuecue_syntax::ExprKind::Int => Some(true),
-        cuecue_syntax::ExprKind::Float => Some(false),
-        _ => None,
-    };
-    if p.diagnostics.is_empty()
-        && let [cuecue_syntax::Decl::Field(f)] = &ast[ast.file.decls]
-    {
-        let e = match ast[f.value].kind {
-            cuecue_syntax::ExprKind::Unary {
-                op: cuecue_syntax::UnaryOp::Neg | cuecue_syntax::UnaryOp::Pos,
-                x,
-            } => x,
-            _ => f.value,
-        };
-        if ast[f.value].span.text(&text) == s
-            && let Some(int) = ok_kind(e)
-        {
-            return Ok(int);
-        }
-    }
-    Err(
-        if s.starts_with(|c: char| c.is_ascii_digit() || c == '.' || c == '-' || c == '+') {
-            format!("invalid number {s:?}")
-        } else {
-            format!("illegal number start {s:?}")
-        },
-    )
-}
-
 /// The CUE expression text injected for `-t key=value` (Go's `cli.ParseValue`).
 pub(crate) fn value_expr(name: &str, value: &str, kind: TagKind) -> Result<String, String> {
     match kind {
         TagKind::String => Ok(quote(value)),
-        TagKind::Int | TagKind::Number => match number(value) {
-            Ok(true) => Ok(value.to_owned()),
-            Ok(false) if kind == TagKind::Number => Ok(value.to_owned()),
-            Ok(false) => Err(format!("invalid int {value:?} for injection tag {name:?}")),
-            Err(e) => Err(format!("invalid number for injection tag {name:?}: {e}")),
-        },
+        TagKind::Int | TagKind::Number => {
+            let invalid = |e| format!("invalid number for injection tag {name:?}: {e}");
+            let literal = cuecue_num::scan_literal(value).map_err(invalid)?;
+            if literal.is_float() && kind == TagKind::Int {
+                return Err(format!("invalid int {value:?} for injection tag {name:?}"));
+            }
+            // Go injects a literal AST node directly. In CUE source a leading
+            // separator instead starts an identifier, so emit its numeric value.
+            let digits = value.strip_prefix(['+', '-']).unwrap_or(value);
+            if digits.starts_with('_') || digits.starts_with("._") {
+                return literal.decimal().map(|n| n.to_cue()).map_err(invalid);
+            }
+            Ok(value.to_owned())
+        }
         TagKind::Bool => match value.trim() {
             "1" | "t" | "T" | "TRUE" | "true" | "True" => Ok("true".into()),
             "0" | "f" | "F" | "FALSE" | "false" | "False" => Ok("false".into()),
@@ -225,11 +198,14 @@ impl Loader<'_> {
         for inst in out.iter_mut() {
             for f in &mut inst.files {
                 if let Some(list) = inj.get(&f.path) {
-                    f.injections.extend(list.iter().map(|(sp, x)| Injection {
-                        at: sp.start,
-                        decl: false,
-                        value: Injected::Cue(x.clone()),
-                    }));
+                    f.injections.splice(
+                        ..0,
+                        list.iter().map(|(sp, x)| Injection {
+                            at: sp.start,
+                            decl: false,
+                            value: Injected::Cue(x.clone()),
+                        }),
+                    );
                 }
             }
         }
