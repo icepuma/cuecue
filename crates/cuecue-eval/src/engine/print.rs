@@ -166,13 +166,17 @@ impl Engine {
     /// error. Only copy the field IDs and let bindings. Their values stay live.
     pub(crate) fn message_value(&mut self, w: VertexId) -> VertexId {
         let x = self.store.v(w);
-        if x.status == Status::Final || !(x.is_struct || x.is_list) {
+        if x.status == Status::Final || !(x.is_struct || x.is_list || x.has_deferred_tasks()) {
             return w;
         }
         let mut copy = crate::store::Vertex::new(x.label, x.parent);
         copy.status = Status::Final;
         copy.is_list = x.is_list;
-        copy.is_struct = x.is_struct;
+        copy.is_struct = x.is_struct
+            || x.arcs.iter().any(|&a| {
+                let field = self.store.v(a);
+                field.label.is_regular() && field.arc_type == ArcType::NotPresent
+            });
         copy.is_disjunct = x.is_disjunct;
         copy.arcs.clone_from(&x.arcs);
         if !x.let_arcs().is_empty() {
@@ -212,12 +216,12 @@ impl Engine {
         }
     }
 
-    // A disjunction returned by or has no declaring conjunct. Its alternatives
-    // are live list elements, including when close wraps them individually.
+    // A closing call can wrap both evaluated alternatives and live list
+    // elements returned by or. Both keep the aggregate disjunction kind.
     pub(super) fn wrapped_disjunction(&self, mut w: VertexId) -> Option<VertexId> {
         while let Some(source) = self.store.v(w).extra.as_ref().and_then(|x| x.wrapped) {
             let node = self.store.v(source);
-            if node.is_disjunction && node.parent.is_none() && node.conjuncts.is_empty() {
+            if node.is_disjunction {
                 return Some(source);
             }
             w = source;
@@ -232,6 +236,9 @@ impl Engine {
         let w = wrapped.unwrap_or(w);
         let node = self.store.v(w);
         let disjunction = node.is_disjunction;
+        if wrapped.is_some() && !node.conjuncts.is_empty() {
+            return self.fmt_wrapped(w, w);
+        }
         let len = if disjunction {
             node.disjuncts().len()
         } else {
@@ -536,14 +543,29 @@ impl Engine {
                 }
                 let Some(&a) = x.arcs.get(i) else { break };
                 let ax = self.store.v(a).clone();
-                if ax.arc_type == ArcType::NotPresent {
-                    continue;
-                }
+                // A message saves the field IDs while their original
+                // parent still owns the comprehension tasks. A completed
+                // guard can leave a reserved field absent.
+                let reservation = if ax.arc_type == ArcType::NotPresent {
+                    let Some(parent) = ax.parent.filter(|&p| p != w) else {
+                        continue;
+                    };
+                    let Some(comps) = self.store.v(parent).comps() else {
+                        continue;
+                    };
+                    Some(!comps.active.is_empty())
+                } else {
+                    None
+                };
                 if !first {
                     s.push(',');
                 }
                 first = false;
                 s.push_str(&self.debug_label(ax.label));
+                if let Some(pending) = reservation {
+                    s.push_str(if pending { "*:" } else { "-:_" });
+                    continue;
+                }
                 match ax.arc_type {
                     ArcType::Optional => s.push('?'),
                     ArcType::Required => s.push('!'),

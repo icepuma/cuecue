@@ -370,7 +370,7 @@ impl Exporter<'_> {
             let w = self.eng.store.deref(w);
             b = b
                 .at_all(&self.eng.value_pos(w))
-                .at_all(&self.eng.conjunct_positions(w))
+                .at_all(&self.eng.incomplete_conjunct_positions(w))
                 .at_all(&self.shared);
         }
         self.made_err(b.arc());
@@ -431,7 +431,12 @@ impl Exporter<'_> {
             return Exported::Null;
         }
         let x = self.eng.store.v(w);
-        if let Some(e) = x.err.clone() {
+        if let Some(mut e) = x.err.clone() {
+            // ConcreteDefault exports the selected value at the path of
+            // the disjunction, including when a reference led to it.
+            if e.is_unplaced_cycle() && self.eng.is_selected_default(w) {
+                apply_value_path(&mut e, &self.eng.err_path(w));
+            }
             // ValidateAll reports the failure of a shared vertex once.
             // A partial visit in a definition ignored incomplete errors.
             if e.is_incomplete() || self.checked.insert(w) {
@@ -466,7 +471,7 @@ impl Exporter<'_> {
         // ConcreteDefault copies a selected alternative without its
         // node state. Its children still belong to the original context.
         if let Some(reader) = &mut self.json
-            && !(x.has_choices() && x.parent.is_some_and(|p| self.eng.store.v(p).is_disjunction))
+            && !self.eng.is_selected_default(w)
         {
             // appendJSON evaluates the selected value. structValData checks
             // the kind with a second evaluation of that same receiver.

@@ -418,3 +418,169 @@ fn raw_builtin_terms_keep_pending_elements_until_use() {
         "unresolved disjunction 1 | 2 (type _)"
     );
 }
+
+#[test]
+fn selected_comprehensions_keep_reserved_fields_in_messages() {
+    for (body, text) in [
+        ("{if true {a:1}}", "{a*:}"),
+        ("{if false {a:1}}", "{a*:}"),
+        ("{for i in [1,2] {a:i}}", "{a*:}"),
+        ("{a:1,if true {a:1}}", "{a:1}"),
+        ("{if true {a:1}, b:2+3}", "{a*:,b:(2 + 3)}"),
+        ("{if true {if true {a:1}}}", "{a*:}"),
+        ("{if true {{a:1}}}", "{a*:}"),
+        ("{if true {b:2,{a:1}}}", "{b*:,a*:}"),
+        ("{if true {a?:int,b!:int}}", "{a*:,b*:}"),
+        (r#"{if true {("a"):1}}"#, "_"),
+    ] {
+        for arg in [format!("{{x:{body}}}.x"), format!("[{body}][0]")] {
+            message(&format!(r#"a: error("\({arg})")"#), text, Some(body));
+        }
+    }
+    message(r#"a: error("\({x:{if true {42}}}.x)")"#, "42", None);
+    message(r#"a: error("\({x:{if true {a:1}}}.x.a)")"#, "1", None);
+    message(r#"a: error("\({if false {a:1}})")"#, "{a-:_}", Some("{if"));
+    message(
+        "x:{if true {a:1}}\na:error(\"\\(x)\")",
+        "{a:1}",
+        Some("{if"),
+    );
+}
+
+#[test]
+fn conjunction_checks_the_known_element_kinds_before_scheduling_terms() {
+    for values in ["int,string", "int,float", "1, \"x\"", "string,bytes"] {
+        let src = format!("_l: [{values}]\na: and(_l) & 1");
+        let (mut rt, root) = compile(&src);
+        assert_eq!(rt.export_json(root).unwrap(), r#"{"a":1}"#, "{src}");
+    }
+    for (src, want) in [
+        ("_l: [int,string]\na: and(_l)", "incomplete value _"),
+        ("_l: [int,string]\na: and(_l) | 2", "incomplete value _ | 2"),
+        ("_l: [int]\na: and(_l)", "incomplete value int"),
+        ("_l: [int|string,int]\na: and(_l)", "incomplete value int"),
+        (
+            "_l: [int, >0]\na: and(_l) & \"x\"",
+            "conflicting values \"x\" and int & >0 (mismatched types string and int)",
+        ),
+        ("_l: [1,2]\na: and(_l)", "conflicting values 2 and 1"),
+        (
+            "a: and([int,string]) & 1",
+            "conflicting values 1 and string (mismatched types int and string)",
+        ),
+    ] {
+        let (mut rt, root) = compile(src);
+        let errors = rt.export_json(root).unwrap_err();
+        assert_eq!(errors[0].err.msg, want, "{src}");
+        if want.starts_with("incomplete") {
+            assert_eq!(errors[0].err.pos.len(), 1, "{src}");
+            assert_eq!(
+                errors[0].err.pos[0].offset as usize,
+                src.find("and").unwrap()
+            );
+        }
+    }
+}
+
+#[test]
+fn disjunction_checks_the_element_kinds_before_expanding_alternatives() {
+    for (items, call) in [
+        ("1,2", "or(_l)"),
+        ("1,2", "close(or(_l))"),
+        ("1,2", "close(close(or(_l)))"),
+        ("1|2", "close(or(_l))"),
+        ("1|2", "close(_l[0])"),
+        ("1|2", "close(1|2)"),
+    ] {
+        let src = format!("_l: [{items}]\na: {call} & {{x: 1}}");
+        let (mut rt, root) = compile(&src);
+        let errors = rt.export_json(root).unwrap_err();
+        assert_eq!(errors.len(), 1);
+        assert_eq!(
+            errors[0].err.msg,
+            "conflicting values {x:1} and 1 | 2 (mismatched types struct and int)",
+            "{src}"
+        );
+        assert_eq!(errors[0].err.pos.len(), 1);
+        assert_eq!(errors[0].err.pos[0].offset as usize, src.find('{').unwrap());
+    }
+}
+
+#[test]
+fn bottom_checks_read_raw_conjunctions_before_unification() {
+    for (fields, expr, expected) in [
+        ("_l:[int,1]", "and(_l) == _|_", true),
+        ("_l:[int,1]", "close(and(_l)) == _|_", true),
+        ("_l:[[1]]", "and(or(_l)) == _|_", true),
+        ("_l:[1]", "_|_ != and(_l)", false),
+        ("_l:[1,2]", "and(_l) == _|_", true),
+        ("_l:[1]\n_f:and", "_|_ == _f(_l)", true),
+        ("_l:[1]\n_a:and(_l)", "_a == _|_", false),
+        ("", "or([int]) == _|_", false),
+        ("_l:[int]", "or(_l) == _|_", true),
+    ] {
+        let src = format!("{fields}\na: {expr}");
+        let (mut rt, root) = compile(&src);
+        assert_eq!(
+            rt.export_json(root).unwrap(),
+            format!(r#"{{"a":{expected}}}"#),
+            "{src}"
+        );
+    }
+    for expr in ["and([1])", "and([])", "close(and([1]))", "close(_)"] {
+        let src = format!("a: {expr} == _|_");
+        let (mut rt, root) = compile(&src);
+        let errors = rt.export_json(root).unwrap_err();
+        assert_eq!(errors.len(), 1, "{src}");
+        assert_eq!(errors[0].err.msg, "cycle error", "{src}");
+        assert_eq!(errors[0].err.pos, [], "{src}");
+    }
+}
+
+#[test]
+fn raw_bottom_check_cycles_remain_alternatives() {
+    for (src, expected) in [
+        (
+            "a: (and([1]) == _|_) | 1",
+            "incomplete value _|_(cycle error) | 1",
+        ),
+        (
+            "a: {b: close(_) != _|_} | 1",
+            "incomplete value {b:_|_(cycle error)} | 1",
+        ),
+        ("a: (and([1]) == _|_) | _|_", "cycle error"),
+        (
+            "a: (a+1) | 3",
+            "ambiguous default elimination by referencing a",
+        ),
+    ] {
+        let (mut rt, root) = compile(src);
+        let errors = rt.export_json(root).unwrap_err();
+        assert_eq!(errors.len(), 1, "{src}");
+        assert_eq!(errors[0].err.msg, expected, "{src}");
+        assert_eq!(errors[0].err.children, [], "{src}");
+    }
+    for src in ["a: (and([1]) == _|_) | *3", "a: (1&2) | 3"] {
+        let (mut rt, root) = compile(src);
+        assert_eq!(rt.export_json(root).unwrap(), r#"{"a":3}"#, "{src}");
+    }
+}
+
+#[test]
+fn export_places_a_selected_cycle_at_the_disjunction() {
+    for (src, path) in [
+        ("a: *(and([1]) == _|_) | 1", "a"),
+        ("a:b: *(close(_) == _|_) | 1", "a.b"),
+        ("a: [*(and([1]) == _|_)|1]", "a.0"),
+        ("_x: *(and([1]) == _|_) | 1\na: _x", "_x"),
+    ] {
+        let (mut rt, root) = compile(src);
+        // Go vet -c accepts the selected default, export reports the cycle.
+        assert_eq!(rt.validate(root, true).len(), 0, "{src}");
+        let errors = rt.export_json(root).unwrap_err();
+        assert_eq!(errors.len(), 1, "{src}");
+        let err = &errors[0].err;
+        assert_eq!(err.msg, "cycle error", "{src}");
+        assert_eq!(rt.path_string(err.path.as_deref().unwrap()), path, "{src}");
+    }
+}

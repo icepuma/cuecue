@@ -3,6 +3,8 @@
 use std::cmp::Ordering;
 use std::sync::Arc;
 
+use super::expr::ReadMode;
+use crate::builtin::ArgumentForm;
 use crate::engine::Engine;
 use crate::error::{Bottom, ErrCode};
 use crate::ir::{ArcType, BinOp, BoundOp, ExprId, Pos};
@@ -64,21 +66,38 @@ impl Engine {
     /// fails only if it contains a permanent error. An unresolved disjunction
     /// has no default to test and keeps the initial non-error result.
     fn compare_bottom(&mut self, expr: ExprId, env: EnvId, op: BinOp) -> Value {
-        let value = crate::engine::grow_stack(|| {
-            self.eval_expr_inner(expr, env, super::expr::ReadMode::BottomCheck)
-        });
-        let resolved = self.concrete(&value);
+        let mut called = None;
+        let value = self.eval_argument(expr, env, ReadMode::BottomCheck, &mut called, &mut None);
+        let form = self.argument_form(called, &value);
+        // Go's validate operates on the value returned by the call. A
+        // conjunction is still a constraint here, even if its terms would
+        // unify to a concrete scalar. A missing base value unwraps to nil.
+        if form == ArgumentForm::Element {
+            return Value::Bool(op == BinOp::Ne);
+        }
+        let raw_constraint =
+            form == ArgumentForm::Conjunction || called.is_some() && matches!(value, Value::Top);
+        let resolved = if raw_constraint {
+            if self.argument_kind(&value, form).overlaps(Kind::COMPOSITE) {
+                // A composite that has no vertex to finalize cannot
+                // resolve at this stage. Report the permanent cycle.
+                return Value::bottom(crate::error::CYCLE_PLACEHOLDER.as_ref().clone());
+            }
+            value.clone()
+        } else {
+            self.concrete(&value)
+        };
         let failed = match &resolved {
             Value::Bottom(b) if b.code == ErrCode::Cycle => return resolved,
             Value::Bottom(b) => {
                 if b.code == ErrCode::Incomplete {
-                    self.replay_comparison(expr, env);
+                    crate::engine::grow_stack(|| self.eval_expr_inner(expr, env, ReadMode::Ignore));
                     self.defer_comparison(expr, env, true);
                 }
                 true
             }
             Value::Vertex(w) if self.store.v(*w).is_disjunction => false,
-            _ if self.kind_of(&resolved).overlaps(Kind::STRUCT | Kind::LIST) => {
+            _ if !raw_constraint && self.kind_of(&resolved).overlaps(Kind::COMPOSITE) => {
                 if let Value::Vertex(w) = value {
                     // A recursive check of an ancestor is a depth cycle.
                     if self.store.v(self.store.deref(w)).status == Status::Finalizing {
@@ -104,8 +123,18 @@ impl Engine {
         Value::Bool(failed == (op == BinOp::Eq))
     }
 
-    fn replay_comparison(&mut self, expr: ExprId, env: EnvId) -> Value {
-        crate::engine::grow_stack(|| self.eval_expr_inner(expr, env, super::expr::ReadMode::Ignore))
+    fn replay_comparison(&mut self, expr: ExprId, env: EnvId) -> bool {
+        let mut called = None;
+        let value = self.eval_argument(expr, env, ReadMode::Ignore, &mut called, &mut None);
+        // Rechecking for an error must not unify a raw conjunction either.
+        if self.argument_form(called, &value) != ArgumentForm::Value {
+            return false;
+        }
+        match self.concrete(&value) {
+            Value::Bottom(_) => true,
+            Value::Vertex(w) => self.finalized_fault(w).is_some(),
+            _ => false,
+        }
     }
 
     /// Go's `verifyNonMonotonicResult`.
@@ -161,12 +190,7 @@ impl Engine {
             };
             let cycle_refs = std::mem::replace(&mut self.cycle_refs, cycle_refs);
             let chain = std::mem::replace(&mut self.copying, chain);
-            let value = self.replay_comparison(expr, env);
-            let failed = match self.concrete(&value) {
-                Value::Bottom(_) => true,
-                Value::Vertex(w) => self.finalized_fault(w).is_some(),
-                _ => false,
-            };
+            let failed = self.replay_comparison(expr, env);
             self.copying = chain;
             self.cycle_refs = cycle_refs;
             if failed != expect_error {

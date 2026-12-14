@@ -270,7 +270,7 @@ impl Validator<'_> {
         if let Some(w) = w {
             b = b
                 .at_all(&self.eng.value_pos(w))
-                .at_all(&self.eng.conjunct_positions(w))
+                .at_all(&self.eng.incomplete_conjunct_positions(w))
                 .at_all(&self.shared);
         }
         b

@@ -295,6 +295,8 @@ pub(crate) enum KindExpr {
     /// A vertex unified in as a value without a literal (Go's `kindExpr` holding the
     /// `Vertex`, such as data a validator made), printed as its value.
     Vertex(VertexId),
+    /// A conjunction or disjunction of list elements before unification.
+    Terms(VertexId),
 }
 
 /// A let binding in field order. Repeated declarations share an arc but
@@ -397,7 +399,8 @@ pub(crate) struct Extra {
     /// Original vertex shared by a close wrapper (Go's OpContext.Wrap).
     pub wrapped: Option<VertexId>,
     /// Completed vertex expressions inherited by the disjunction's overlays.
-    pub completed: Vec<(ExprId, EnvId, VertexId)>,
+    /// Keep the kind known at insertion, before pending list elements run.
+    pub completed: Vec<(ExprId, EnvId, VertexId, Kind)>,
     /// The inline expression reached an ancestor during expansion. A later
     /// selection can still encounter this cycle after its tasks have finished.
     pub inline_ancestor_cycle: bool,

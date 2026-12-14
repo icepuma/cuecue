@@ -1044,6 +1044,9 @@ impl Engine {
         } else {
             self.expand_to(w, Some(mode));
         }
+        if mode == ReadMode::ErrorArgument && self.store.v(w).has_deferred_tasks() {
+            return Value::Vertex(w);
+        }
         if mode == ReadMode::DynamicKey {
             let w = self.store.deref(w);
             let x = self.store.v(w);
@@ -1679,6 +1682,11 @@ impl Engine {
             return ArgumentForm::Value;
         };
         let node = self.store.v(*w);
+        if self.registry.lookup("", "close") == Some(call.func)
+            && self.wrapped_disjunction(*w).is_some()
+        {
+            return ArgumentForm::Disjunction;
+        }
         if self.registry.lookup("", "or") == Some(call.func) {
             if node.is_disjunction && node.parent.is_none() {
                 return ArgumentForm::Disjunction;
@@ -1690,27 +1698,39 @@ impl Engine {
         ArgumentForm::Value
     }
 
+    // A finalized list element can itself be a disjunction. Its alternatives
+    // carry the kinds, while the enclosing vertex can still have kind top.
+    // Do not call kind_of here, as it would expand pending elements.
+    fn term_kind(&self, value: &Value) -> Kind {
+        let Value::Vertex(w) = value else {
+            return value.scalar_kind();
+        };
+        let node = self.store.v(self.store.deref(*w));
+        if node.is_disjunction {
+            node.disjuncts()
+                .iter()
+                .fold(Kind::BOTTOM, |k, d| k | self.term_kind(&d.value))
+        } else {
+            node.kind
+        }
+    }
+
     /// The kind of a conjunction or disjunction is computed from its terms
     /// as they stand. Reading it must not evaluate pending list elements.
     pub(crate) fn argument_kind(&mut self, value: &Value, form: ArgumentForm) -> Kind {
         let Value::Vertex(w) = value else {
             return value.scalar_kind();
         };
-        let term_kind = |v: &Value| match v {
-            Value::Vertex(a) => self.store.v(self.store.deref(*a)).kind,
-            _ => v.scalar_kind(),
-        };
         let node = self.store.v(*w);
         match form {
             ArgumentForm::Value => self.kind_of(value),
             ArgumentForm::Element => node.kind,
-            ArgumentForm::Disjunction => node
-                .disjuncts()
-                .iter()
-                .fold(Kind::BOTTOM, |k, d| k | term_kind(&d.value)),
+            ArgumentForm::Disjunction => {
+                self.term_kind(&Value::Vertex(self.wrapped_disjunction(*w).unwrap_or(*w)))
+            }
             ArgumentForm::Conjunction => {
                 node.conjuncts.iter().fold(Kind::TOP, |k, c| match &c.expr {
-                    ConjExpr::Value(v, _) => k & term_kind(v),
+                    ConjExpr::Value(v, _) => k & self.term_kind(v),
                     ConjExpr::Expr(_) => k,
                 })
             }
@@ -1748,11 +1768,11 @@ impl Engine {
             _ => {}
         }
         let closing = callee.is_some() && callee == self.registry.lookup("", "close");
-        if closing
-            && let Value::Vertex(w) = &v
-            && self.wrapped_disjunction(*w).is_some()
+        if let Value::Vertex(w) = v
+            && self.store.v(w).has_deferred_tasks()
         {
-            return MessageArg::Terms(*w);
+            inputs.extend(self.node_positions(w));
+            return MessageArg::Vertex(self.message_value(w));
         }
         let (c, origin) = if let Value::Vertex(w) = v {
             self.expand(w);

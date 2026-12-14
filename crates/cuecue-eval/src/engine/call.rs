@@ -217,8 +217,15 @@ impl Engine {
                 // Go's and returns a conjunction, not a vertex. There is no
                 // struct to close until the caller unifies those terms.
                 if origins[i].form == ArgumentForm::Conjunction {
+                    // A conjunction of already evaluated terms can have
+                    // bottom kind, which fails even close's top parameter.
+                    let Some(close) = self.registry.func(f).cloned() else {
+                        return Value::bottom(Bottom::eval("unknown builtin"));
+                    };
                     *called = inner;
-                    return value;
+                    return self
+                        .check_arg(&close, i, &value, origins[i], Some((arg, env)), Some(src))
+                        .unwrap_or_else(|(err, _)| err);
                 }
                 // A scalar keeps the innermost operand's source, including
                 // through a call whose callee is an alias of close.
@@ -230,27 +237,65 @@ impl Engine {
                 if let Value::Vertex(w) = value
                     && matches!(self.prog.ir(arg), Ir::Call { .. })
                 {
+                    // A singleton or supplies its element directly. Keep
+                    // the element when extracting its scalar for close.
+                    *source = Some(w);
                     value = self.value_of(w);
                 }
+            }
+            // or reads a raw argument. Top has no scalar position, so
+            // retain its declarations unless a call returned top itself.
+            if matches!(value, Value::Top)
+                && inner.is_none()
+                && self.registry.lookup("", "or") == Some(f)
+                && let Some(w) = origins[i].source
+            {
+                value = Value::Vertex(self.store.deref(w));
+            }
+            let origin = &mut origins[i];
+            if origin.form == ArgumentForm::Value {
+                origin.pos = self
+                    .closed_scalar_pos(&value, inner, origin.source)
+                    .unwrap_or_else(|| {
+                        self.arg_pos(&value, Some((arg, env)))
+                            .first()
+                            .copied()
+                            .unwrap_or(Pos::NONE)
+                    });
+            }
+            if let Value::Vertex(w) = value {
+                origin.source.get_or_insert(w);
             }
             vals.push(value);
         }
         if let Some(err) = missing {
             return Value::Bottom(err);
         }
-        for (origin, (v, &a)) in origins.iter_mut().zip(vals.iter().zip(args)) {
-            if origin.form == ArgumentForm::Value {
-                origin.pos = self
-                    .arg_pos(v, Some((a, env)))
-                    .first()
-                    .copied()
-                    .unwrap_or(Pos::NONE);
-            }
-            if let Value::Vertex(w) = v {
-                origin.source.get_or_insert(*w);
-            }
-        }
         self.call_func_as((f, &types), vals, origins, None, (args, env), src)
+    }
+
+    /// Closing a scalar preserves its source, even through aliases. A
+    /// resolved vertex can legitimately have no position (for example top).
+    pub(super) fn closed_scalar_pos(
+        &self,
+        value: &Value,
+        called: Option<CallOrigin>,
+        source: Option<VertexId>,
+    ) -> Option<Pos> {
+        let call = called?;
+        if matches!(value, Value::Vertex(_) | Value::Bottom(_))
+            || self.registry.lookup("", "close") != Some(call.func)
+        {
+            return None;
+        }
+        Some(match source {
+            Some(w) => self
+                .value_pos(self.store.deref(w))
+                .first()
+                .copied()
+                .unwrap_or(Pos::NONE),
+            None => self.prog.pos(call.expr),
+        })
     }
 
     /// Marks `v` as part `part` of a call: its errors are reported at the call site (Go's
@@ -493,7 +538,7 @@ impl Engine {
                 &func,
                 i,
                 &v,
-                origins.get(i).map_or(ArgumentForm::Value, |o| o.form),
+                origins.get(i).copied().unwrap_or_default(),
                 exprs.get(i).map(|&e| (e, env)),
                 call_pos,
             ) {
@@ -552,10 +597,11 @@ impl Engine {
         func: &Func,
         i: usize,
         v: &Value,
-        form: ArgumentForm,
+        origin: ArgumentOrigin,
         arg: Option<(ExprId, EnvId)>,
         call_pos: Option<Pos>,
     ) -> Result<Value, (Value, bool)> {
+        let form = origin.form;
         let c = if func.raw || form != ArgumentForm::Value {
             v.clone()
         } else {
@@ -598,10 +644,10 @@ impl Engine {
             let s = self.fmt_argument(&c, form);
             // Go's `addErrf(code, Pos(a), …, a, …)`: at the argument's value, if it has a
             // position, then at where the argument is written (`appendNodePositions`).
-            let at = if form == ArgumentForm::Value {
-                self.arg_pos(v, arg)
+            let at = if arg.is_some() {
+                origin.pos
             } else {
-                Vec::new()
+                self.arg_pos(v, arg).first().copied().unwrap_or(Pos::NONE)
             };
             let mut b = Bottom::eval(format!(
                 "cannot use {s} (type {}) as {} in argument {} to {}",
@@ -610,7 +656,7 @@ impl Engine {
                 i + 1,
                 func.name
             ))
-            .at_all(&at);
+            .at(at);
             if form == ArgumentForm::Value {
                 b = b.primary_if_placed();
                 if let Value::Vertex(w) = &c {

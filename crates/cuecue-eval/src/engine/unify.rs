@@ -56,6 +56,15 @@ pub(crate) struct CycleWait {
     ctx: Box<NodeCtx>,
 }
 
+/// What the queued comprehensions can contribute to the current vertex.
+/// A scalar read may defer fields. A field-set read also needs the fields.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum CompOutput {
+    Empty,
+    Fields,
+    Value,
+}
+
 /// Per-expansion state.
 #[derive(Clone, Debug)]
 pub(crate) struct NodeCtx {
@@ -64,7 +73,7 @@ pub(crate) struct NodeCtx {
     /// read nothing that was still being evaluated: Go's task fails rather than waits).
     pub(crate) pending: Vec<(Pending, Arc<Bottom>, bool)>,
     pub(crate) comps: std::collections::VecDeque<Pending>,
-    pub(super) comp_contributes: bool,
+    pub(super) comp_output: CompOutput,
     pub(crate) disjunctions: Vec<Disj>,
     pub(super) disjunction_source: Pos,
     pub(super) alternatives_evaluated: bool,
@@ -165,7 +174,7 @@ impl NodeCtx {
             v,
             pending: Vec::new(),
             comps: std::collections::VecDeque::new(),
-            comp_contributes: false,
+            comp_output: CompOutput::Empty,
             disjunctions: Vec::new(),
             disjunction_source: Pos::NONE,
             alternatives_evaluated: false,
@@ -423,7 +432,9 @@ impl Engine {
                 .extra
                 .as_ref()
                 .and_then(|e| e.scheduled.as_ref())
-                .is_some_and(|(_, ctx)| !ctx.comps.is_empty() && ctx.comp_contributes)
+                .is_some_and(|(_, ctx)| {
+                    !ctx.comps.is_empty() && ctx.comp_output != CompOutput::Empty
+                })
         {
             self.expand(parent);
         }
@@ -523,12 +534,27 @@ impl Engine {
                 crate::engine::grow_stack(|| self.complete_tasks(waiting));
             }
         }
+        // A diagnostic needs the selected operand, not all of its fields.
+        // Leave the reserved arcs live for a later read of this vertex.
+        if mode == Some(ReadMode::ErrorArgument)
+            && !ctx.comps.is_empty()
+            && ctx.pending.is_empty()
+            && ctx.disjunctions.is_empty()
+            && self.internal_read(v)
+            && self.store.v(v).err.is_none()
+            && self.store.v(v).scalar.is_none()
+            && ctx.comp_output != CompOutput::Value
+        {
+            self.store.vm(v).extra().deferred_tasks = Some(Box::new(ctx));
+            self.leave();
+            return;
+        }
         if mode == Some(ReadMode::ForSource)
             && ctx.pending.is_empty()
             && ctx.disjunctions.is_empty()
             // Go checks structural cycles when processing subfields.
             // A loop only needs the fields that were declared so far.
-            && (ctx.only_cyclic() || !ctx.comps.is_empty() && !ctx.comp_contributes)
+            && (ctx.only_cyclic() || !ctx.comps.is_empty() && ctx.comp_output == CompOutput::Empty)
         {
             ctx.base_known = true;
             self.store.vm(v).extra().deferred_tasks = Some(Box::new(ctx));
@@ -1118,7 +1144,9 @@ impl Engine {
             {
                 continue;
             }
-            if failed && b.code == ErrCode::Cycle {
+            // The unplaced cycle sentinel is a pending value in a
+            // disjunction. Only a failed dependency eliminates the branch.
+            if failed && b.code == ErrCode::Cycle && !b.is_unplaced_cycle() {
                 self.store.vm(ctx.v).extra().failed_cycle = true;
             }
             let comp = matches!(p, Pending::Comp { .. }) && b.is_incomplete();
@@ -1545,16 +1573,19 @@ impl Engine {
             .and_then(|ex| {
                 ex.completed
                     .iter()
-                    .find(|&&(x, scope, _)| x == e && scope == env)
+                    .find(|&&(x, scope, ..)| x == e && scope == env)
             });
         let mut source = None;
-        let val = if let Some(&(_, _, w)) = inherited {
+        let mut called = None;
+        let mut kind = Kind::TOP;
+        let val = if let Some(&(_, _, w, previous)) = inherited {
+            kind = previous;
             Value::Vertex(w)
         } else if let Some(value) = self.take_reused_task(ctx.v, e, env) {
             value
         } else {
             self.parked(ctx, |s| {
-                s.eval_with_source(e, env, ReadMode::Value, &mut source)
+                s.eval_argument(e, env, ReadMode::Value, &mut called, &mut source)
             })
         };
         ctx.expr_refs = prior;
@@ -1599,25 +1630,33 @@ impl Engine {
             self.defer_failed(ctx, p, b.clone(), failed);
             return;
         }
+        // insertValueConjunct checks the aggregate kind before
+        // scheduling any elements. A bottom kind contributes no terms. Pending
+        // elements have top kind and must still run in the receiving scope.
+        let form = self.argument_form(called, &val);
+        if matches!(
+            form,
+            crate::builtin::ArgumentForm::Conjunction | crate::builtin::ArgumentForm::Disjunction
+        ) {
+            kind = self.argument_kind(&val, form);
+        }
+        if kind != Kind::TOP && !self.meet_kind(ctx.v, kind, &val, Pos::NONE, close.def.id) {
+            return;
+        }
         // A builtin has no source. Closing a scalar returns the argument
         // unchanged, including its source, even through nested calls.
         let pos = if matches!(self.prog.ir(e), Ir::Builtin(_)) {
             Pos::NONE
-        } else if !matches!(val, Value::Vertex(_) | Value::Bottom(_))
-            && let Some(("close", mut arg)) = self.closing_call(e)
-        {
-            while let Some(("close", inner)) = self.closing_call(arg) {
-                arg = inner;
-            }
-            self.arg_pos(&val, Some((arg, env)))
-                .first()
-                .copied()
-                .unwrap_or(Pos::NONE)
         } else {
-            self.prog.pos(e)
+            self.closed_scalar_pos(&val, called, source)
+                .unwrap_or_else(|| self.prog.pos(e))
         };
         if let Value::Vertex(w) = val {
-            self.store.vm(ctx.v).extra().completed.push((e, env, w));
+            self.store
+                .vm(ctx.v)
+                .extra()
+                .completed
+                .push((e, env, w, kind));
         }
         // A stored unary plus must keep the literal of its operand after
         // the inline disjunction's temporary vertex leaves the expression.

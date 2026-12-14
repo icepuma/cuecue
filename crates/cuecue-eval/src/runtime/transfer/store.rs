@@ -88,6 +88,7 @@ impl Transfer<'_> {
         x.kind_expr = match x.kind_expr {
             KindExpr::Range(e) => KindExpr::Range(self.expr(e)),
             KindExpr::Vertex(w) => KindExpr::Vertex(self.vertex(w)),
+            KindExpr::Terms(w) => KindExpr::Terms(self.vertex(w)),
             k => k,
         };
         x.kind_pos = self.pos(x.kind_pos);
@@ -219,7 +220,7 @@ impl Transfer<'_> {
         x.frozen_cycle = x.frozen_cycle.take().map(|b| self.bottom(b));
         x.temp_of = x.temp_of.map(|e| self.expr(e));
         x.wrapped = x.wrapped.map(|v| self.vertex(v));
-        for (e, env, v) in &mut x.completed {
+        for (e, env, v, _) in &mut x.completed {
             *e = self.expr(*e);
             *env = self.env(*env);
             *v = self.vertex(*v);

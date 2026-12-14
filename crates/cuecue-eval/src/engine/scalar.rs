@@ -317,10 +317,17 @@ impl Engine {
     }
 
     /// Restricts the kind of `v`; reports a conflict and returns false if nothing is left.
-    fn meet_kind(&mut self, v: VertexId, k: Kind, val: &Value, pos: Pos, def: u32) -> bool {
+    pub(super) fn meet_kind(
+        &mut self,
+        v: VertexId,
+        k: Kind,
+        val: &Value,
+        pos: Pos,
+        def: u32,
+    ) -> bool {
         let old = self.store.v(v).kind;
         // Go's updateNodeType: once the kinds conflicted, later values add no conflict.
-        if self.kind_conflicted(v) {
+        if k.is_bottom() || self.kind_conflicted(v) {
             return false;
         }
         let new = old.meet(k);
@@ -329,6 +336,7 @@ impl Engine {
             let a = self.describe(v);
             let b = match self.cur_range {
                 Some(r) => self.prog.ranges[&r].to_owned(),
+                None if let Value::Vertex(w) = val => self.fmt_terms(*w),
                 None => self.fmt_value(val),
             };
             let msg = format!(
@@ -351,6 +359,7 @@ impl Engine {
             vx.kind_expr = match (self.cur_range, val) {
                 (Some(r), _) => KindExpr::Range(r),
                 (None, Value::Basic(k)) => KindExpr::Basic(*k),
+                (None, Value::Vertex(w)) => KindExpr::Terms(*w),
                 (None, Value::Bound(..) | Value::Validator(_)) => {
                     vx.checks_mut().kind_constraint = Some(val.clone());
                     KindExpr::Constraint
@@ -457,6 +466,7 @@ impl Engine {
                 }
             }
             KindExpr::Vertex(w) => return self.fmt_value(&Value::Vertex(w)),
+            KindExpr::Terms(w) => return self.fmt_terms(w),
             KindExpr::Literal => {
                 if let Some(e) = vx.extra.as_ref().and_then(|e| e.literal) {
                     return self.fmt_expr(e);

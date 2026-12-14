@@ -345,15 +345,18 @@ fn read_list(c: &mut Call<'_>) -> Result<Vec<Val>, CallError> {
     let mut err = CallError::incomplete(format!("incomplete list: {text}")).at(c.arg_pos(0));
     err.raw = true;
     err.primary = true;
+    if form == ArgumentForm::Value
+        && let Value::Vertex(w) = v
+    {
+        // Top and disjunctions have no scalar position. Their conjuncts
+        // supply the input positions for a raw list argument.
+        err.primary = false;
+        err.at_all(&c.eng.node_positions(c.eng.store.deref(w)));
+    }
     if let Value::Vertex(w) = v
         && c.eng.store.v(w).is_disjunction
     {
         let k = c.eng.argument_kind(&v, form);
-        if form == ArgumentForm::Value {
-            // A disjunction has no position. Its conjuncts are inputs.
-            err.primary = false;
-            err.at_all(&c.eng.node_positions(w));
-        }
         err.children.push(CallError {
             primary: true,
             ..CallError::incomplete(format!("unresolved disjunction {text} (type {})", k.name()))

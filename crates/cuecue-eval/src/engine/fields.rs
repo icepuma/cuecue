@@ -1,7 +1,7 @@
 //! Struct fields: struct literals, dynamic fields, pattern constraints and arcs.
 
 use crate::engine::Engine;
-use crate::engine::unify::{NodeCtx, Pending};
+use crate::engine::unify::{CompOutput, NodeCtx, Pending};
 use crate::error::Bottom;
 use crate::ir::{ArcType, BoundOp, Decl, ExprId, Ir, Pos, StructId};
 use crate::label::Label;
@@ -100,17 +100,22 @@ impl Engine {
     ) {
         for expr in std::iter::once(body).chain(fallback) {
             let Ir::Struct(sid) = *self.prog.ir(expr) else {
-                ctx.comp_contributes = true;
+                if v == ctx.v {
+                    ctx.comp_output = CompOutput::Value;
+                }
                 continue;
             };
             for i in 0..self.prog.strukt(sid).decls.len() {
-                match &self.prog.strukt(sid).decls[i] {
+                let decl = &self.prog.strukt(sid).decls[i];
+                if !matches!(decl, Decl::Comprehension(_)) {
+                    ctx.comp_output = ctx.comp_output.max(CompOutput::Fields);
+                }
+                match decl {
                     Decl::Field { label, value, .. } => {
                         let value = *value;
                         let label = *label;
                         self.record_reservation(v, label);
                         let a = self.field_arc(v, label);
-                        ctx.comp_contributes = true;
                         if self.store.v(a).status != Status::Final {
                             crate::engine::grow_stack(|| self.push_down_deps(ctx, a, value, None));
                         }
@@ -119,7 +124,12 @@ impl Engine {
                         let (body, fallback) = (c.body, c.fallback);
                         crate::engine::grow_stack(|| self.push_down_deps(ctx, v, body, fallback));
                     }
-                    _ => ctx.comp_contributes = true,
+                    Decl::Embed(body) => {
+                        // An embedded literal reserves fields in this same scope.
+                        let body = *body;
+                        crate::engine::grow_stack(|| self.push_down_deps(ctx, v, body, None));
+                    }
+                    _ => {}
                 }
             }
         }

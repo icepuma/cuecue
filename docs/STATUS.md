@@ -255,6 +255,9 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       Recompute hashes once per build to detect host edits to nested imports.
       Use the Go package ID for hidden fields. Remove redundant qualifiers.
       Keep explicit major versions and infer missing ones for resolved dependencies.
+- [x] Preserve pending and evaluated arguments of `and`, `or` and `close`.
+      Check their aggregate kinds before scheduling terms. Preserve the
+      source of selected defaults and report reserved fields in messages.
 - [ ] Debug formats such as `%#v` on an `adt.Formatter` expose Go object
       addresses. Rust currently formats the node text for these directives.
 - [x] Match `cue/benchmarks/issue3517`. Retry pending reads when a conflict
@@ -590,6 +593,10 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       Resolve aliases for interface checks. Preserve the declared names in
       assignment errors. Check parenthesized builtins and the Go 1.21
       requirement for `clear` in statements, including `go` and `defer`.
+- [x] Check control expressions, switch cases, compound assignments,
+      channel sends, generic functions and variadic parameters. Resolve
+      local names before imports. Check index errors in source order.
+      Preserve literal spelling only for explicit constant initializers.
 - [ ] Complete Go type checking and constant evaluation in `get go`, including
       builtin calls and diagnostics for invalid expressions.
 - [x] Compare 57 import commands with Go CUE. Check mode selection,

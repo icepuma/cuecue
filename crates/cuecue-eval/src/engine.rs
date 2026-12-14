@@ -769,6 +769,8 @@ impl Engine {
         let basic = cs.is_empty() || x.kind != implied;
         match (cs, basic) {
             ([(_, p)], false) => vec![*p],
+            // The aggregate has no source, even if its elements do.
+            ([], true) if matches!(x.kind_expr, crate::store::KindExpr::Terms(_)) => Vec::new(),
             ([], true) if !x.kind_pos.is_none() => vec![x.kind_pos],
             ([], true) => x.pos.first().copied().into_iter().collect(),
             _ => Vec::new(),
@@ -808,6 +810,21 @@ impl Engine {
                     }
                 }
             }
+        }
+    }
+
+    /// A surviving alternative of a collapsed disjunction still uses its original
+    /// conjuncts. Only a default selected from a live disjunction strips them.
+    pub(crate) fn is_selected_default(&self, v: VertexId) -> bool {
+        let x = self.store.v(v);
+        x.has_choices() && x.parent.is_some_and(|p| self.store.v(p).is_disjunction)
+    }
+
+    pub(crate) fn incomplete_conjunct_positions(&self, v: VertexId) -> Vec<Pos> {
+        if self.is_selected_default(v) {
+            self.default_conjunct_positions(v)
+        } else {
+            self.conjunct_positions(v)
         }
     }
 
