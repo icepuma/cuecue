@@ -192,6 +192,8 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 - [x] Compare function types, closures, partial applications, tightened
       signatures and builtins. All 87 upstream cases and 244 additional
       pairs matched Go for all eight profiles (2,648 comparisons).
+- [x] Keep each source import path in syntax output and inline comments.
+      Verify module edits, version qualifiers, aliases and context transfers.
 - [x] Add `Context::syntax_with` for Go's `Value.Syntax`. Preserve references
       in raw fragments and return a file, struct or expression as appropriate.
       All 480 comparisons with Go CUE v0.18.0 matched the formatted output.

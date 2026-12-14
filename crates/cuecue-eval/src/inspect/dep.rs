@@ -3,7 +3,7 @@
 
 use std::collections::HashSet;
 
-use crate::ir::{Clause, Comprehension, Decl, ExprId, Ir, ListElem};
+use crate::ir::{Clause, Comprehension, Decl, ExprId, Ir, ListElem, PkgId};
 use crate::label::Label;
 use crate::runtime::Runtime;
 use crate::store::{ConjExpr, EnvId, VertexId};
@@ -21,8 +21,8 @@ pub struct Dependency {
     pub is_root: bool,
     /// The reference points into an imported package (Go's `Import() != nil`).
     pub import: bool,
-    /// That package, by index.
-    pub(crate) pkg: Option<usize>,
+    /// The source reference and its resolved package (several spellings may resolve alike).
+    pub(crate) pkg: Option<(ExprId, PkgId)>,
 }
 
 /// Receives the dependencies of [`Runtime::visit_dependencies`].
@@ -63,8 +63,8 @@ struct Visit<'a> {
     /// declared in them resolve to nothing, so they are not dependencies.
     empty: VertexId,
     out: Vec<VertexId>,
-    /// Inside a reference into an imported package (Go's `pkg`), by index.
-    import: Option<usize>,
+    /// Inside a reference into an imported package (Go's `pkg`).
+    import: Option<(ExprId, PkgId)>,
     /// Dynamic mode (Go's `Config.Dynamic`): the expressions whose fields are visited.
     marked: Option<HashSet<ExprId>>,
     cb: Option<&'a mut dyn DependencyVisitor>,
@@ -228,9 +228,9 @@ impl Runtime {
     }
 
     /// The package reference `e` is rooted at, if an import (Go's `importRef`).
-    fn import_ref(&self, e: ExprId) -> Option<usize> {
+    fn import_ref(&self, e: ExprId) -> Option<(ExprId, PkgId)> {
         match self.eng.prog.ir(e) {
-            Ir::Import(p) => Some(p.0 as usize),
+            Ir::Import(p) => Some((e, *p)),
             Ir::Selector { x, .. } | Ir::Index { x, .. } => self.import_ref(*x),
             _ => None,
         }

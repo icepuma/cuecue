@@ -97,3 +97,43 @@ fn syntax_places_errors_at_the_value_or_its_fields() -> Result<(), Error> {
     );
     Ok(())
 }
+
+#[test]
+fn import_paths_follow_source_references_across_builds_and_transfers() -> Result<(), Error> {
+    let mut fs = cuecue::MemFs::new();
+    fs.insert("dep/d.cue", "package dep\n#D: {next?: #D}");
+    let mut source = Context::new();
+    let mut snapshots = Vec::new();
+    // The dependency directory and package name stay the same. The first
+    // three references also share one compiled package and hidden field scope.
+    for (module, spec, name) in [
+        ("a", "\"example.org/a/dep\"", "dep"),
+        ("a", "\"example.org/a/dep@v0\"", "dep"),
+        ("a", "ref \"example.org/a/dep:dep\"", "ref"),
+        ("b", "\"example.org/b/dep\"", "dep"),
+    ] {
+        fs.insert(
+            "cue.mod/module.cue",
+            format!("module: \"example.org/{module}\"\nlanguage: version: \"v0.18.0\""),
+        );
+        fs.insert(
+            "root.cue",
+            format!("package app\nimport {spec}\nx: {name}.#D"),
+        );
+        let root = source.load(&fs, "", &[".".into()])?[0];
+        let expected = format!("package app\n\nimport {spec}\n\nx: {name}.#D\n");
+        let path = spec.strip_prefix("ref ").unwrap_or(spec);
+        snapshots.push((root, expected, format!("//cue:path: {path}.#D")));
+    }
+    let mut dest = Context::new();
+    for (root, expected, comment) in snapshots {
+        let copied = dest.import_value(&source, root);
+        for (ctx, v) in [(&mut source, root), (&mut dest, copied)] {
+            assert_eq!(render(ctx, v, &[]), expected);
+            assert_eq!(render(ctx, v, &[Raw]), expected);
+            let inline = render(ctx, v, &[InlineImports(true)]);
+            assert!(inline.contains(&comment), "{inline}");
+        }
+    }
+    Ok(())
+}

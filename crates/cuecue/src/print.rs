@@ -654,12 +654,11 @@ impl<'a> Printer<'a> {
     fn lets(&mut self, lets: Vec<cuecue_eval::Hoisted>, decls: &mut Vec<NodeId>) {
         for h in lets {
             let mut path = String::from("//cue:path: ");
-            if let Some(k) = &h.pkg {
-                let p = self.ctx.import_path(k).to_owned();
+            if let Some(p) = &h.pkg {
                 if p.contains(['.', '/', ':']) {
                     let _ = write!(path, "{p:?}");
                 } else {
-                    path.push_str(&p);
+                    path.push_str(p);
                 }
                 if !h.path.is_empty() {
                     path.push('.');
@@ -1325,21 +1324,15 @@ impl Printer<'_> {
     }
 
     /// An import path's package name (`mod.test/a/pkg:x` is `x`), or `alias` as written.
-    fn import(&mut self, key: &str, alias: Option<&str>) -> NodeId {
-        let path = self.ctx.import_path(key).to_owned();
-        let spec = (path.clone(), alias.map(str::to_owned));
+    fn import(&mut self, path: &str, alias: Option<&str>) -> NodeId {
+        let spec = (path.to_owned(), alias.map(str::to_owned));
         if !self.imports.contains(&spec) {
             self.imports.push(spec);
         }
         if let Some(a) = alias {
             return self.ident(a);
         }
-        // A loaded package's key is `dir:name`; a builtin's is its import path.
-        let name = match key.rsplit_once(':') {
-            Some((_, n)) => n.to_owned(),
-            None => path.rsplit('/').next().unwrap_or(&path).to_owned(),
-        };
-        self.ident(&name)
+        self.ident(&cuecue_syntax::scope::import_qualifier(path))
     }
 
     /// A function literal from its source, formatted (`format.Node`) and re-parsed as Go's

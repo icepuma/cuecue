@@ -188,8 +188,6 @@ pub struct Context {
     pkgs: HashMap<ImportKey, PkgId>,
     instances: HashMap<PkgId, Arc<Instance>>,
     pub(crate) ranges: HashMap<String, cuecue_syntax::Ast>,
-    /// The import path each imported package was first written as, by package key.
-    import_paths: HashMap<String, String>,
     anon: u32,
     /// Positions are shown relative to this directory of the loader's filesystem.
     dir: String,
@@ -360,7 +358,6 @@ impl Context {
             pkgs: HashMap::new(),
             instances: HashMap::new(),
             ranges: HashMap::new(),
-            import_paths: HashMap::new(),
             anon: 0,
             dir: String::new(),
             os_root: None,
@@ -1745,12 +1742,6 @@ impl Context {
         out
     }
 
-    /// The import path a package key was imported as (`mod.test/a/pkg` for `/a/pkg:pkg`);
-    /// builtin packages are their own key.
-    pub(crate) fn import_path<'a>(&'a self, key: &'a str) -> &'a str {
-        self.import_paths.get(key).map_or(key, String::as_str)
-    }
-
     /// Builds the files of `inst` in the scope of `scope`, unified with it (Go's
     /// `Instance.Build`, as `cue cmd` builds tool files on the package): identifiers its
     /// files do not declare may refer to the fields of `scope`. Data files of `inst` are
@@ -1775,7 +1766,6 @@ impl Context {
     fn compile_import(
         &mut self,
         dep: &Arc<Instance>,
-        path: &str,
         options: CompileOptions<'_>,
     ) -> Result<PkgId, Error> {
         let key = ImportKey {
@@ -1796,9 +1786,6 @@ impl Context {
         // The loader rejects cycles. Only publish an import after all its files
         // and dependencies have compiled successfully.
         let id = self.compile_instance(Arc::clone(dep), Some(&key.package), None, options)?;
-        self.import_paths
-            .entry(key.package.clone())
-            .or_insert_with(|| path.to_owned());
         self.pkgs.insert(key, id);
         Ok(id)
     }
@@ -1855,7 +1842,7 @@ impl Context {
                 let pid = if let Some(p) = self.rt.builtin_package(imp) {
                     p
                 } else if let Some(dep) = inst.import(imp) {
-                    self.compile_import(dep, imp, options)?
+                    self.compile_import(dep, options)?
                 } else if !imp.contains('.') {
                     // An undefined builtin package, which compiling reports.
                     continue;

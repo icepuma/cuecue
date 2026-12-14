@@ -54,12 +54,15 @@ impl Engine {
 
     /// Go's `ImportReference` keeps the import spec's path. Only an inferred import
     /// has no spec and takes its path from the registered package.
-    pub(super) fn write_import_ref(&self, s: &mut String, e: ExprId, p: crate::ir::PkgId) {
-        let path = match self.prog.import_specs.get(&e) {
+    pub(crate) fn import_path(&self, e: ExprId, p: crate::ir::PkgId) -> &str {
+        match self.prog.import_specs.get(&e) {
             Some((path, _)) => self.int.str(*path),
             None => self.pkgs.get(p.0 as usize).map_or("", |p| p.path.as_str()),
-        };
-        write_import(s, path);
+        }
+    }
+
+    pub(super) fn write_import_ref(&self, s: &mut String, e: ExprId, p: crate::ir::PkgId) {
+        write_import(s, self.import_path(e, p));
     }
 
     /// Formats a value as CUE syntax (compact, for error messages).

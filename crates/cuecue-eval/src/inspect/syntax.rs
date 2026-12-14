@@ -6,7 +6,8 @@ use cuecue_syntax::RelPos;
 use std::collections::{HashMap, HashSet};
 
 use crate::ir::{
-    ArcType, BoundOp, Clause as IrClause, Decl as IrDecl, ExprId, Ir, LetId, ListElem, Pos, UnOp,
+    ArcType, BoundOp, Clause as IrClause, Decl as IrDecl, ExprId, Ir, LetId, ListElem, PkgId, Pos,
+    UnOp,
 };
 use crate::kind::Kind;
 use crate::label::Label;
@@ -391,7 +392,7 @@ struct Merge {
 #[non_exhaustive]
 pub struct Hoisted {
     pub name: String,
-    /// The package of the referenced value as an import key ([`Expr::Import`]), if imported.
+    /// The package of the referenced value as an import path ([`Expr::Import`]), if imported.
     pub pkg: Option<String>,
     /// The selectors of the referenced value from its package root (`x`, `#K`, `a.b`).
     pub path: String,
@@ -416,8 +417,8 @@ impl std::fmt::Debug for PivotSession {
 /// A value referenced from the exported value (Go's `depData`).
 struct DepData {
     node: VertexId,
-    /// The package of an imported value, as an import key.
-    pkg: Option<String>,
+    /// The import reference and package of an imported value.
+    pkg: Option<(ExprId, PkgId)>,
     /// The furthest ancestor that is referenced too (Go's `parent`).
     parent: Option<usize>,
     /// The `let` name and, for a closed value, `#x` (Go's `path`); the name is set for an
@@ -471,15 +472,13 @@ impl crate::inspect::DependencyVisitor for DepCollector<'_> {
         if p.ref_map.contains_key(&d.reference) {
             return false;
         }
-        let mut pkg = None;
-        if let Some(k) = d.pkg {
+        if let Some((_, k)) = d.pkg {
             // Only values of imported packages are external when inlining imports; never
             // those of builtin packages.
-            let entry = &rt.eng.pkgs[k];
+            let entry = &rt.eng.pkgs[k.0 as usize];
             if !p.inline_imports || entry.builtin.is_some() {
                 return false;
             }
-            pkg = Some(entry.path.clone());
         }
         let (i, new) = match p.deps_map.get(&d.node) {
             Some(&i) => (i, !p.deps[i].listed),
@@ -502,7 +501,7 @@ impl crate::inspect::DependencyVisitor for DepCollector<'_> {
         let x = &mut p.deps[i];
         if new {
             x.listed = true;
-            x.pkg = pkg;
+            x.pkg = d.pkg;
         }
         x.use_count += 1;
         p.ref_map.insert(d.reference, i);
@@ -844,8 +843,14 @@ impl<'r> Syn<'r> {
                     Some(i) => format!("Index{i}"),
                     None => hoist_name(&l.name(&self.rt.eng.int)),
                 }
-            } else if let Some(k) = &d.pkg {
-                hoist_name(k.rsplit([':', '/']).next().unwrap_or(k))
+            } else if let Some((e, id)) = d.pkg {
+                let eng = &self.rt.eng;
+                match eng.prog.import_alias(e) {
+                    Some(alias) => hoist_name(alias),
+                    None => hoist_name(&cuecue_syntax::scope::import_qualifier(
+                        eng.import_path(e, id),
+                    )),
+                }
             } else {
                 // An internal value, such as a comprehension scope.
                 continue;
@@ -875,7 +880,7 @@ impl<'r> Syn<'r> {
                 }
                 d.exported = true;
                 progress = true;
-                let (node, path, pkg) = (d.node, d.path.clone(), d.pkg.clone());
+                let (node, path, pkg) = (d.node, d.path.clone(), d.pkg);
                 let saved = p.exporting.replace(i);
                 let saved_ctx = (p.in_def, p.in_expr);
                 (p.in_def, p.in_expr) = (0, 0);
@@ -892,7 +897,7 @@ impl<'r> Syn<'r> {
                 let labels = self.node_path(node);
                 lets.push(Hoisted {
                     name: path[0].clone(),
-                    pkg,
+                    pkg: pkg.map(|(e, id)| self.rt.eng.import_path(e, id).to_owned()),
                     path: self.rt.path_string(&labels),
                     value,
                 });
@@ -2674,12 +2679,7 @@ impl Syn<'_> {
                     .unwrap_or_else(|| self.rt.eng.prog.let_name(id).to_owned()),
             ),
             Ir::Import(p) => self.pivot_ref(e, env, depth).unwrap_or_else(|| {
-                let path = self
-                    .rt
-                    .eng
-                    .pkgs
-                    .get(p.0 as usize)
-                    .map_or_else(String::new, |p| p.path.clone());
+                let path = self.rt.eng.import_path(e, p).to_owned();
                 match self.rt.eng.prog.import_alias(e) {
                     Some(a) => Expr::ImportAs(path, a.to_owned()),
                     None => Expr::Import(path),
