@@ -605,6 +605,13 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 - [x] Validate module data with the CUE v0.18.0 schema. Check the module
       path, language version, dependency versions and default major versions.
       Keep schema positions in error messages.
+- [x] Check initialization cycles through builtin calls and nested array
+      lengths. Compare 18 additional declarations with Go CUE.
+- [x] Watch embedded files and patterns in the language server. Include
+      excluded files from imported packages in the host dependency list.
+- [x] Check defaults for open lists and multiple marked alternatives. Keep
+      source constraints when a list contains a default expression. Check
+      references separately. Preserve distinct documentation groups.
 - [ ] Complete Go type checking and constant evaluation in `get go`, including
       builtin calls and diagnostics for invalid expressions.
 - [x] Compare 57 import commands with Go CUE. Check mode selection,
