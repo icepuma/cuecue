@@ -1,7 +1,7 @@
 //! Values as CUE syntax: the conjuncts as written (Go's `Value.Source`) and the merged
 //! definition form `cue def` prints (Go's `internal/core/export` in def mode).
 
-use crate::inspect::{Attr, Constraint, Literal};
+use crate::inspect::{Attr, Literal, Value};
 use cuecue_syntax::RelPos;
 use std::collections::{HashMap, HashSet};
 
@@ -322,21 +322,21 @@ fn lit_expr(l: Literal) -> Expr {
 
 /// The predeclared range type that `int` (`int`) or no kind (`number`) and the constraints
 /// `cs` spell (Go's `compile.MatchBuiltinRange`): `int & >=0` is `uint`.
-fn builtin_range(cs: &[Constraint], int: bool, number: bool) -> Option<&'static str> {
+fn builtin_range(cs: &[(Value, Pos)], int: bool, number: bool) -> Option<&'static str> {
     if !int && !number {
         return None;
     }
     let (mut lo, mut hi) = (None, None);
-    for c in cs {
-        match c {
-            Constraint::Bound {
-                op: ">=",
-                value: Literal::Num(n),
-            } if lo.is_none() => lo = Some(n),
-            Constraint::Bound {
-                op: "<=",
-                value: Literal::Num(n),
-            } if hi.is_none() => hi = Some(n),
+    for (c, _) in cs {
+        let Value::Bound(op, arg, _) = c else {
+            return None;
+        };
+        let Value::Num(n) = arg.as_ref() else {
+            return None;
+        };
+        match op {
+            BoundOp::Ge if lo.is_none() => lo = Some(n),
+            BoundOp::Le if hi.is_none() => hi = Some(n),
             _ => return None,
         }
     }
@@ -2126,9 +2126,10 @@ impl Syn<'_> {
             return lit_expr(l);
         }
         let k = rt.incomplete_kind(v);
-        let cs = rt.constraints(v);
+        let w = rt.resolved(v);
+        let mut cs = rt.eng.store.v(w).constraints().to_vec();
         // A bare unary builtin can also be stored as a validator without arguments.
-        if (k == Kind::FUNC || matches!(cs.as_slice(), [Constraint::Validator { .. }]))
+        if (k == Kind::FUNC || matches!(cs.as_slice(), [(Value::Validator(_), _)]))
             && let Some(name) = rt.func_name(v)
         {
             return Expr::Builtin(name);
@@ -2144,11 +2145,7 @@ impl Syn<'_> {
         }
         // getValidators intersects the kinds implied by all surviving checks.
         // For example, !=1 implies number, while !=null admits every non-null kind.
-        let implied = rt
-            .eng
-            .store
-            .v(rt.eng.store.deref(v))
-            .constraints()
+        let implied = cs
             .iter()
             .fold(Kind::TOP, |kind, (c, _)| kind & rt.eng.constraint_kind(c));
         let int = k == Kind::INT;
@@ -2160,34 +2157,56 @@ impl Syn<'_> {
         let mut out = Vec::new();
         let mut min = None;
         let mut max = None;
-        let mut vals = rt.validators(v).into_iter();
-        for c in cs {
+        // Go's cmpLeafNodes puts bounds before validators, then compares
+        // their original positions. References can reverse evaluation order.
+        cs.sort_by(|(a, pa), (b, pb)| {
+            matches!(a, Value::Validator(_))
+                .cmp(&matches!(b, Value::Validator(_)))
+                .then_with(|| cmp_pos(*pa, *pb))
+        });
+        for (c, _) in cs {
             out.push(match c {
-                Constraint::Bound { op, value } => {
+                Value::Bound(op, arg, _) => {
+                    let Some(value) = super::literal(&arg) else {
+                        continue;
+                    };
                     if !self.raw
                         && let Literal::Num(n) = &value
                     {
                         match op {
-                            ">" | ">=" => min = Some((out.len(), op, n.value().sign())),
-                            "<" | "<=" => max = Some(out.len()),
+                            BoundOp::Gt | BoundOp::Ge => {
+                                min = Some((out.len(), op, n.value().sign()));
+                            }
+                            BoundOp::Lt | BoundOp::Le => max = Some(out.len()),
                             _ => {}
                         }
                     }
-                    Expr::Bound(op, Box::new(lit_expr(value)))
+                    Expr::Bound(op.token(), Box::new(lit_expr(value)))
                 }
-                Constraint::Validator { name, .. } => {
-                    let args = vals.next().map_or_else(Vec::new, |(_, a)| a);
-                    let args = args
-                        .into_iter()
-                        .map(|a| match rt.literal(a) {
-                            Some(l) => lit_expr(l),
-                            // Within the same `OpContext` as the definition around it.
-                            None => rt.def_syntax_links(a, true, self.raw).0,
+                Value::Validator(vd) => {
+                    let name = rt
+                        .eng
+                        .registry
+                        .func(vd.func)
+                        .map_or_else(Default::default, |f| f.name.clone());
+                    let args = vd
+                        .args
+                        .iter()
+                        .map(|arg| {
+                            let a = rt.eng.value_vertex(arg.clone());
+                            match rt.literal(a) {
+                                Some(l) => lit_expr(l),
+                                None => rt.def_syntax_links(a, true, self.raw).0,
+                            }
                         })
                         .collect();
                     Expr::Call(Box::new(Expr::Builtin(name)), args)
                 }
+                _ => continue,
             });
+        }
+        if out.is_empty() {
+            return Expr::Kind(k);
         }
         // A complete numeric range precedes the remaining conjuncts. Go's
         // boundSimplifier folds the integer type into the range itself.
@@ -2199,7 +2218,7 @@ impl Syn<'_> {
                 out.insert(0, Expr::Kind(k));
             }
             out.insert(0, upper);
-            if !(int && op == ">=" && sign == 0) {
+            if !(int && op == BoundOp::Ge && sign == 0) {
                 out.insert(0, lower);
             }
             if int {

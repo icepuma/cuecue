@@ -345,6 +345,8 @@ fn pattern_bounds_preserve_operand_kinds_and_error_sources() -> io::Result<()> {
 #[test]
 fn evaluated_bounds_preserve_types_and_simplify_numeric_ranges() -> io::Result<()> {
     for source in [
+        "#D: !=null\nv: !=false & #D",
+        "#D: !~\"a\"\nv: >=\"y\" & #D",
         "v: <=2 & >=2",
         "v: <=2 & int & >0",
         "v: <2.0 & float & >=1",
