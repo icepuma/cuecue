@@ -885,7 +885,11 @@ fn partial_disjunctions_report_member_conflicts_before_checking_final_bounds() -
 #[test]
 fn export_reports_cycles_at_each_shared_target() -> io::Result<()> {
     for source in [
+        "#X:int\nY:{x:#X & Y}",
+        "#X:int\nY:{x:Y & #X}",
         "#T:{d?:[...#T]}\nt:[string]:#T\nt:{a:d:[a,b],b:d:[{},{}]}",
+        "#T:{d?:[...#T]}\nt:[string]:#T\nt:{a:d:[a],a:d:[b],b:d:[c],c:d:[e],e:{}}",
+        "#T:{d?:[...#T]}\nt:[string]:#T\nt:{a:d:[b,{}],a:d:[c,{}],b:d:[a,{}],c:d:[d1,d1],d1:d:[e,{}],e:d:[f,{}],f:{}}",
         "#T:{d?:[...#T]}\nt:[string]:#T\nt:{b:d:[{},{}],a:d:[a,b]}",
         "#T:{d?:[...#T]}\nt:[string]:#T\nt:{a:d:[b,c],a:d:[g,g],b:d:[a],c:d:[a],g:{}}",
         r#"#T: {c?:string,({c:"x"}|{c:_|_}),d?:[...#T]}

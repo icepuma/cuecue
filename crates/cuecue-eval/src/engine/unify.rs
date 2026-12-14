@@ -150,9 +150,6 @@ pub(crate) struct NodeCtx {
     cyclic_conjuncts: Vec<(VertexId, CloseCtx, Pos)>,
     /// Calls that depend on a reference need independent evidence to run.
     cyclic_calls: Vec<Task>,
-    /// Parked references let in by such a conjunct, for [`Engine::run_tasks`] to add (Go's
-    /// `overrideCyclicConjuncts` schedules them).
-    released: Vec<(VertexId, CloseCtx, Pos)>,
     /// What Go's node context records for its statistics (see `stats.rs`).
     pub(crate) stat: crate::engine::stats::NodeStats,
 }
@@ -213,7 +210,6 @@ impl NodeCtx {
             has_non_cycle: false,
             cyclic_conjuncts: Vec::new(),
             cyclic_calls: Vec::new(),
-            released: Vec::new(),
             stat: crate::engine::stats::NodeStats::new(true),
         }
     }
@@ -272,16 +268,17 @@ impl NodeCtx {
         }
     }
 
-    /// Go's `updateCyclicStatus` / `overrideCyclicConjuncts`: a conjunct not reached through
-    /// a cycle that gives the vertex a value lets the parked references to ancestors in: they
-    /// are scheduled, so [`Engine::run_tasks`] adds them. A lookup (`processRef`) only sets
-    /// `has_non_cycle`: what was parked before stays parked.
-    fn update_cyclic_status(&mut self, close: CloseCtx) {
+    /// Go's `overrideCyclicConjuncts` schedules the parked references
+    /// before the new value adds its fields. This order determines which
+    /// reference first initializes a shared target in a nested field.
+    fn update_cyclic_status(&mut self, engine: &mut Engine, close: CloseCtx) {
         if close.is_cyclic() {
             return;
         }
         self.has_non_cycle = true;
-        self.released.append(&mut self.cyclic_conjuncts);
+        for (w, close, pos) in std::mem::take(&mut self.cyclic_conjuncts) {
+            engine.add_vertex(self, w, close, pos, false);
+        }
         self.queue.extend(self.cyclic_calls.drain(..));
     }
 }
@@ -878,6 +875,17 @@ impl Engine {
     /// Release pending producers and finish any readers it still owns.
     pub(super) fn finish_cycle(&mut self, v: VertexId) {
         if let Some(wait) = self.cycle_waits.remove(&v) {
+            // A lookup can yield before its source has determined its
+            // scalar. Preserve a concrete error that arrived after the
+            // pending arc was frozen, just as a later lookup would.
+            for (w, label) in wait.reads {
+                if label.is_some()
+                    && let Some(b) = self.store.v(w).err.clone()
+                    && b.deferred.as_ref().is_some_and(|d| d.concrete_cycle)
+                {
+                    self.add_err(v, b);
+                }
+            }
             self.complete_tasks(*wait.ctx);
         }
     }
@@ -1180,9 +1188,6 @@ impl Engine {
         // A fixpoint: each round either makes progress or ends the loop.
         loop {
             let before = ctx.progress;
-            for (w, close, pos) in std::mem::take(&mut ctx.released) {
-                self.add_vertex(ctx, w, close, pos, false);
-            }
             // The retry records the reads that are still blocked. Keep
             // the outer waits so a copied task cannot freeze its caller.
             if self.store.v(ctx.v).has_choices() {
@@ -1201,8 +1206,7 @@ impl Engine {
                 self.run_pending(ctx, task);
             }
             self.drain(ctx);
-            let parked = !ctx.released.is_empty();
-            if ctx.pending.is_empty() && ctx.comps.is_empty() && !parked {
+            if ctx.pending.is_empty() && ctx.comps.is_empty() {
                 self.check_bounds(ctx.v);
                 return;
             }
@@ -1470,20 +1474,20 @@ impl Engine {
                 self.stat_scope_value(ctx.v, close.def.stat, false);
                 ctx.progress += 1;
                 ctx.has_top = true;
-                ctx.update_cyclic_status(close);
+                ctx.update_cyclic_status(self, close);
                 self.stat_info(ctx, close);
             }
             Ir::Struct(sid) => {
                 let sid = *sid;
                 self.unshare_ctx(ctx);
-                ctx.update_cyclic_status(close);
+                ctx.update_cyclic_status(self, close);
                 self.stat_info(ctx, close);
                 self.stat_scope_value(ctx.v, close.def.stat, true);
                 self.add_struct(ctx, sid, e, env, close, pos);
             }
             Ir::List { .. } => {
                 self.unshare_ctx(ctx);
-                ctx.update_cyclic_status(close);
+                ctx.update_cyclic_status(self, close);
                 self.stat_info(ctx, close);
                 // Go updates the kind when scheduling the literal. Its
                 // elements can depend on tasks scheduled after it.
@@ -1688,12 +1692,22 @@ impl Engine {
                 });
                 // A queued sibling can still supply fields to the operand,
                 // even if the lookup itself did not suspend (issue 2052).
+                // A failed field lookup cannot be satisfied by an
+                // independent scalar conjunct of the receiving vertex.
+                let absent = b
+                    .deferred
+                    .as_ref()
+                    .and_then(|d| d.lookup_node)
+                    .is_some_and(|w| {
+                        self.store.v(w).status >= Status::Expanded
+                            && !self.cycle_waits.contains_key(&w)
+                    });
                 let failed = (b.code == ErrCode::Incomplete
+                    || absent
                     || b.deferred.as_ref().is_some_and(|d| d.disjunction.is_some()))
                     && self.waits == waits
                     && ctx.queue.is_empty()
-                    && ctx.comps.is_empty()
-                    && ctx.released.is_empty();
+                    && ctx.comps.is_empty();
                 self.defer_failed(ctx, p, b, failed);
             }
         }
@@ -2568,7 +2582,7 @@ impl Engine {
             Value::Top => {
                 self.stat_scope_value(ctx.v, close.def.stat, false);
                 ctx.has_top = true;
-                ctx.update_cyclic_status(close);
+                ctx.update_cyclic_status(self, close);
             }
             Value::Vertex(w) => {
                 if reference {
@@ -2597,7 +2611,7 @@ impl Engine {
                 self.expand(w);
                 let w = self.store.deref(w);
                 if self.store.v(w).is_disjunction {
-                    ctx.update_cyclic_status(close);
+                    ctx.update_cyclic_status(self, close);
                     // Go's insertValueConjunct marks computed alternatives
                     // optional, just as scheduleConjunct does for source.
                     let mut close = close;
@@ -2641,7 +2655,7 @@ impl Engine {
                 if self.store.v(w).conjuncts.is_empty() || self.store.v(w).evaluated_data() {
                     // A data struct contributes only its fields (Go's insertValueConjunct).
                     if !self.store.v(w).is_struct {
-                        ctx.update_cyclic_status(close);
+                        ctx.update_cyclic_status(self, close);
                     }
                     if self.store.v(w).is_list {
                         ctx.queue_task(Task::ListVertex(w, close));
@@ -2653,9 +2667,6 @@ impl Engine {
                 }
             }
             other => {
-                if !matches!(other, Value::Bottom(_)) {
-                    ctx.update_cyclic_status(close);
-                }
                 // Go's `insertValueConjunct`: `!=null` and validators of any kind are
                 // top-like, so an enclosing literal with embeddings is not made a struct.
                 if match &other {
@@ -2686,7 +2697,15 @@ impl Engine {
                     info.refs = close.refs;
                     info.cycle = close.cycle;
                 }
-                self.meet_with(ctx.v, other, pos, close.def.id, &mut |e| e.unshare_ctx(ctx));
+                let failed = matches!(other, Value::Bottom(_));
+                self.meet_with(ctx.v, other, pos, close.def.id, &mut |e| {
+                    e.unshare_ctx(ctx);
+                    // Go narrows the kind before resuming cyclic references.
+                    // A failed expression supplies no evidence to resume them.
+                    if !failed {
+                        ctx.update_cyclic_status(e, close);
+                    }
+                });
             }
         }
     }

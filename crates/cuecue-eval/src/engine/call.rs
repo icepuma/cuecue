@@ -118,6 +118,9 @@ impl Engine {
                 }
                 (vd.func, Vec::new())
             }
+            // CallExpr returns the failed callee. processExpr inserts
+            // that value as well as recording the evaluation failure.
+            Value::Bottom(b) if !b.is_incomplete() => return Value::Bottom(b.combined_with_self()),
             b @ Value::Bottom(_) => return b,
             other => {
                 // Go names the callee expression and the kind of its value; a value that

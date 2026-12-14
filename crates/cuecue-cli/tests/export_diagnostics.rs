@@ -273,7 +273,7 @@ fn scalar_reads_keep_errors_for_all_pending_fields() -> io::Result<()> {
 
 #[test]
 fn guard_reads_distinguish_direct_and_indirect_cycles() -> io::Result<()> {
-    for first in ["b.n", "b.n+1", "len(b.n)", "b.n[0]"] {
+    for first in ["b.n", "b.n+1", "len(b.n)", "b.n[0]", "(b.n&1)"] {
         for second in ["a.n", "a.n+1"] {
             compare(
                 &format!("a: {{if {first} == _|_ {{n:1}}}}\nb: {{if {second} == _|_ {{n:1}}}}"),
@@ -329,4 +329,50 @@ Y: {{if #Y.a != _|_ {{a:#Y.a}}}}
         }
     }
     Ok(())
+}
+
+#[test]
+fn scalar_cycles_keep_the_first_operand_while_a_selector_waits() -> io::Result<()> {
+    for source in [
+        "#Y:X+\"\"\nX:#Y.a",
+        "X:#Y.a\n#Y:X+X",
+        "X:#Y.a\nY:X+X\n#Y:X+X",
+        "X:#Y.a\n#Y:X+Z\nZ:#Y.b",
+        "X:#Y.a\n#Y:X+Z\nZ:#Y.a+1",
+        "X:#Y.a\n#Y:X+Z\nZ:X",
+        "X:#Y.a\n#Y:X+Z\nZ:#Y",
+        "X:#Y.a\n#Y:X+\"\"\nZ:#Y.b",
+        "X:#Y.a\nZ:#Y.b\n#Y:X+\"\"",
+    ] {
+        compare(source, false)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn independent_inline_selectors_keep_their_own_errors_before_sorting() -> io::Result<()> {
+    // When multiple errors share a primary position the number of
+    // independent failures affects which secondary positions survive.
+    compare(
+        r#"inline: {
+    small: f: {n:int, out:1/0}
+    medium: {
+        f2: (f & {n:2}).out
+        fRec: {nn:int, out:(f & {n:nn}).out}
+        f: {n:int, out:(fRec & {nn:n-1}).out}
+    }
+    patterns: n: 1/0
+    acrossFields: fail1: {
+        f: {in:number, out:in+1}
+        k00: 0
+        k10: (f & {in:k00}).out
+        k20: (f & {in:k10}).out
+        k30: (f & {in:k20}).out
+        k10: (f & {in:k30}).out
+    }
+    acrossFields: ok1: f: {in:number, out:in}
+}
+"#,
+        false,
+    )
 }

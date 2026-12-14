@@ -166,7 +166,9 @@ impl Engine {
         // yields instead, so the guard supplying it can detect the
         // pending parent task when unblockTasks freezes its input.
         let prior = self.yielding_guard;
-        if matches!(mode, Some(ReadMode::Concrete) | None)
+        let yields = matches!(mode, Some(ReadMode::Concrete) | None)
+            || matches!(mode, Some(ReadMode::Resolver(v)) if self.store.v(v).in_temp);
+        if yields
             && let Some((owner, _, body)) = self.running_comp
             && env.is_some_and(|e| self.store.env(e).vertex == owner)
             && self.selector_pending(self.store.deref(base))
@@ -360,15 +362,16 @@ impl Engine {
         {
             return Err(err.clone());
         }
-        // OpContext.node adds the bottom already recorded by unifyNode.
-        // CombineErrors of the same bottom retains the diagnostic but drops
-        // CloseCheck. The selector itself is not a forbidden field.
         if wx.status == Status::Final
-            && let Some((_, mut err)) = self.fault(wd)
-            && err.close_check
+            && let Some((_, err)) = self.fault(wd)
         {
-            std::sync::Arc::make_mut(&mut err).close_check = false;
-            return Err(err);
+            if !err.is_incomplete() {
+                // OpContext.node adds the same bottom that unifyNode recorded.
+                return Err(err.combined_with_self());
+            }
+            if err.deferred.as_ref().is_some_and(|d| d.concrete_cycle) {
+                return Err(err);
+            }
         }
         if let Some(err) = &wx.err {
             if wx.extra.as_ref().is_some_and(|e| e.field_set_failed) {
@@ -394,11 +397,6 @@ impl Engine {
         };
         if k.is_bottom() {
             return Ok(());
-        }
-        // Go's `unifyNode`: a finalized value whose field failed is that error
-        // (`AddChildError`); one not finalized yet reads as its fields so far.
-        if let Some(b) = self.finalized_fault(wd) {
-            return Err(b);
         }
         if scalar && !k.overlaps(Kind::STRUCT.join(Kind::LIST)) {
             return Err(self.invalid_selector_operand(x, k).arc());
@@ -503,6 +501,9 @@ impl Engine {
         let mut source = None;
         let value = self.eval_with_source(x, env, ReadMode::Value, &mut source);
         if let Value::Bottom(b) = value {
+            if source.is_some() && !b.is_incomplete() {
+                return Err(b.combined_with_self());
+            }
             return Err(b);
         }
         // A predeclared range is a constraint value in Go, even though its
@@ -830,7 +831,8 @@ impl Engine {
                 }
                 // Go propagates the disjunct's finalization to its fields.
                 // A pending field cannot satisfy an alternative's lookup.
-                if reader.is_some_and(|r| self.in_disjunct(r))
+                if self.waits_on_frozen_resolver(p)
+                    || reader.is_some_and(|r| self.in_disjunct(r))
                     || (label.as_index().is_some()
                         && !self.kind_of(&Value::Vertex(p)).overlaps(Kind::LIST))
                 {
@@ -987,6 +989,29 @@ impl Engine {
             }
         }
         found
+    }
+
+    /// After unblockTasks freezes a scalar read, a second resolver
+    /// waiting on that same expression must finish its field lookup
+    /// before the expression can resume. Its absent field is incomplete,
+    /// not another scalar cycle.
+    fn waits_on_frozen_resolver(&self, p: VertexId) -> bool {
+        self.parked
+            .iter()
+            .rev()
+            .find(|c| c.v == p)
+            .is_some_and(|c| {
+                c.operand_waits.iter().any(|&(w, _, mode)| {
+                    mode == ReadMode::Concrete
+                        && self
+                            .store
+                            .v(w)
+                            .extra
+                            .as_ref()
+                            .is_some_and(|x| x.frozen_cycle.is_some())
+                        && self.resolver_running(w)
+                })
+            })
     }
 
     /// Whether `label` of `p` is declared by a comprehension of `p` blocked on a vertex still

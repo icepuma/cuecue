@@ -145,6 +145,17 @@ impl Bottom {
         }
     }
 
+    /// Go CombineErrors creates a new bottom when a task returns
+    /// the error that the operator context has already recorded. Its
+    /// diagnostic survives, without the child, close or lookup flags.
+    pub(crate) fn combined_with_self(&self) -> Arc<Self> {
+        let mut err = self.clone();
+        err.child_error = false;
+        err.close_check = false;
+        err.clear_lookup_node();
+        err.arc()
+    }
+
     pub(crate) fn take_relative(&mut self) -> Option<Vec<Label>> {
         self.deferred.as_mut()?.relative.take()
     }

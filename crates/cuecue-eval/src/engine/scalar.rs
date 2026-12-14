@@ -118,7 +118,12 @@ impl Engine {
                 }
                 self.add_constraint(v, val, pos);
             }
-            Value::Fn(_) | Value::Func(..) => self.meet_func(v, val, pos, def),
+            Value::Fn(_) | Value::Func(..) => {
+                if self.meet_kind(v, Kind::FUNC, &val, pos, def) {
+                    typed(self);
+                    self.meet_func(v, val, pos, def);
+                }
+            }
             concrete => {
                 let k = concrete.scalar_kind();
                 if !self.meet_kind(v, k, &concrete, pos, def) {
@@ -168,9 +173,6 @@ impl Engine {
     /// function or builtin already there (`mergeFuncValues`, `mergeBuiltinFunc`,
     /// `mergeBuiltins`), else conflicting.
     fn meet_func(&mut self, v: VertexId, val: Value, pos: Pos, def: u32) {
-        if !self.meet_kind(v, Kind::FUNC, &val, pos, def) {
-            return;
-        }
         if let Value::Fn(f) = &val {
             self.schedule_default_check(f.head, v);
         }

@@ -321,6 +321,17 @@ impl Engine {
                     self.read_operand(self.field_source(w, env), mode, pos)
                 }
                 Ok(Some(w)) => match self.read_operand(w, mode, pos) {
+                    // A completed lookup keeps the path of the failed
+                    // selector when another expression reads its value.
+                    Value::Bottom(mut b)
+                        if mode == ReadMode::Concrete
+                            && b.code == crate::error::ErrCode::Cycle
+                            && b.path.is_none()
+                            && self.store.v(self.store.deref(w)).status == Status::Final =>
+                    {
+                        Arc::make_mut(&mut b).path = Some(self.err_path(w));
+                        Value::Bottom(b)
+                    }
                     // Go's `evalStateCI`: a field still being evaluated, without a value yet,
                     // is a cycle with the field referred to. So is one whose evaluation only
                     // waits on a cycle (`a: b + 100, b: a - 100`): it is not finalized, and
@@ -375,9 +386,15 @@ impl Engine {
                             cycle.children.push(b);
                         }
                         let target = self.store.deref(w);
-                        if let Some(state) = self.store.vm(target).extra.as_mut()
-                            && state.scalar_frozen
+                        if self
+                            .store
+                            .v(target)
+                            .extra
+                            .as_ref()
+                            .is_some_and(|s| s.scalar_frozen)
+                            || (mode == ReadMode::Concrete && self.resolver_running(target))
                         {
+                            let state = self.store.vm(target).extra();
                             // Further readers see the same frozen failure,
                             // including the path of the original reader.
                             Value::Bottom(

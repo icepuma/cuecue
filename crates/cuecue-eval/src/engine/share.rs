@@ -99,7 +99,11 @@ impl Engine {
     /// definition or one directly referring to a definition, which closes it once resolved.
     fn closed_by_conjunct(&self, v: VertexId) -> bool {
         let x = self.store.v(v);
-        if x.status != Status::Unprocessed {
+        // An arc-type read has initialized the target even when it
+        // leaves its resolver tasks queued for a later read.
+        if x.status != Status::Unprocessed
+            || x.extra.as_ref().is_some_and(|e| e.scheduled.is_some())
+        {
             return false;
         }
         x.conjuncts.iter().any(|c| {

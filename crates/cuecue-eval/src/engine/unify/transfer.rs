@@ -151,7 +151,7 @@ impl Transfer<'_> {
             *close = self.close(*close);
             self.chain(chain);
         }
-        for (v, close, p) in c.cyclic_conjuncts.iter_mut().chain(&mut c.released) {
+        for (v, close, p) in &mut c.cyclic_conjuncts {
             *v = self.vertex(*v);
             *close = self.close(*close);
             *p = self.pos(*p);
