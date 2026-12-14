@@ -1,5 +1,5 @@
 //! `ReferencePath` and `LookupPath` round trips from Go CUE v0.18.0.
-use cuecue::{Context, Error, Selector};
+use cuecue::{Context, Error, Kind, Selector};
 
 #[test]
 fn absolute_paths_keep_label_kinds_and_package_scope() -> Result<(), Error> {
@@ -309,6 +309,7 @@ fn shared_expression_operands_keep_the_alias_path() -> Result<(), Error> {
             assert_eq!(ctx.path_string(*arg), path, "{field}");
         }
         if field == "y" {
+            assert_eq!(ctx.incomplete_kind(operands[0]), Kind::TOP);
             let (base, scope) = ctx.reference_path(operands[0]).expect("scope");
             assert_eq!(base, root);
             assert_eq!(scope.selectors(), [Selector::Field("base")]);

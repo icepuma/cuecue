@@ -241,6 +241,9 @@ impl Engine {
             Ir::Num(n) => Value::Num(n.clone()),
             Ir::Str(s) => Value::Str(s.clone()),
             Ir::Bytes(b) => Value::Bytes(b.clone()),
+            // A remade NodeLink keeps its reference path even when a failed
+            // lexical frame contributes no fields. Host values enter as ConjExpr::Value.
+            Ir::Vertex(v) if self.fault(*v).is_some() => Value::Top,
             Ir::Vertex(v) => Value::Vertex(*v),
             Ir::Basic(k) => Value::Basic(*k),
             Ir::Builtin(f) => Value::Func(*f, None),

@@ -375,13 +375,8 @@ impl Runtime {
                 // Go remakes a NodeLink here. The operand takes the referring
                 // field's path but still points to the original lexical frame.
                 self.eng.finalize(scope);
-                let scope = if self.eng.fault(scope).is_some() {
-                    // A NodeLink cannot import the fields of a failed frame.
-                    self.remake_value(Value::Top)
-                } else {
-                    let link = self.eng.prog.add(Ir::Vertex(scope), Pos::NONE);
-                    self.remake(link, env, CloseCtx::default())
-                };
+                let link = self.eng.prog.add(Ir::Vertex(scope), Pos::NONE);
+                let scope = self.remake(link, env, CloseCtx::default());
                 let s = label.selector(&self.eng.int);
                 (
                     Op::Selector,
