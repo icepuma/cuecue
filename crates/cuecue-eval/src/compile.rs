@@ -13,7 +13,7 @@
 mod decl;
 mod expr;
 mod func;
-pub(crate) use expr::{builtin_range_name, builtin_range_source};
+pub(crate) use expr::{builtin_range_decl, builtin_range_name, builtin_range_source};
 
 use std::sync::Arc;
 

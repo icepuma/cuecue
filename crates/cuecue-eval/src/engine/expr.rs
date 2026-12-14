@@ -1955,7 +1955,7 @@ impl Engine {
                         // Closing a scalar constraint returns the value itself,
                         // without the wrapper's conjuncts or a shared path.
                         inputs.extend(self.value_pos(w));
-                        return MessageArg::BaseValue(source);
+                        return self.message_base(source);
                     }
                     if !node.is_disjunction {
                         inputs.extend(self.node_positions(w));
@@ -1999,7 +1999,7 @@ impl Engine {
                     } else if closing && let Some(w) = source {
                         inputs.extend(self.value_pos(self.store.deref(w)));
                         if matches!(c, Value::Top | Value::Basic(_) | Value::Null) {
-                            return MessageArg::BaseValue(w);
+                            return self.message_base(w);
                         }
                     } else {
                         inputs.extend(self.arg_pos(&c, Some((arg, env))));

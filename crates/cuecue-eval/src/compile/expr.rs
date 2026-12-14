@@ -458,11 +458,12 @@ pub(crate) fn builtin_range_source(name: &str, separator: &str) -> Option<String
     Some(s)
 }
 
+type RangeDecl = (&'static str, &'static str, Option<&'static str>, bool);
 type Range = (Option<&'static str>, Option<&'static str>, Kind);
 
 /// Go's `builtinRanges`, in its order: name, lower and upper bound, and whether the range
 /// is of ints.
-const RANGES: &[(&str, &str, Option<&str>, bool)] = &[
+static RANGES: &[RangeDecl] = &[
     ("rune", "0", Some("1114111"), true),
     ("int8", "-128", Some("127"), true),
     ("int16", "-32768", Some("32767"), true),
@@ -504,8 +505,12 @@ const RANGES: &[(&str, &str, Option<&str>, bool)] = &[
     ),
 ];
 
+pub(crate) fn builtin_range_decl(name: &str) -> Option<&'static RangeDecl> {
+    RANGES.iter().find(|r| r.0 == name)
+}
+
 fn range(name: &str) -> Option<(&'static str, Range)> {
-    let &(name, lo, hi, int) = RANGES.iter().find(|r| r.0 == name)?;
+    let &(name, lo, hi, int) = builtin_range_decl(name)?;
     Some((
         name,
         (Some(lo), hi, if int { Kind::INT } else { Kind::NUMBER }),

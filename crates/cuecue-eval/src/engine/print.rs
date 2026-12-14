@@ -186,14 +186,28 @@ impl Engine {
         self.store.push_vertex(copy)
     }
 
-    /// Go's Wrap shares its argument. Only named, nonempty shared
-    /// values are printed with a tilde.
-    pub(super) fn fmt_wrapped(&mut self, w: VertexId, source: VertexId) -> String {
-        // Go's Wrap shares the original vertex through nested close calls.
+    // Record the read state now. By the time the diagnostic is
+    // rendered, a later declaration may already have completed.
+    pub(super) fn message_base(&self, source: VertexId) -> MessageArg {
+        let source = self.wrapped_source(source);
+        MessageArg::BaseValue {
+            source,
+            partial: self.store.v(source).status != Status::Final,
+        }
+    }
+
+    fn wrapped_source(&self, source: VertexId) -> VertexId {
         let mut target = self.store.deref(source);
         while let Some(inner) = self.store.v(target).extra.as_ref().and_then(|e| e.wrapped) {
             target = self.store.deref(inner);
         }
+        target
+    }
+
+    /// Go's Wrap shares its argument. Only named, nonempty shared
+    /// values are printed with a tilde.
+    pub(super) fn fmt_wrapped(&mut self, w: VertexId, source: VertexId) -> String {
+        let target = self.wrapped_source(source);
         let mut s = String::new();
         if self.store.v(w).is_disjunction {
             self.write_alternatives(
@@ -321,7 +335,7 @@ impl Engine {
                 MessageArg::Scalar(s) => Cow::Borrowed(s.as_slice()),
                 MessageArg::Node(s, _) => Cow::Borrowed(s.as_bytes()),
                 MessageArg::Terms(w) => Cow::Owned(self.fmt_terms(*w).into_bytes()),
-                MessageArg::Vertex(w) | MessageArg::BaseValue(w) => {
+                MessageArg::Vertex(w) | MessageArg::BaseValue { source: w, .. } => {
                     Cow::Owned(self.fmt_value(&Value::Vertex(*w)).into_bytes())
                 }
             })
@@ -341,35 +355,47 @@ impl Engine {
                         };
                     }
                     MessageArg::Node(_, MessageNode::Expression(x, name)) => {
-                        (*name, engine.prog.ir(*x))
+                        if let Some(range) = engine.prog.ranges.get(x) {
+                            (
+                                *name,
+                                crate::compile::builtin_range_decl(range).expect("builtin range"),
+                            )
+                        } else {
+                            (*name, engine.prog.ir(*x))
+                        }
                     }
                     MessageArg::Node(_, MessageNode::Builtin(f)) => (
                         "*adt.Builtin",
                         engine.registry.func(*f).expect("registered builtin"),
                     ),
-                    MessageArg::Vertex(w) | MessageArg::Node(_, MessageNode::Vertex(w)) => {
-                        ("*adt.Vertex", engine.store.v(*w))
+                    // Go's NewPosf takes a shallow copy for each vertex
+                    // argument. Use the saved argument as the identity of
+                    // that copy, even when two copies read the same fields.
+                    MessageArg::Vertex(_) | MessageArg::Node(_, MessageNode::Vertex(_)) => {
+                        ("*adt.Vertex", arg)
                     }
-                    MessageArg::BaseValue(w) => {
-                        let id = engine.store.deref(*w);
-                        let node = engine.store.v(id);
-                        let kind = match engine.sole_check(id) {
-                            Some(Value::Bound(..)) => "*adt.BoundValue",
-                            Some(Value::Validator(_)) => "*adt.BuiltinValidator",
-                            _ if !node.constraints().is_empty() => "*adt.Conjunction",
-                            _ if matches!(node.scalar, Some(Value::Null)) => "*adt.Null",
-                            _ => "*adt.BasicType",
-                        };
-                        (kind, node)
+                    MessageArg::BaseValue { source, partial } => {
+                        let node = engine.store.v(*source);
+                        // getValidators creates a basic type or conjunction
+                        // for each partial read. A sole check is returned directly.
+                        let result: &(dyn std::fmt::Debug + Sync) =
+                            if *partial { arg } else { node };
+                        match engine.sole_check(*source) {
+                            Some(Value::Bound(..)) => ("*adt.BoundValue", node),
+                            Some(Value::Validator(_)) => ("*adt.BuiltinValidator", node),
+                            _ if !node.constraints().is_empty() => ("*adt.Conjunction", result),
+                            _ if matches!(node.scalar, Some(Value::Null)) => ("*adt.Null", node),
+                            _ => ("*adt.BasicType", result),
+                        }
                     }
                     MessageArg::Terms(w) => {
-                        let target = engine.wrapped_disjunction(*w).unwrap_or(*w);
-                        let node = engine.store.v(target);
-                        let kind = if node.is_disjunction {
-                            "*adt.Disjunction"
-                        } else {
-                            "*adt.Conjunction"
-                        };
+                        let node = engine.store.v(*w);
+                        let kind =
+                            if node.is_disjunction || engine.wrapped_disjunction(*w).is_some() {
+                                "*adt.Disjunction"
+                            } else {
+                                "*adt.Conjunction"
+                            };
                         (kind, node)
                     }
                 };
@@ -404,7 +430,7 @@ impl Engine {
             .iter()
             .filter_map(|d| d.message.as_ref())
             .flat_map(|m| &m.args)
-            .any(|arg| matches!(arg, MessageArg::Vertex(w) | MessageArg::BaseValue(w) | MessageArg::Terms(w) if self.printing.contains(&self.store.deref(*w))))
+            .any(|arg| matches!(arg, MessageArg::Vertex(w) | MessageArg::BaseValue { source: w, .. } | MessageArg::Terms(w) if self.printing.contains(&self.store.deref(*w))))
         {
             s.push_str("_|_");
             return;

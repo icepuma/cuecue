@@ -687,6 +687,33 @@ fn formatter_directives_use_the_same_live_references() {
 }
 
 #[test]
+fn formatter_copies_vertices_and_preserves_shared_checks() {
+    for (definition, term, kind, before, after) in [
+        ("int", "_a", "Vertex", false, false),
+        (">=2", "_a & _", "Vertex", false, false),
+        ("int8", "int8", "Conjunction", true, true),
+        ("int8", "close(close(_a))", "Conjunction", true, false),
+        ("int|string", "close(_a)", "Disjunction", false, false),
+        (">=2", "close(close(_a))", "BoundValue", true, true),
+        ("int", "close(_a)", "BasicType", true, false),
+    ] {
+        let out = format!(r#"out:error("%#[1]v|%#[2]v|\({term})\({term})")"#);
+        for (src, same) in [
+            (format!("_a: {definition}\n{out}"), before),
+            (format!("{out}\n_a: {definition}"), after),
+        ] {
+            let (mut rt, root) = compile(&src);
+            let runtime = std::ptr::from_ref(rt.engine()).addr();
+            let errors = rt.export_json(root).unwrap_err();
+            let mut parts = errors[0].err.msg.split('|');
+            let first = formatter_node(parts.next().unwrap(), kind, runtime);
+            let second = formatter_node(parts.next().unwrap(), kind, runtime);
+            assert_eq!(first == second, same, "{src}");
+        }
+    }
+}
+
+#[test]
 fn typed_nodes_follow_the_destination_arena() {
     for (arg, kind) in [
         ("int", "BasicType"),
