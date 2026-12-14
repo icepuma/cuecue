@@ -295,7 +295,13 @@ impl<'a> Ty<'a> {
                     return Some(vec![typed(ty)]);
                 }
                 if let Some((owner, sig)) = self.function(fun, seen) {
-                    let decl = self.infer(owner, sig, seen, &mut Vec::new()).ok()??;
+                    // go/types.callExpr keeps a known signature's results after
+                    // argument diagnostics. Only generic calls need inference.
+                    let decl = if sig.type_params.is_none() {
+                        owner
+                    } else {
+                        self.infer(owner, sig, seen, &mut Vec::new()).ok()??
+                    };
                     return Some(
                         sig.results
                             .iter()
@@ -307,13 +313,7 @@ impl<'a> Ty<'a> {
                 match self.pkg.builtin(fun) {
                     Some("new") => {
                         let x = args.first()?;
-                        let ty = if crate::getgo::check::is_type(
-                            self.e,
-                            self.pkg,
-                            self.file,
-                            &self.bounds,
-                            x,
-                        ) {
+                        let ty = if self.at(x).is_type_operand() {
                             self.at(x)
                         } else {
                             let mut value = self.at(x).single(seen)?;

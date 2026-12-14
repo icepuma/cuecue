@@ -1,11 +1,14 @@
-//! Package type cycles, following go/types' directCycles, validCycle and validType.
+//! Type cycles, following go/types' directCycles, validCycle and validType.
 //! An alias must expand finitely even behind a pointer. A defined type only
 //! needs to have finite storage and a finite list of embedded interfaces.
+use super::types::{Applications, Local};
 use crate::getgo::{Decl, Expr, FieldList, File, Package, Spec, ast::Ident, token};
 use std::collections::{BTreeMap, BTreeSet};
 
 struct Definition<'a> {
     file: &'a File,
+    // A block declaration sees its own name and the locals before it.
+    locals: Option<&'a [Local<'a>]>,
     name: &'a Ident,
     alias: bool,
     params: Option<&'a FieldList>,
@@ -28,7 +31,8 @@ struct Frame<'a> {
 }
 
 struct Checker<'a> {
-    applications: &'a super::types::Applications,
+    pkg: Option<&'a Package>,
+    applications: &'a Applications,
     defs: Vec<Definition<'a>>,
     names: BTreeMap<&'a str, usize>,
     pass: Pass,
@@ -39,33 +43,75 @@ struct Checker<'a> {
 
 pub(super) fn check(
     pkg: &Package,
-    applications: &super::types::Applications,
+    applications: &Applications,
     errors: &mut Vec<String>,
 ) -> BTreeSet<*const Expr> {
-    let specs = pkg.files.iter().flat_map(|file| {
-        file.ast
-            .decls
-            .iter()
-            .filter_map(|decl| match decl {
-                Decl::Gen { specs, .. } => Some(specs),
-                _ => None,
-            })
-            .flatten()
-            .map(move |spec| (file, spec))
-    });
-    check_specs(specs, applications, errors)
+    let mut checker = Checker::new(None, applications);
+    for file in &pkg.files {
+        for decl in &file.ast.decls {
+            if let Decl::Gen { specs, .. } = decl {
+                for spec in specs {
+                    checker.add(file, spec, None);
+                }
+            }
+        }
+    }
+    checker.run(errors);
+    checker
+        .invalid
+        .iter()
+        .map(|&id| std::ptr::from_ref(checker.defs[id].rhs))
+        .collect()
 }
 
-// Package types share one scope. In a block, only the current declaration
-// can refer to itself because the next name is not in scope yet.
-pub(super) fn check_specs<'a>(
-    specs: impl IntoIterator<Item = (&'a File, &'a Spec)>,
-    applications: &super::types::Applications,
+pub(super) fn check_local(
+    pkg: &Package,
+    file: &File,
+    locals: &mut [Local<'_>],
+    spec: &Spec,
+    applications: &Applications,
     errors: &mut Vec<String>,
-) -> BTreeSet<*const Expr> {
-    let mut defs = Vec::new();
-    let mut names = BTreeMap::new();
-    for (file, spec) in specs {
+) -> bool {
+    // A blank or rejected declaration did not enter the scope. Its RHS
+    // still resolves names, but it cannot introduce a new cycle.
+    let Some((current, earlier)) = locals.split_last_mut() else {
+        return false;
+    };
+    if !current.type_spec.is_some_and(|s| std::ptr::eq(s, spec)) {
+        return false;
+    }
+    let mut checker = Checker::new(Some(pkg), applications);
+    let Some(root) = checker.add(file, spec, Some(earlier)) else {
+        return false;
+    };
+    checker.run(errors);
+    let invalid = checker.invalid.contains(&root);
+    if invalid {
+        current.typ = None;
+    }
+    invalid
+}
+
+impl<'a> Checker<'a> {
+    fn new(pkg: Option<&'a Package>, applications: &'a Applications) -> Self {
+        Self {
+            pkg,
+            applications,
+            defs: Vec::new(),
+            names: BTreeMap::new(),
+            pass: Pass::Direct,
+            path: Vec::new(),
+            done: BTreeSet::new(),
+            invalid: BTreeSet::new(),
+        }
+    }
+
+    fn add(
+        &mut self,
+        file: &'a File,
+        spec: &'a Spec,
+        locals: Option<&'a [Local<'a>]>,
+    ) -> Option<usize> {
         let Spec::Type {
             name,
             assign,
@@ -74,47 +120,71 @@ pub(super) fn check_specs<'a>(
             ..
         } = spec
         else {
-            continue;
+            return None;
         };
         if name.name == "_" {
-            continue;
+            return None;
         }
-        names.entry(name.name.as_str()).or_insert(defs.len());
-        defs.push(Definition {
+        let id = self.defs.len();
+        if locals.is_none() {
+            self.names.entry(name.name.as_str()).or_insert(id);
+        }
+        self.defs.push(Definition {
             file,
+            locals,
             name,
             alias: *assign != token::NO_POS,
             params: type_params.as_ref(),
             rhs: typ,
         });
+        Some(id)
     }
-    let mut checker = Checker {
-        applications,
-        defs,
-        names,
-        pass: Pass::Direct,
-        path: Vec::new(),
-        done: BTreeSet::new(),
-        invalid: BTreeSet::new(),
-    };
-    for pass in [Pass::Direct, Pass::Aliases, Pass::Inline] {
-        checker.pass = pass;
-        checker.done.clear();
-        for id in 0..checker.defs.len() {
-            if pass == Pass::Inline && checker.defs[id].alias {
-                continue;
+
+    // Follow the type declaration's lexical scope, not the instantiation
+    // site. Instantiate prior definitions only when the current RHS uses them.
+    fn resolve(&mut self, owner: usize, name: &str) -> Option<usize> {
+        let id = self.path[owner].id;
+        let def = &self.defs[id];
+        if let Some(locals) = def.locals {
+            if def.name.name == name {
+                return Some(id);
             }
-            checker.visit(id, None, None, errors);
+            if let Some(i) = locals.iter().rposition(|l| l.id.name == name) {
+                let local = &locals[i];
+                let spec = local.type_spec?;
+                local.typ?;
+                if let Some(id) = self
+                    .defs
+                    .iter()
+                    .position(|d| std::ptr::eq(d.name, local.id))
+                {
+                    return Some(id);
+                }
+                return self.add(def.file, spec, Some(&locals[..i]));
+            }
+        }
+        if let Some(&id) = self.names.get(name) {
+            return Some(id);
+        }
+        let (file, spec) = self.pkg?.type_spec(name)?;
+        self.add(file, spec, None)
+    }
+
+    fn run(&mut self, errors: &mut Vec<String>) {
+        // Definitions reached during a local check are not fresh roots.
+        let roots = self.defs.len();
+        for pass in [Pass::Direct, Pass::Aliases, Pass::Inline] {
+            self.pass = pass;
+            self.done.clear();
+            for id in 0..roots {
+                if pass == Pass::Inline && self.defs[id].alias {
+                    continue;
+                }
+                self.visit(id, None, None, errors);
+            }
         }
     }
-    checker
-        .invalid
-        .iter()
-        .map(|&id| std::ptr::from_ref(checker.defs[id].rhs))
-        .collect()
-}
 
-impl<'a> Checker<'a> {
     fn visit(
         &mut self,
         id: usize,
@@ -176,10 +246,12 @@ impl<'a> Checker<'a> {
                     }
                     return true;
                 }
-                self.names
-                    .get(n.name.as_str())
-                    .copied()
-                    .is_none_or(|id| self.visit(id, Some(owner), None, errors))
+                self.resolve(owner, &n.name).is_none_or(|id| {
+                    // A generic name without type arguments is not a type.
+                    // Alias checks also visit the base of each application.
+                    (!aliases && self.defs[id].params.is_some())
+                        || self.visit(id, Some(owner), None, errors)
+                })
             }
             Expr::Index { x, .. } | Expr::IndexList { x, .. } => {
                 if self.applications.get(&std::ptr::from_ref(expr)) == Some(&false) {
@@ -193,7 +265,7 @@ impl<'a> Checker<'a> {
                             .all(|arg| self.walk(owner, arg, errors));
                 }
                 if let Expr::Ident(n) = x.unparen()
-                    && let Some(&id) = self.names.get(n.name.as_str())
+                    && let Some(id) = self.resolve(owner, &n.name)
                 {
                     return self.visit(id, Some(owner), Some(expr), errors);
                 }
@@ -248,6 +320,10 @@ impl<'a> Checker<'a> {
         }
         let Some(first) = cycle.first() else { return };
         self.invalid.insert(first.id);
+        // Package declarations and preceding locals have already been checked.
+        if self.pkg.is_some() && first.id != self.path[0].id {
+            return;
+        }
         let entries: Vec<_> = cycle
             .iter()
             .map(|frame| {

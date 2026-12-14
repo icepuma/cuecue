@@ -165,7 +165,7 @@ impl Context<'_> {
         }
         let dst = &actual[0];
         if matches!(name, "len" | "cap") {
-            if !dst.ty.has_length(name) {
+            if !dst.ty.invalid_underlying() && !dst.ty.has_length(name) {
                 let operand = dst.operand(&site);
                 self.error(
                     dst.x.pos(),

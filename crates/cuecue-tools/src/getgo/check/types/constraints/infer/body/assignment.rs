@@ -171,11 +171,12 @@ impl<'a> Body<'a> {
                     self.lhs(c, x);
                 }
             }
+            let mut valid = true;
             for v in rhs {
-                self.expr(c, v);
+                valid &= self.expr(c, v);
             }
             if let [v] = rhs
-                && c.errors.len() == before
+                && valid
                 && let Some(vals) = Self::multi_expr(c, v, lhs.len() == 2)
             {
                 count = vals.len();
@@ -225,7 +226,7 @@ impl<'a> Body<'a> {
                 }
             }
         } else {
-            if c.errors.len() == before {
+            if tuple.is_some() || c.errors.len() == before {
                 Self::mismatch(c, lhs.len(), rhs, count);
             }
             if !define && rhs.len() == 1 {

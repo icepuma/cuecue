@@ -484,6 +484,9 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 - [x] Compare 98 cases for local functions, types and aliases. Resolve
       names in the current block before built-ins and predeclared types.
       Check type conversions, distinct declarations and recursive types.
+- [x] Compare 254 cases for generic types, type arguments, recursive
+      declarations and conversions. Preserve the scope of captured variables
+      when checking function literals inside composite values.
 - [x] Compare 81 struct literals and 42 Go 1.27 cases with Go CUE.
       Check field order, access, duplicate keys, promoted fields and conflicts
       with enclosing fields. Use Go simple Unicode folding for suggestions.

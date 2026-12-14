@@ -270,8 +270,8 @@ impl Ty<'_> {
             return true;
         }
         if let (Expr::Star { x, .. }, Expr::Star { x: y, .. }) = (from.x, to.x)
-            && self.expand(true).named().is_none()
-            && target.expand(true).named().is_none()
+            && !assign::named(&self.expand(true))
+            && !assign::named(&target.expand(true))
             && pointer(&from)
             && pointer(&to)
         {

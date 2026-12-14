@@ -218,6 +218,9 @@ impl Context<'_> {
                 return false;
             }
         };
+        if base.ty.invalid_underlying() {
+            return false;
+        }
         let mut errors = Vec::new();
         let container = match site.check_subscript(&base, &mut errors) {
             Ok((_, u)) => u,

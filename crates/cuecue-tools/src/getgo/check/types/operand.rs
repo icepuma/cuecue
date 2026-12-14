@@ -4,7 +4,7 @@ use super::{
     Checker, Expr, Extractor, FieldList, File, FuncType, Package, Spec, application, exported,
 };
 use crate::go::ast;
-use std::{collections::BTreeSet, fmt::Write as _};
+use std::fmt::Write as _;
 
 fn declared_type<'a>(
     e: &'a Extractor<'_>,
@@ -35,33 +35,39 @@ fn declared_type<'a>(
     }
 }
 
+pub(super) fn type_base(mut x: &Expr) -> &Expr {
+    loop {
+        x = match x.unparen() {
+            Expr::Star { x: base, .. } => base,
+            e @ (Expr::Index { .. } | Expr::IndexList { .. }) => application(e).0,
+            base => return base,
+        };
+    }
+}
+
 pub(in crate::getgo) fn is_type(
     e: &Extractor<'_>,
     pkg: &Package,
     file: &File,
     parameters: &std::collections::BTreeMap<&str, impl Sized>,
-    mut x: &Expr,
+    x: &Expr,
 ) -> bool {
-    loop {
-        x = x.unparen();
-        match x {
-            Expr::ArrayType { .. }
-            | Expr::MapType { .. }
-            | Expr::StructType { .. }
-            | Expr::ChanType { .. }
-            | Expr::FuncType(_)
-            | Expr::InterfaceType { .. } => return true,
-            Expr::Star { x: base, .. } => x = base,
-            Expr::Index { .. } | Expr::IndexList { .. } => x = application(x).0,
-            Expr::Ident(n) if parameters.contains_key(n.name.as_str()) => return true,
-            Expr::Ident(n) if e.target.basic(&n.name).is_some() || n.name == "comparable" => {
-                return !file.imports.contains_key(&n.name)
-                    && pkg.value_decl(&n.name).is_none()
-                    && super::function(pkg, &n.name).is_none();
-            }
-            _ if file.unsafe_member(x) == Some("Pointer") => return true,
-            _ => return declared_type(e, pkg, file, x).is_some(),
+    let x = type_base(x);
+    match x {
+        Expr::ArrayType { .. }
+        | Expr::MapType { .. }
+        | Expr::StructType { .. }
+        | Expr::ChanType { .. }
+        | Expr::FuncType(_)
+        | Expr::InterfaceType { .. } => true,
+        Expr::Ident(n) if parameters.contains_key(n.name.as_str()) => true,
+        Expr::Ident(n) if e.target.basic(&n.name).is_some() || n.name == "comparable" => {
+            !file.imports.contains_key(&n.name)
+                && pkg.value_decl(&n.name).is_none()
+                && super::function(pkg, &n.name).is_none()
         }
+        _ if file.unsafe_member(x) == Some("Pointer") => true,
+        _ => declared_type(e, pkg, file, x).is_some(),
     }
 }
 
@@ -101,7 +107,9 @@ impl<'a> Checker<'a, '_> {
                 ))
             } else if name == "iota" && self.iota.is_none() && !self.names.contains_key(name) {
                 Some("cannot use iota outside constant declaration".to_owned())
-            } else if self.builtin_operand(len)
+            } else if super::Local::lookup(self.locals, len)
+                .is_some_and(|local| local.constant.is_none())
+                || self.builtin_operand(len)
                 || self.is_type_operand(len)
                 || self.bounds.contains_key(name)
             {
@@ -139,28 +147,32 @@ impl<'a> Checker<'a, '_> {
         } else {
             let before = self.errors.len();
             self.var_type(t);
-            if !matches!(
-                super::constraints::underlying_expr(
-                    self.e,
-                    self.pkg,
-                    self.file,
-                    t,
-                    &BTreeSet::new()
-                ),
-                Expr::ArrayType { .. } | Expr::StructType { .. } | Expr::MapType { .. }
-            ) {
+            let ty = self.ty(t);
+            let unavailable = ty.invalid_underlying()
+                || self
+                    .checks
+                    .applications
+                    .get(&std::ptr::from_ref(t.unparen()))
+                    == Some(&false);
+            if unavailable
+                || !matches!(
+                    ty.underlying().x,
+                    Expr::ArrayType { .. } | Expr::StructType { .. } | Expr::MapType { .. }
+                )
+            {
                 let invalid = self.defer_operand_errors(root, before);
                 self.use_literal_values(root);
-                if !invalid {
-                    self.error(
-                        t.pos(),
-                        format!(
-                            "invalid composite literal type {}",
-                            self.file.type_expression(t)
-                        ),
-                    );
-                    self.defer_operand_errors(root, before);
+                if invalid || unavailable {
+                    return;
                 }
+                self.error(
+                    t.pos(),
+                    format!(
+                        "invalid composite literal type {}",
+                        self.file.type_expression(t)
+                    ),
+                );
+                self.defer_operand_errors(root, before);
                 return;
             }
         }
@@ -436,8 +448,10 @@ impl<'a> Checker<'a, '_> {
         if let Some(Spec::Type {
             type_params: Some(_),
             ..
-        }) = declared_type(self.e, self.pkg, self.file, base)
-        {
+        }) = super::Local::lookup(self.locals, base).map_or_else(
+            || declared_type(self.e, self.pkg, self.file, base),
+            |l| l.type_spec,
+        ) {
             self.error(
                 base.pos(),
                 format!(

@@ -546,6 +546,18 @@ fn parameters(file: &File, recv: Option<&FieldList>, typ: &FuncType, errors: &mu
     }
 }
 
+fn type_parameter_names(file: &File, params: &FieldList, errors: &mut Vec<String>) {
+    let mut names = Names::new();
+    for n in params.list.iter().flat_map(|f| &f.names) {
+        declare(
+            &mut names,
+            &n.name,
+            file.positions.position(n.pos()),
+            errors,
+        );
+    }
+}
+
 fn nested(file: &File, x: &Expr, errors: &mut Vec<String>) {
     ast::inspect_exprs(x, &mut |expr| {
         let fields = match expr {
@@ -596,15 +608,7 @@ fn members(pkg: &Package, errors: &mut Vec<String>) {
                                 type_params, typ, ..
                             } => {
                                 if let Some(params) = type_params {
-                                    let mut names = Names::new();
-                                    for n in params.list.iter().flat_map(|f| &f.names) {
-                                        declare(
-                                            &mut names,
-                                            &n.name,
-                                            file.positions.position(n.pos()),
-                                            errors,
-                                        );
-                                    }
+                                    type_parameter_names(file, params, errors);
                                 }
                                 nested(file, typ, errors);
                             }

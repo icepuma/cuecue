@@ -70,27 +70,25 @@ pub(super) fn constant_type(ty: &Ty<'_>) -> bool {
         )
 }
 
-pub(super) fn underlying_expr<'a>(
-    e: &'a Extractor<'a>,
-    pkg: &'a Package,
-    file: &'a File,
-    t: &'a Expr,
-    invalid: &'a BTreeSet<*const Expr>,
-) -> &'a Expr {
-    Ty::new(e, pkg, file, t, Some(invalid)).underlying().x
-}
-
 // Keep checks with each operand until its value is needed. Go checks a
 // map key before its value and each slice bound before the next expression.
 type Operands<'a> = BTreeMap<*const Expr, Vec<Pending<'a>>>;
 
 impl<'a> Checker<'a, '_> {
+    pub(super) fn ty(&self, x: &'a Expr) -> Ty<'a> {
+        Ty {
+            bounds: self.bounds.clone(),
+            bindings: self.bindings.clone(),
+            ..Ty::new(self.e, self.pkg, self.file, x, None)
+        }
+    }
+
     pub(super) fn literal(&mut self, root: &'a Expr, typ: &'a Expr, elts: &'a [Expr]) {
         if elts.is_empty() {
             return;
         }
         let mut operands = Operands::new();
-        let ty = Ty::new(self.e, self.pkg, self.file, typ, None);
+        let ty = self.ty(typ);
         self.literal_inputs(root, &ty, elts, &mut operands);
         self.defer(Check::Literal(root, operands));
     }
@@ -183,6 +181,7 @@ impl<'a> Checker<'a, '_> {
 struct Inputs<'a, 'b> {
     root: &'a Expr,
     operands: Operands<'a>,
+    delayed: Option<&'b mut Vec<Pending<'a>>>,
     invalid: BTreeSet<*const Expr>,
     unused: &'b mut BTreeSet<*const Expr>,
 }
@@ -198,7 +197,14 @@ impl Inputs<'_, '_> {
             // element inside a nested literal failed assignment.
             let elements = matches!(task.check, Check::Literal(..));
             let before = c.errors.len();
-            task.run(c.e, c.pkg, &mut self.invalid, self.unused, c.errors);
+            task.run(
+                c.e,
+                c.pkg,
+                &mut self.invalid,
+                self.unused,
+                c.errors,
+                self.delayed.as_deref_mut(),
+            );
             valid &= elements || before == c.errors.len();
         }
         valid
@@ -312,12 +318,20 @@ impl<'a> Ty<'a> {
         })
     }
 
+    fn is_type_operand(&self) -> bool {
+        let base = super::operand::type_base(self.x);
+        if let Some(binding) = self.binding(base) {
+            return binding.type_spec.is_some();
+        }
+        super::is_type(self.e, self.pkg, self.file, &self.bounds, base)
+    }
+
     fn binding(&self, x: &Expr) -> Option<&Binding<'a>> {
         self.bindings.as_ref()?.get(&std::ptr::from_ref(x))
     }
 
     pub(in crate::getgo) fn local_type(&self) -> Option<&'a Spec> {
-        let binding = self.binding(self.x.unparen())?;
+        let binding = self.binding(application(self.x.unparen()).0.unparen())?;
         binding.typ?;
         binding.type_spec
     }
@@ -383,19 +397,22 @@ impl<'a> Ty<'a> {
             else {
                 break;
             };
-            if self
-                .invalid
-                .is_some_and(|invalid| invalid.contains(&std::ptr::from_ref(typ)))
+            if type_params.as_ref().map_or(0, FieldList::num_fields) != application(t.x).1.len()
+                || self
+                    .invalid
+                    .is_some_and(|invalid| invalid.contains(&std::ptr::from_ref(typ)))
                 || (aliases_only && *assign == token::NO_POS)
                 || !seen.insert(std::ptr::from_ref(typ))
             {
                 break;
             }
-            let mut next = if local.is_some() {
-                t.at(typ)
-            } else {
-                t.rebind(pkg, file, typ)
-            };
+            // The declaration captures its lexical scope. Only arguments
+            // explicitly supplied at the use site cross into this scope.
+            let mut next = t.rebind(pkg, file, typ);
+            if local.is_some() {
+                next.bindings.clone_from(&t.bindings);
+                next.bounds.clone_from(&t.bounds);
+            }
             if let Some(params) = type_params {
                 let args = application(t.x).1;
                 for ((n, _), x) in parameters(params).zip(args) {
@@ -500,16 +517,23 @@ impl<'a> Ty<'a> {
                 _ => {}
             }
             if let Some(Spec::Type { name, assign, .. }) = t.local_type() {
-                if !mode.canonical() {
-                    return Some(name.name.clone());
-                }
-                if *assign != token::NO_POS {
+                if mode.canonical() && *assign != token::NO_POS {
                     let base = t.expand(true);
                     if base.local_type().is_none_or(
                         |s| !matches!(s,Spec::Type{assign,..} if *assign!=token::NO_POS),
                     ) {
                         return Some(base.format_type(mode, trail));
                     }
+                }
+                if !application(x).1.is_empty() {
+                    return (mode == TypeFormat::Conversion)
+                        .then(|| t.format_type(TypeFormat::Identity, trail));
+                }
+                if mode == TypeFormat::Qualified {
+                    return Some(format!("{}.{}", t.pkg.import_path, name.name));
+                }
+                if !mode.canonical() {
+                    return Some(name.name.clone());
                 }
                 return Some(format!(
                     "$local@{}:{}:{}",
@@ -625,22 +649,46 @@ impl<'a> Ty<'a> {
     fn text(&self) -> String {
         self.format_type(TypeFormat::Text, &[])
     }
+    // A named instance exists before Go checks its argument count. Its
+    // underlying type is unavailable if substitution cannot be completed.
+    pub(super) fn invalid_underlying(&self) -> bool {
+        self.invalid(true)
+    }
+
     fn invalid_type(&self) -> bool {
-        if self
-            .binding(self.x.unparen())
-            .is_some_and(|b| b.type_spec.is_some() && b.typ.is_none())
-        {
-            return true;
-        }
-        let Some(invalid) = self.invalid else {
+        self.invalid(false)
+    }
+
+    fn invalid(&self, underlying: bool) -> bool {
+        let (base, args) = application(self.x.unparen());
+        let local = self.binding(base.unparen());
+        let spec = if let Some(spec) = local.and_then(|b| b.type_spec) {
+            if local.is_some_and(|b| b.typ.is_none()) {
+                return true;
+            }
+            spec
+        } else {
+            let Some((pkg, name)) = self.named() else {
+                return false;
+            };
+            let Some((_, spec)) = pkg.type_spec(name) else {
+                return false;
+            };
+            spec
+        };
+        let Spec::Type {
+            type_params, typ, ..
+        } = spec
+        else {
             return false;
         };
-        !invalid.is_empty()
-            && self
-                .named()
-                .and_then(|(p, n)| p.decl(n))
-                .is_some_and(|(_, x, _)| invalid.contains(&std::ptr::from_ref(x)))
+        (underlying || args.is_empty())
+            && type_params.as_ref().map_or(0, FieldList::num_fields) != args.len()
+            || self
+                .invalid
+                .is_some_and(|invalid| invalid.contains(&std::ptr::from_ref(typ)))
     }
+
     fn imported_constraint(&self) -> bool {
         if self
             .expand(true)
@@ -946,6 +994,7 @@ pub(super) enum Check<'a> {
     Slice(&'a Expr, Operands<'a>),
     Value(&'a Expr),
     Key(&'a Expr),
+    TypeArguments(&'a Package, &'a File, &'a FieldList, &'a Expr),
     Arguments(&'a Package, &'a File, &'a FieldList, &'a [Expr]),
     Union(Vec<(token::Pos, &'a Expr, bool)>),
     Embedding(&'a Expr),
@@ -967,8 +1016,8 @@ pub(super) struct Pending<'a> {
 
 impl<'a> Checker<'a, '_> {
     pub(super) fn make_arity(&self, x: &'a Expr) -> Result<usize, String> {
-        let mut ty = Ty::new(self.e, self.pkg, self.file, x, Some(&self.checks.invalid));
-        ty.bounds = self.bounds.clone();
+        let mut ty = self.ty(x);
+        ty.invalid = Some(&self.checks.invalid);
         let base = ty.common_under(|pair| match pair.map(|(_, u)| u.x) {
             None
             | Some(
@@ -991,7 +1040,11 @@ impl<'a> Checker<'a, '_> {
     }
     pub(super) fn pending(&self, check: Check<'a>) -> Pending<'a> {
         Pending {
-            bindings: None,
+            bindings: if matches!(check, Check::Body(..)) {
+                None
+            } else {
+                self.bindings.clone()
+            },
             guard: None,
             argument: None,
             iota: self.iota.unwrap_or_default(),
@@ -1021,13 +1074,14 @@ struct Context<'a> {
     invalid: &'a BTreeSet<*const Expr>,
     errors: &'a mut Vec<String>,
 }
-impl Pending<'_> {
+impl<'a> Pending<'a> {
     pub(super) fn deferred(&self) -> bool {
         matches!(
             self.check,
             Check::Body(..)
                 | Check::Value(_)
                 | Check::Key(_)
+                | Check::TypeArguments(..)
                 | Check::Arguments(..)
                 | Check::Union(_)
                 | Check::Embedding(_)
@@ -1042,6 +1096,7 @@ impl Pending<'_> {
         invalid: &mut BTreeSet<*const Expr>,
         unused_args: &mut BTreeSet<*const Expr>,
         errors: &mut Vec<String>,
+        delayed: Option<&mut Vec<Pending<'a>>>,
     ) {
         if self
             .guard
@@ -1050,6 +1105,14 @@ impl Pending<'_> {
             if let Check::Expression(x) | Check::Slice(x, _) | Check::Assertion(x, _) = self.check {
                 invalid.insert(std::ptr::from_ref(x));
             }
+            return;
+        }
+        // Preserve the enclosing scope for closures in composite elements.
+        // An invalid callee discards its guarded operands before this point.
+        if matches!(self.check, Check::Body(..) | Check::TypeArguments(..))
+            && let Some(queue) = delayed
+        {
+            queue.push(self);
             return;
         }
         let before = errors.len();
@@ -1075,6 +1138,7 @@ impl Pending<'_> {
                 let mut state = Inputs {
                     root,
                     operands,
+                    delayed,
                     invalid: c.invalid.clone(),
                     unused: unused_args,
                 };
@@ -1156,6 +1220,22 @@ impl Pending<'_> {
             Check::MakeSize(size, length) => c.make_size(size, length),
             Check::Value(t) => c.value(t),
             Check::Key(t) => c.map_key(t),
+            Check::TypeArguments(pkg, owner, list, t) => {
+                let (base, args) = application(t);
+                let want = list.num_fields();
+                let got = args.len();
+                if got == want {
+                    c.verify(pkg, owner, list, args);
+                } else {
+                    let reason = if got < want { "not enough" } else { "too many" };
+                    let name = crate::getgo::check::embedded(base)
+                        .map_or_else(|| c.file.text(base), |n| n.name.as_str());
+                    c.error(
+                        base.pos(),
+                        format!("{reason} type arguments for type {name}: have {got}, want {want}"),
+                    );
+                }
+            }
             Check::Arguments(p, f, l, a) => c.verify(p, f, l, a),
             Check::Union(terms) => c.validate_union(terms),
             Check::Embedding(t) => c.embedding(t),
@@ -1284,6 +1364,7 @@ impl<'a> Context<'a> {
             let actual = self.ty(arg);
             let mut required = actual.rebind(pkg, file, x);
             required.args = Rc::clone(&bindings);
+            required.bindings.clone_from(&self.bindings);
             if actual.invalid_type() || required.invalid_type() {
                 continue;
             }

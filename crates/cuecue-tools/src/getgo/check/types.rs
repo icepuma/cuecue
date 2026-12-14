@@ -42,6 +42,7 @@ pub(super) fn check(
         for file in &pkg.files {
             let mut c = Checker {
                 locals: &[],
+                bindings: None,
                 e,
                 pkg,
                 file,
@@ -139,17 +140,17 @@ pub(super) fn check(
                 .or_default(),
             None => &mut *errors,
         };
-        task.run(e, pkg, invalid, &mut checks.unused_args, diagnostics);
+        task.run(e, pkg, invalid, &mut checks.unused_args, diagnostics, None);
     }
     checks
 }
 
-struct Local<'a> {
-    id: &'a super::Ident,
-    typ: Option<&'a Expr>,
+pub(super) struct Local<'a> {
+    pub(super) id: &'a super::Ident,
+    pub(super) typ: Option<&'a Expr>,
     init: Option<&'a Expr>,
     used: bool,
-    type_spec: Option<&'a Spec>,
+    pub(super) type_spec: Option<&'a Spec>,
     constant: Option<crate::getgo::render::LocalConstant<'a>>,
 }
 
@@ -167,6 +168,7 @@ impl Local<'_> {
 
 struct Checker<'a, 'b> {
     locals: &'b [Local<'a>],
+    bindings: Option<Bindings<'a>>,
     in_argument: bool,
     iota: Option<usize>,
     inherited: Option<token::Pos>,
@@ -285,7 +287,9 @@ impl<'a> Checker<'a, '_> {
         if alias && !self.checks.aliases.insert(std::ptr::from_ref(typ)) {
             return;
         }
-        self.bounds = Rc::default();
+        if self.locals.is_empty() {
+            self.bounds = Rc::default();
+        }
         // A generic alias has one version requirement, even before Go 1.9.
         if let Some(first) = type_params.as_ref().and_then(|p| p.list.first()) {
             if alias {
@@ -344,6 +348,7 @@ impl<'a> Checker<'a, '_> {
         if !self.checks.aliases.contains(&key) {
             let mut checker = Checker {
                 locals: &[],
+                bindings: None,
                 file,
                 dots: file.dot_imports(self.e),
                 bounds: Rc::default(),
@@ -381,6 +386,7 @@ impl<'a> Checker<'a, '_> {
         let mut errors = Vec::new();
         let mut checker = Checker {
             locals: &[],
+            bindings: None,
             file: binding.file,
             dots: binding.file.dot_imports(self.e),
             iota: Some(binding.index),
@@ -632,9 +638,13 @@ impl<'a> Checker<'a, '_> {
 
     fn named(&mut self, t: &'a Expr) {
         let (base, _) = application(t);
+        if self.parameter(base) {
+            self.arity(t, None);
+            return;
+        }
         if let Some(local) = Local::lookup(self.locals, base) {
-            if local.type_spec.is_some() {
-                self.arity(t, None);
+            if let Some(Spec::Type { type_params, .. }) = local.type_spec {
+                self.arity(t, type_params.as_ref().map(|p| (self.pkg, self.file, p)));
             } else {
                 let kind = if local.constant.is_some() {
                     "constant"
@@ -671,10 +681,6 @@ impl<'a> Checker<'a, '_> {
             Expr::Ident(n) => {
                 if n.name == "_" {
                     self.error(n.pos(), "cannot use _ as value or type");
-                    return;
-                }
-                if self.bounds.contains_key(n.name.as_str()) {
-                    self.arity(t, None);
                     return;
                 }
                 (self.unqualified(&n.name), n)
@@ -836,18 +842,8 @@ impl<'a> Checker<'a, '_> {
         for arg in args {
             self.var_type(arg);
         }
-        let want = list.num_fields();
-        let got = args.len();
-        if before == self.errors.len() && want != got {
-            let reason = if got < want { "not enough" } else { "too many" };
-            let name = super::embedded(base).map_or(source, |n| n.name.as_str());
-            // go/types checks instantiation arity after expanding the RHS.
-            self.defer(constraints::Check::Error(format!(
-                "{}: {reason} type arguments for type {name}: have {got}, want {want}",
-                self.file.positions.position(base.pos())
-            )));
-        } else if before == self.errors.len() {
-            self.defer(constraints::Check::Arguments(pkg, owner, list, args));
+        if before == self.errors.len() {
+            self.defer(constraints::Check::TypeArguments(pkg, owner, list, t));
         }
     }
 
@@ -857,6 +853,13 @@ impl<'a> Checker<'a, '_> {
         let (base, args) = application(expr);
         if args.is_empty() {
             return false;
+        }
+        if let Some(local) = Local::lookup(self.locals, base) {
+            if local.type_spec.is_none() {
+                return false;
+            }
+            self.typ(expr);
+            return true;
         }
         let (pkg, n) = match base {
             Expr::Ident(n) => (self.unqualified(&n.name), n),
@@ -952,7 +955,7 @@ impl<'a> Checker<'a, '_> {
     }
 
     fn is_type_operand(&self, x: &Expr) -> bool {
-        if let Some(local) = Local::lookup(self.locals, x) {
+        if let Some(local) = Local::lookup(self.locals, operand::type_base(x)) {
             return local.type_spec.is_some();
         }
         is_type(self.e, self.pkg, self.file, &self.bounds, x)

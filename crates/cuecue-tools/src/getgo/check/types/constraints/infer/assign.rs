@@ -63,9 +63,11 @@ pub(super) fn failure(actual: &Ty<'_>, want: &Ty<'_>) -> Option<String> {
     None
 }
 
-fn named(ty: &Ty<'_>) -> bool {
+pub(super) fn named(ty: &Ty<'_>) -> bool {
     ty.signature.is_none()
-        && (matches!(ty.x, Expr::Ident(_) | Expr::Selector { .. }) || ty.named().is_some())
+        && (matches!(ty.x, Expr::Ident(_) | Expr::Selector { .. })
+            || ty.local_type().is_some()
+            || ty.named().is_some())
 }
 
 fn assignable(a: &Ty<'_>, b: &Ty<'_>) -> bool {
@@ -114,7 +116,7 @@ pub(super) fn check_value(
     context: impl Fn() -> String,
 ) -> Result<Vec<Diagnostic>, Diagnostic> {
     let actual = &arg.ty;
-    if arg.untyped.is_none() && actual.key() == want.key() {
+    if actual.invalid_underlying() || arg.untyped.is_none() && actual.key() == want.key() {
         return Ok(Vec::new());
     }
     let u = want.underlying();

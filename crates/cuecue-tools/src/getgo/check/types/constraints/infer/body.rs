@@ -8,7 +8,11 @@ mod returns;
 use super::{Actual, BTreeSet, Context, Expr, FuncType, Mode, Token, assign, binary};
 use crate::getgo::check::{
     components, package_names,
-    types::{Checker, Checks, Local, constraints::Check, is_type, labels},
+    types::{
+        Checker, Checks, Local,
+        constraints::{Check, Pending},
+        is_type, labels,
+    },
 };
 use crate::go::ast::{self, BlockStmt, Decl, FieldList, Ident, Spec, Stmt};
 
@@ -25,7 +29,7 @@ struct Branches {
 #[derive(Default)]
 struct Body<'a> {
     locals: Vec<Local<'a>>,
-    delayed: Vec<(&'a FuncType, &'a BlockStmt)>,
+    delayed: Vec<Pending<'a>>,
     unused: Vec<(usize, &'a Ident)>,
     scope: usize,
     next_scope: usize,
@@ -212,6 +216,62 @@ impl<'a> Body<'a> {
     }
 
     fn operand(&mut self, c: &mut Context<'a>, x: &'a Expr, usage: &'static str) -> bool {
+        self.check_operand(c, x, usage, None)
+    }
+
+    // A closure signature belongs to the enclosing scope. Its body is
+    // resolved later, in the scope that includes the parameters.
+    fn walk_operand(x: &'a Expr, visit: &mut dyn FnMut(&'a Expr) -> bool) {
+        ast::inspect_exprs(x, &mut |e| {
+            if !visit(e) {
+                return false;
+            }
+            if let Expr::FuncLit { typ, .. } = e {
+                ast::func_type_exprs(typ, &mut |t| Self::walk_operand(t, visit));
+                return false;
+            }
+            true
+        });
+    }
+
+    fn check_operand(
+        &mut self,
+        c: &mut Context<'a>,
+        x: &'a Expr,
+        usage: &'static str,
+        decl: Option<&'a Spec>,
+    ) -> bool {
+        let params = match decl {
+            Some(Spec::Type { type_params, .. }) => type_params.as_ref(),
+            _ => None,
+        };
+        if let Some(list) = params {
+            crate::getgo::check::type_parameter_names(c.file, list, c.errors);
+        }
+        // Immediate and deferred checks need the same lexical bindings.
+        let inputs = || {
+            params
+                .into_iter()
+                .flat_map(|list| list.list.iter().filter_map(|f| f.typ.as_ref()))
+                .chain(std::iter::once(x))
+        };
+        let parameter = |e: &Expr| {
+            let Expr::Ident(id) = e else { return false };
+            params.is_some_and(|p| {
+                p.list
+                    .iter()
+                    .flat_map(|f| &f.names)
+                    .any(|n| n.name == id.name)
+            })
+        };
+        for input in inputs() {
+            Self::walk_operand(input, &mut |e| {
+                if !parameter(e) {
+                    self.bind(c, e, false);
+                }
+                true
+            });
+        }
         // Resolve local declarations in the same checker as package initializers.
         let names = c
             .pkg
@@ -242,6 +302,7 @@ impl<'a> Body<'a> {
             checks: &mut checks,
             names: &names,
             locals: &self.locals,
+            bindings: c.bindings.clone(),
             bounds: c.bounds.clone(),
             errors: c.errors,
             delayed: &mut delayed,
@@ -249,7 +310,19 @@ impl<'a> Body<'a> {
             in_argument: true,
             inherited: c.inherited,
         };
-        if usage == "use" {
+        if let Some(spec) = decl {
+            checker.spec(spec);
+            if crate::getgo::check::cycles::check_local(
+                c.pkg,
+                c.file,
+                &mut self.locals,
+                spec,
+                &checks.applications,
+                c.errors,
+            ) {
+                checks.invalid.insert(std::ptr::from_ref(x));
+            }
+        } else if usage == "use" {
             if matches!(x.unparen(), Expr::Call { .. }) {
                 checker.initializer_usage(x, "statement");
             } else {
@@ -263,28 +336,28 @@ impl<'a> Body<'a> {
             checker.initializer_usage(x, usage);
         }
         let valid = c.errors.len() == before;
-        ast::inspect_exprs(x, &mut |e| {
-            if matches!(e, Expr::FuncLit { .. })
-                || checks.unused_args.contains(&std::ptr::from_ref(e))
-            {
-                return false;
-            }
-            self.bind(c, e, true);
-            true
-        });
-        for mut task in delayed {
-            task.bindings.clone_from(&c.bindings);
-            if let Check::Body(typ, body) = task.check {
-                self.delayed.push((typ, body));
-            } else {
-                task.run(
-                    c.e,
-                    c.pkg,
-                    &mut checks.invalid,
-                    &mut checks.unused_args,
-                    c.errors,
-                );
-            }
+        for task in delayed {
+            task.run(
+                c.e,
+                c.pkg,
+                &mut checks.invalid,
+                &mut checks.unused_args,
+                c.errors,
+                Some(&mut self.delayed),
+            );
+        }
+        for input in inputs() {
+            Self::walk_operand(input, &mut |e| {
+                if parameter(e) || checks.unused_args.contains(&std::ptr::from_ref(e)) {
+                    return false;
+                }
+                if let Expr::Ident(n) = e
+                    && let Some(local) = self.locals.iter_mut().rev().find(|l| l.id.name == n.name)
+                {
+                    local.used = true;
+                }
+                true
+            });
         }
         valid && !checks.invalid.contains(&std::ptr::from_ref(x))
     }
@@ -294,7 +367,7 @@ impl<'a> Body<'a> {
             return;
         }
         let local = self.local(x).is_some();
-        if !local && is_type(c.e, c.pkg, c.file, &c.bounds, x) {
+        if c.ty(x).is_type_operand() {
             c.error(
                 x.pos(),
                 format!("{} (type) is not an expression", c.file.operand_text(x)),
@@ -313,7 +386,7 @@ impl<'a> Body<'a> {
                 op: Token::Arrow, ..
             } => return,
             Expr::Call { fun, .. } => {
-                if self.local(fun).is_some() {
+                if self.local(fun).is_some_and(|l| l.type_spec.is_none()) {
                     return;
                 }
                 let name = c.pkg.builtin(fun).or_else(|| c.file.unsafe_builtin(fun));
@@ -329,7 +402,7 @@ impl<'a> Body<'a> {
                             | "println"
                             | "recover"
                     )
-                ) || name.is_none() && !is_type(c.e, c.pkg, c.file, &c.bounds, fun)
+                ) || name.is_none() && !c.ty(fun).is_type_operand()
                 {
                     return;
                 }
@@ -340,8 +413,7 @@ impl<'a> Body<'a> {
             let site = c.ty(x);
             let text = arg.operand(&site);
             let msg = if let Some(keyword) = keyword {
-                if matches!(x.unparen(),Expr::Call{fun,..} if is_type(c.e,c.pkg,c.file,&c.bounds,fun))
-                {
+                if matches!(x.unparen(),Expr::Call{fun,..} if c.ty(fun).is_type_operand()) {
                     format!("{keyword} requires function call, not conversion {text}")
                 } else {
                     format!("{keyword} discards result of {text}")
@@ -368,8 +440,19 @@ impl<'a> Body<'a> {
     // A closure sees the enclosing scope before a short declaration
     // introduces new variables. Check its body after the expression.
     fn process_delayed(&mut self, c: &mut Context<'a>, start: usize) {
-        for (typ, body) in self.delayed.split_off(start) {
-            self.function(c, typ, body);
+        for task in self.delayed.split_off(start) {
+            if let Check::Body(typ, body) = task.check {
+                self.function(c, typ, body);
+            } else {
+                task.run(
+                    c.e,
+                    c.pkg,
+                    &mut BTreeSet::new(),
+                    &mut BTreeSet::new(),
+                    c.errors,
+                    None,
+                );
+            }
         }
     }
 
@@ -446,24 +529,19 @@ impl<'a> Body<'a> {
                             match spec {
                                 Spec::Value { .. } => self.variables(c, spec, scope.start),
                                 Spec::Type { name, typ, .. } => {
-                                    let invalid = crate::getgo::check::cycles::check_specs(
-                                        [(c.file, spec)],
-                                        &crate::getgo::check::types::Applications::new(),
-                                        c.errors,
-                                    );
                                     self.declare(
                                         c,
                                         scope.start,
                                         Local {
                                             id: name,
-                                            typ: invalid.is_empty().then_some(typ),
+                                            typ: Some(typ),
                                             init: None,
                                             used: true,
                                             type_spec: Some(spec),
                                             constant: None,
                                         },
                                     );
-                                    self.operand(c, typ, "type");
+                                    self.check_operand(c, typ, "type", Some(spec));
                                 }
                                 Spec::Import { .. } => {}
                             }
