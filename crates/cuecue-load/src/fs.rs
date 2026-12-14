@@ -17,6 +17,11 @@ pub struct DirEntry {
 
 /// Read-only file access for the loader.
 pub trait FileSystem {
+    /// Name of the file in diagnostics that use a full path.
+    fn display_path(&self, path: &str) -> String {
+        path.to_owned()
+    }
+
     /// Check that a named input exists without decoding its contents.
     fn stat(&self, path: &str) -> io::Result<()> {
         self.read_bytes(path).map(drop)
@@ -142,6 +147,10 @@ impl OsFs {
 }
 
 impl FileSystem for OsFs {
+    fn display_path(&self, path: &str) -> String {
+        self.path(path).display().to_string()
+    }
+
     fn stat(&self, path: &str) -> io::Result<()> {
         std::fs::metadata(self.path(path)).map(drop)
     }
@@ -190,6 +199,10 @@ impl<F: std::ops::Deref> FileSystem for LayeredFs<F>
 where
     F::Target: FileSystem,
 {
+    fn display_path(&self, path: &str) -> String {
+        self.base.display_path(path)
+    }
+
     fn stat(&self, path: &str) -> io::Result<()> {
         if self.files.contains_key(path) {
             Ok(())

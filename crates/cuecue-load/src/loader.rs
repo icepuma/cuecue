@@ -131,7 +131,7 @@ impl<'a> Loader<'a> {
         if let Some(r) = &root {
             let mf = join(&join(r, "cue.mod"), "module.cue");
             if let Ok(src) = fs.read_file(&mf) {
-                match parse_module(r, &src, &mf) {
+                match parse_module(r, &src, &fs.display_path(&mf)) {
                     Ok(m) => module = Some(Arc::new(m)),
                     Err(e) => module_err = Some(e),
                 }

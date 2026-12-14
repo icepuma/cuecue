@@ -9,86 +9,33 @@ use std::cmp::Ordering;
 pub const LATEST: &str = "v0.18.0";
 const EARLIEST: &str = "v0.8.0-alpha.0";
 
-/// Parsed `vMAJOR.MINOR.PATCH[-pre]`.
-fn parse(v: &str) -> Option<([u64; 3], &str)> {
-    let rest = v.strip_prefix('v')?;
-    let (core, pre) = rest.split_once('-').unwrap_or((rest, ""));
-    let mut nums = [0u64; 3];
-    let mut parts = core.split('.');
-    for n in &mut nums {
-        let p = parts.next()?;
-        if p.is_empty()
-            || !p.bytes().all(|b| b.is_ascii_digit())
-            || (p.len() > 1 && p.starts_with('0'))
-        {
-            return None;
-        }
-        *n = p.parse().ok()?;
-    }
-    if parts.next().is_some() {
-        return None;
-    }
-    Some((nums, pre))
-}
+pub use crate::semver::compare;
 
-/// Whether `v` is a canonical semantic version (`vX.Y.Z` with an optional pre-release).
-fn is_canonical(v: &str) -> bool {
-    match parse(v) {
-        Some((_, pre)) => {
-            !v.contains('+')
-                && (pre.is_empty()
-                    || pre.split('.').all(|id| {
-                        !id.is_empty()
-                            && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
-                            && !(id.len() > 1
-                                && id.starts_with('0')
-                                && id.bytes().all(|b| b.is_ascii_digit()))
-                    }))
-        }
-        None => false,
+/// Select the newest module schema supported by the declared language version.
+pub fn module_schema(v: &str) -> Result<&'static str, String> {
+    if !crate::semver::is_valid(v) {
+        return Err(format!(
+            "language version {v:?} in module.cue is not valid semantic version"
+        ));
     }
-}
-
-/// Compares two versions like Go's `semver.Compare`; invalid versions sort first.
-#[allow(clippy::many_single_char_names)]
-pub fn compare(a: &str, b: &str) -> Ordering {
-    match (parse(a), parse(b)) {
-        (None, None) => Ordering::Equal,
-        (None, _) => Ordering::Less,
-        (_, None) => Ordering::Greater,
-        (Some((na, pa)), Some((nb, pb))) => na.cmp(&nb).then_with(|| match (pa, pb) {
-            ("", "") => Ordering::Equal,
-            ("", _) => Ordering::Greater,
-            (_, "") => Ordering::Less,
-            _ => {
-                let mut ia = pa.split('.');
-                let mut ib = pb.split('.');
-                loop {
-                    match (ia.next(), ib.next()) {
-                        (None, None) => return Ordering::Equal,
-                        (None, _) => return Ordering::Less,
-                        (_, None) => return Ordering::Greater,
-                        (Some(x), Some(y)) => {
-                            let o = match (x.parse::<u64>(), y.parse::<u64>()) {
-                                (Ok(x), Ok(y)) => x.cmp(&y),
-                                (Ok(_), Err(_)) => Ordering::Less,
-                                (Err(_), Ok(_)) => Ordering::Greater,
-                                _ => x.cmp(y),
-                            };
-                            if o != Ordering::Equal {
-                                return o;
-                            }
-                        }
-                    }
-                }
-            }
-        }),
+    if compare(v, LATEST).is_gt() {
+        return Err(format!(
+            "language version {v:?} declared in module.cue is too new for current language version {LATEST:?}"
+        ));
     }
+    ["v0.17.0", "v0.9.0-alpha.0", EARLIEST]
+        .into_iter()
+        .find(|min| compare(min, v).is_le())
+        .ok_or_else(|| {
+            format!(
+                "cannot find schema suitable for reading module file with language version {v:?}"
+            )
+        })
 }
 
 /// Validates a language version, like Go's `cueversion.CheckLanguageVersion`.
 pub fn check_language_version(v: &str) -> Result<(), String> {
-    if !is_canonical(v) {
+    if v.is_empty() || crate::semver::canonical(v) != v {
         return Err(format!(
             "language version {v:?} is not canonical (must include major, minor and patch versions)"
         ));

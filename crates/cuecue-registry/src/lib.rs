@@ -58,7 +58,7 @@ mod oci;
 mod publish;
 mod registry;
 mod replace;
-pub mod semver;
+pub use cuecue_syntax::semver;
 pub mod server;
 mod tidy;
 mod zip;

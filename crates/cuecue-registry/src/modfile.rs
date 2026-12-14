@@ -14,11 +14,7 @@ mod format;
 use format::{emit_field, quote_label, render_inline, render_lines, sorted};
 
 /// The CUE language version this crate implements (`cueversion.LanguageVersion`).
-pub const LANGUAGE_VERSION: &str = "v0.18.0";
-
-/// Schema versions defined in Go's `schema.cue`; the latest one not after the file's language
-/// version applies.
-const SCHEMA_VERSIONS: [&str; 3] = ["v0.8.0-alpha.0", "v0.9.0-alpha.0", "v0.17.0"];
+pub const LANGUAGE_VERSION: &str = cuecue_syntax::version::LATEST;
 
 /// A data-only CUE value as written in a module file.
 #[derive(Clone, Debug, PartialEq)]
@@ -347,25 +343,7 @@ pub(crate) fn parse_raw(data: &[u8], default_lang: Option<&str>) -> Result<ModFi
             None => return Err(err("no language version declared in module.cue".into())),
         },
     };
-    if !semver::is_valid(&lang) {
-        return Err(err(format!(
-            "language version {lang:?} in module.cue is not valid semantic version"
-        )));
-    }
-    if semver::compare(&lang, LANGUAGE_VERSION).is_gt() {
-        return Err(err(format!(
-            "language version {lang:?} declared in module.cue is too new for current language version {LANGUAGE_VERSION:?}"
-        )));
-    }
-    let Some(schema) = SCHEMA_VERSIONS
-        .iter()
-        .rev()
-        .find(|s| semver::compare(s, &lang).is_le())
-    else {
-        return Err(err(format!(
-            "cannot find schema suitable for reading module file with language version {lang:?}"
-        )));
-    };
+    let schema = cuecue_syntax::version::module_schema(&lang).map_err(err)?;
     // Go's newCUEError adds a prefix only for explicit schema error() calls.
     let mut mf = decode(&value, schema).map_err(err)?;
     if mf.language.is_none() {

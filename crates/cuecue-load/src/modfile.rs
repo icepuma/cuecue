@@ -7,7 +7,7 @@ use cuecue_syntax::{Ast, Decl, ExprKind, Label, parse_file};
 use crate::error::LoadError;
 
 /// The language version of the pinned `cue`.
-pub const LATEST_LANGUAGE_VERSION: &str = "v0.18.0";
+pub const LATEST_LANGUAGE_VERSION: &str = cuecue_syntax::version::LATEST;
 
 /// A module: its root directory and what `cue.mod/module.cue` declares.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -48,27 +48,6 @@ fn field_name(ast: &Ast, src: &str, label: Label) -> Option<String> {
         Label::String(e) => unquote(ast[e].span.text(src)).ok()?.into_string().ok(),
         _ => None,
     }
-}
-
-/// `vMAJOR.MINOR.PATCH[-pre]` as numbers; `None` if not canonical.
-fn semver(v: &str) -> Option<[u64; 3]> {
-    let core = v.strip_prefix('v')?;
-    let core = core.split_once('-').map_or(core, |(c, _)| c);
-    let mut out = [0; 3];
-    let mut it = core.split('.');
-    for n in &mut out {
-        let p = it.next()?;
-        if p.is_empty() || (p.len() > 1 && p.starts_with('0')) {
-            return None;
-        }
-        *n = p.parse().ok()?;
-    }
-    it.next().is_none().then_some(out)
-}
-
-/// Whether language version `v` is at least `min` (unparsable versions are not).
-pub(crate) fn version_at_least(v: &str, min: &str) -> bool {
-    matches!((semver(v), semver(min)), (Some(a), Some(b)) if a >= b)
 }
 
 /// String-valued fields of `module.cue`, by dotted path (`module`, `language.version`).
@@ -117,19 +96,15 @@ pub(crate) fn parse_module(root: &str, src: &str, display: &str) -> Result<Modul
     let mut fields = Vec::new();
     string_fields(ast, src, &ast[ast.file.decls], "", &mut fields);
     let get = |k: &str| fields.iter().find(|(f, _)| f == k).map(|(_, v)| v.clone());
-    let Some(version) = get("language.version") else {
+    let Some(version) = get("language.version").filter(|v| !v.is_empty()) else {
         return Err(LoadError::new(
             "no language version declared in module.cue; run 'cue mod fix'",
         ));
     };
-    if semver(&version).is_none() {
+    cuecue_syntax::version::module_schema(&version).map_err(LoadError::new)?;
+    if cuecue_syntax::semver::canonical(&version) != version {
         return Err(LoadError::new(format!(
             "invalid module file {display}: language version {version} is not canonical"
-        )));
-    }
-    if !version_at_least(LATEST_LANGUAGE_VERSION, &version) {
-        return Err(LoadError::new(format!(
-            "language version {version:?} declared in module.cue is too new for current language version {LATEST_LANGUAGE_VERSION:?}"
         )));
     }
     let path = get("module").unwrap_or_default();
@@ -169,7 +144,20 @@ mod tests {
         );
         assert!(err("module: \"a.b\"\nlanguage: version: \"v0.99.0\"").contains("too new"));
         assert!(err("language: version: \"v0.9.0\"").ends_with("empty module path"));
-        assert!(version_at_least("v0.18.0", "v0.15.0"));
-        assert!(!version_at_least("v0.9.0", "v0.15.0"));
+        for (v, expected) in [
+            ("0.17.0", "is not valid semantic version"),
+            ("v0.18.0-pre.01", "is not valid semantic version"),
+            ("v0.8.0-alpha", "cannot find schema suitable"),
+            ("v0.19", "too new"),
+            (
+                "v0.17",
+                "invalid module file m: language version v0.17 is not canonical",
+            ),
+            ("v0.18.0+build", "is not canonical"),
+            ("", "no language version declared"),
+        ] {
+            let msg = err(&format!(r#"module: "a.b", language: version: "{v}""#));
+            assert!(msg.contains(expected), "{msg}");
+        }
     }
 }

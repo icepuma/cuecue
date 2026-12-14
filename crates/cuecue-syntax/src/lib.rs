@@ -44,6 +44,7 @@ pub mod lexer;
 pub mod literal;
 mod parser;
 pub mod scope;
+pub mod semver;
 mod source;
 pub mod version;
 
