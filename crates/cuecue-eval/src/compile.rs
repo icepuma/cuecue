@@ -824,7 +824,16 @@ mod tests {
         assert_eq!(attrs, ["0 b c", "0 jsonschema id=\"x\""]);
         let mut texts: Vec<_> = prog.lit_texts.values().map(|t| &**t).collect();
         texts.sort_unstable();
-        assert_eq!(texts, ["-1_000", "0x0F", "1_000"]);
+        assert_eq!(texts, ["0x0F", "1_000"]);
+        // The minus sign belongs to the unary expression. Only its
+        // operand is a literal. Both keep their original source positions.
+        let sign = src.find("-1_000").unwrap();
+        assert!(prog.exprs.iter().any(|node| {
+            matches!(node.ir, Ir::Unary { op: crate::ir::UnOp::Neg, x }
+                if node.pos.offset as usize == sign
+                    && prog.pos(x).offset as usize == sign + 1
+                    && prog.lit_text(x) == Some("1_000"))
+        }));
         let docs: Vec<_> = prog
             .meta
             .values()
