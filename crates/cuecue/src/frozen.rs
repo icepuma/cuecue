@@ -54,11 +54,11 @@ impl Context {
     pub fn build_frozen(&self, instance: &crate::Instance) -> Result<FrozenValue, crate::Error> {
         let mut job = self.fresh();
         let value = job.build(instance)?;
+        job.check_running()?;
         job.rt.finalize(value.vertex(job.id));
+        job.check_running()?;
         let frozen = FrozenValue::new(job, value);
-        if let Some(reason) = frozen.0.context.stop_reason() {
-            return Err(crate::Error::msg(reason));
-        }
+        frozen.0.context.check_running()?;
         Ok(frozen)
     }
 }

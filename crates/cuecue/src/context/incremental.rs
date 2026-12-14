@@ -41,6 +41,7 @@ impl Context {
         instance: &Instance,
         previous: Option<&IncrementalBuild>,
     ) -> Result<IncrementalBuild, Error> {
+        self.check_running()?;
         let prior = previous
             .filter(|old| {
                 old.value.context_id() == self.id && old.limits_revision == self.limits_revision

@@ -164,3 +164,74 @@ fn arena_limit_includes_reserved_slots_and_resets_with_the_context() -> Result<(
     assert_eq!(ctx.stop_reason(), None);
     Ok(())
 }
+
+#[test]
+fn stopped_build_retries_do_not_retain_sources_or_grow_arenas()
+-> Result<(), Box<dyn std::error::Error>> {
+    use cuecue::{Loader, MemFs, SizeLimits};
+    use std::sync::Arc;
+
+    let mut fs = MemFs::new();
+    fs.insert("p.cue", "package p\nx: 6*7");
+    let args = ["p.cue".to_owned()];
+    let instance = Loader::new(&fs, "").load(&args)?.remove(0);
+    let mut ctx = Context::new();
+    let first = ctx.build_incremental(&instance, None)?;
+    let bytes = ctx.arena_bytes();
+    let references = Arc::strong_count(&instance.files[0].parsed);
+    ctx.set_size_limits(SizeLimits {
+        max_arena_bytes: 0,
+        ..Default::default()
+    });
+    let reason = "evaluation arena byte limit exceeded";
+    assert_eq!(ctx.stop_reason(), Some(reason));
+    for _ in 0..32 {
+        let err = ctx.build(&instance).expect_err("stopped build");
+        assert_eq!(err.summary(), reason);
+        assert_eq!(ctx.load(&fs, "", &args), Err(err.clone()));
+        assert_eq!(
+            ctx.build_incremental(&instance, Some(&first))
+                .expect_err("stopped edit"),
+            err
+        );
+        assert_eq!(ctx.compile_source("direct.cue", "a: 1"), Err(err));
+    }
+    assert_eq!(ctx.arena_bytes(), bytes);
+    assert_eq!(Arc::strong_count(&instance.files[0].parsed), references);
+    assert_eq!(
+        ctx.build_instance(first.value()).expect("original").package,
+        "p"
+    );
+    let err = ctx
+        .build_frozen(&instance)
+        .expect_err("new job uses the same limit");
+    assert_eq!(err.summary(), reason);
+    Ok(())
+}
+
+#[test]
+fn cancelled_loads_keep_the_stop_reason_and_allow_independent_frozen_jobs()
+-> Result<(), Box<dyn std::error::Error>> {
+    use cuecue::{Loader, MemFs};
+
+    let mut fs = MemFs::new();
+    fs.insert("p.cue", "x: 42");
+    let instance = Loader::new(&fs, "").load(&["p.cue".into()])?.remove(0);
+    let mut ctx = Context::new();
+    ctx.cancel_token().cancel();
+    let error = ctx
+        .load(&fs, "", &["missing.cue".into()])
+        .expect_err("cancelled");
+    assert_eq!(error.summary(), "evaluation cancelled");
+    assert_eq!(
+        ctx.compile_str_with("bad.cue", "x:", cuecue::CompileOptions::default()),
+        Err(error)
+    );
+    assert_eq!(ctx.arena_bytes(), 0);
+    let frozen = ctx.build_frozen(&instance)?;
+    let mut worker = ctx.fresh();
+    let local = frozen.thaw(&mut worker);
+    assert_eq!(worker.export_json(local)?, r#"{"x":42}"#);
+    assert_eq!(ctx.stop_reason(), Some("evaluation cancelled"));
+    Ok(())
+}

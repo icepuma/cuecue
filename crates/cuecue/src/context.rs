@@ -290,6 +290,15 @@ impl Context {
         self.rt.stop_reason()
     }
 
+    // A stopped evaluation must not keep accumulating sources and package
+    // roots when a host retries a build in the same context.
+    pub(crate) fn check_running(&self) -> Result<(), Error> {
+        match self.stop_reason() {
+            Some(reason) => Err(Error::msg(reason)),
+            None => Ok(()),
+        }
+    }
+
     /// Runs `f` on the arguments of builtin call `call` with a context over the evaluator
     /// running it: how a host builtin package (registered with [`Context::with_registry`])
     /// inspects its arguments with this API, as Go's builtins work on `cue.Value`s. The values
@@ -433,6 +442,7 @@ impl Context {
         cwd: &str,
         args: &[String],
     ) -> Result<Vec<Value>, Error> {
+        self.check_running()?;
         self.set_dir(cwd, None);
         self.load_with(&Loader::new(fs, cwd), args)
     }
@@ -487,6 +497,8 @@ impl Context {
     /// [`Instance::fingerprint`]/[`Instance::dependencies`]).
     ///
     /// Data files of the instance (`cue export x.cue data.yaml`) are unified with it.
+    /// If this context has stopped, subsequent builds return the stop reason.
+    /// Use [`Context::fresh`] to start a new job.
     pub fn build(&mut self, inst: &Instance) -> Result<Value, Error> {
         self.build_with(inst, &DataOptions::default())
     }
@@ -516,6 +528,7 @@ impl Context {
         opts: &DataOptions,
         options: CompileOptions<'_>,
     ) -> Result<Value, Error> {
+        self.check_running()?;
         let id = self.compile_instance(
             Arc::new(inst.clone()),
             None,
@@ -634,6 +647,7 @@ impl Context {
         inst: &Instance,
         opts: &DataOptions,
     ) -> Result<Vec<(Option<Vec<crate::data::Label>>, usize, crate::data::Text)>, Error> {
+        self.check_running()?;
         let mut docs: Vec<(Option<Vec<crate::data::Label>>, usize, crate::data::Text)> = Vec::new();
         let mut heads = SchemaHeads::new();
         for df in &inst.data {
@@ -1023,7 +1037,8 @@ impl Context {
         display: String,
         src: impl AsRef<[u8]>,
         remap: Vec<(u32, u32)>,
-    ) -> usize {
+    ) -> Result<usize, Error> {
+        self.check_running()?;
         self.push_file(SrcFile {
             schema_heads: None,
             syntax: None,
@@ -1033,7 +1048,7 @@ impl Context {
             map: SourceMap::from_bytes(src.as_ref()),
             remap,
         });
-        self.file_count() - 1
+        Ok(self.file_count() - 1)
     }
 
     /// Compiles generated CUE text whose positions map back to file `real`, as its own
@@ -1044,6 +1059,7 @@ impl Context {
         t: &crate::data::Text,
         scope: Option<&str>,
     ) -> Result<Value, Error> {
+        self.check_running()?;
         if !t.imports.is_empty() {
             let mut all = crate::data::Text::default();
             all.text.push_str("import (\n");
@@ -1085,7 +1101,7 @@ impl Context {
     /// directory of [`Context::set_dir`], like `./schema.json`). Standard library imports
     /// resolve; other imports do not.
     pub fn compile_source(&mut self, display: &str, src: &str) -> Result<Value, Error> {
-        let fi = self.add_file(display.to_owned(), src, vec![(0, 0)]);
+        let fi = self.add_file(display.to_owned(), src, vec![(0, 0)])?;
         self.compile_file(fi, src, SourceMode::Data(None))
     }
 
@@ -1102,7 +1118,7 @@ impl Context {
         if map.is_empty() {
             return self.compile_source(display, src);
         }
-        let fi = self.add_file(display.to_owned(), orig, map.to_vec());
+        let fi = self.add_file(display.to_owned(), orig, map.to_vec())?;
         self.compile_file(fi, src, SourceMode::Data(None))
     }
 
@@ -1115,7 +1131,7 @@ impl Context {
         src: &str,
         options: CompileOptions<'_>,
     ) -> Result<Value, Error> {
-        let fi = self.add_file(name.to_owned(), src, vec![(0, 0)]);
+        let fi = self.add_file(name.to_owned(), src, vec![(0, 0)])?;
         self.compile_file(fi, src, SourceMode::Cue(options))
     }
 
@@ -1127,7 +1143,7 @@ impl Context {
         src: &[u8],
         options: CompileOptions<'_>,
     ) -> Result<Value, Error> {
-        let fi = self.add_file(name.to_owned(), src, vec![(0, 0)]);
+        let fi = self.add_file(name.to_owned(), src, vec![(0, 0)])?;
         let file = u32::try_from(fi).unwrap_or(u32::MAX);
         let (text, parsed) = cuecue_syntax::parse_file_bytes_with(
             src,
@@ -1175,7 +1191,7 @@ impl Context {
         parsed: cuecue_syntax::ParseResult,
         options: CompileOptions<'_>,
     ) -> Result<Value, Error> {
-        let fi = self.add_file(name.to_owned(), src, vec![(0, 0)]);
+        let fi = self.add_file(name.to_owned(), src, vec![(0, 0)])?;
         self.build_parsed_file(fi, src, parsed, SourceMode::Cue(options))
     }
 
@@ -1277,7 +1293,7 @@ impl Context {
         options: CompileOptions<'_>,
     ) -> Result<Value, Error> {
         if !parsed.is_ok() {
-            let fi = self.add_file(name.to_owned(), src, vec![(0, 0)]);
+            let fi = self.add_file(name.to_owned(), src, vec![(0, 0)])?;
             return Err(
                 self.parse_errors(u32::try_from(fi).unwrap_or(u32::MAX), &parsed.diagnostics)
             );
@@ -1299,7 +1315,7 @@ impl Context {
         expr: cuecue_syntax::ExprId,
         options: CompileOptions<'_>,
     ) -> Result<Value, Error> {
-        let fi = self.add_file(name.to_owned(), src, vec![(0, 0)]);
+        let fi = self.add_file(name.to_owned(), src, vec![(0, 0)])?;
         let file = u32::try_from(fi).unwrap_or(u32::MAX);
         let scopes = self.scope_chain(options.scope);
         let pkg = if options.import_path.is_empty() {
@@ -1347,7 +1363,7 @@ impl Context {
         display: &str,
         infer_imports: bool,
     ) -> Result<Value, Error> {
-        let fi = self.add_file(display.into(), expr, vec![(0, 0)]);
+        let fi = self.add_file(display.into(), expr, vec![(0, 0)])?;
         let file = u32::try_from(fi).unwrap_or(u32::MAX);
         // It must be one expression: a file of a single embedded declaration, at the language
         // version of the instance loaded last (`--language-version`), as Go parses flag
@@ -1809,6 +1825,7 @@ impl Context {
     /// files do not declare may refer to the fields of `scope`. Data files of `inst` are
     /// not used.
     pub fn build_in(&mut self, inst: &Instance, scope: Value) -> Result<Value, Error> {
+        self.check_running()?;
         let id = self.compile_instance(
             Arc::new(inst.clone()),
             None,
@@ -2015,7 +2032,7 @@ impl Context {
             Injected::Data { labels, file } => (labels, file),
             // A `-t` value: Go's injected literals have no position.
             Injected::Cue(s) => {
-                let fi = self.add_file(self.display(&f.path), s, vec![(0, crate::data::NOPOS)]);
+                let fi = self.add_file(self.display(&f.path), s, vec![(0, crate::data::NOPOS)])?;
                 return Ok((
                     fi,
                     crate::data::Text {
@@ -2099,7 +2116,7 @@ impl Context {
         // `cue` shows embedded files without `./`.
         let display = self.display(&file.path);
         let display = display.strip_prefix("./").unwrap_or(&display).to_owned();
-        let fi = self.add_file(display, shown, std::mem::take(&mut t.map));
+        let fi = self.add_file(display, shown, std::mem::take(&mut t.map))?;
         Ok((fi, t))
     }
 }

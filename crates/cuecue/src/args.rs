@@ -93,6 +93,7 @@ impl Context {
         args: &[String],
         opts: &ArgOptions,
     ) -> Result<Built, Error> {
+        self.check_running()?;
         ArgOptions::validate_placement(
             !opts.data.path.is_empty() || opts.data.list,
             opts.data.with_context,
@@ -111,6 +112,7 @@ impl Context {
         mut insts: Vec<Instance>,
         opts: &ArgOptions,
     ) -> Result<Built, Error> {
+        self.check_running()?;
         // Files named on the command line go with at most one package: any of them for Go's
         // `buildInstances`, data files for `cue cmd`'s `mergeToolData`.
         if let Some(user) = insts.iter().find(|i| i.import_path.is_empty())
