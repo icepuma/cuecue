@@ -297,6 +297,17 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       and the source of incomplete values in interpolated error messages.
       All 2,685 diagnostic comparisons and 9,000 generated comparisons
       matched Go CUE at `bb76e478`.
+- [x] Compare expression operands before and after evaluation. The 3,904
+      valid comparisons matched Go after fixes for ranges, validators,
+      list members and failed frames. Both compilers rejected `out: byte`.
+      The full run at `20966cfa` found a lost alias path. The regression
+      test now checks the path and the value of the scope at `bdf2c841`.
+- [x] Check pending list reads and missing fields across scopes. All 1,928
+      generated comparisons and 81 focused comparisons matched Go.
+- [x] Check nested builtin calls in `get go`. All 270 comparisons matched
+      Go. The declaration suite includes 58 new regression cases.
+- [x] Check current limits when reading cached and thawed collections,
+      required fields, bounds and validator arguments.
 - [x] Read exact decimal values and byte streams from a host. Apply the
       current limits to cached values and values transferred between contexts.
 - [x] Preserve each source position in grouped loader errors. See
@@ -884,6 +895,11 @@ timed out on the same four inputs. Rust timed out on `4531.large`. All
 five count as failures. A separate run of `4531.large` produced identical
 exit status, 2,257,823 output bytes and no errors. Rust took 9.04 seconds
 and Go took 2.61 seconds.
+
+At `bdf2c841`, 2,359 of 2,363 inputs matched within ten seconds. Rust
+finished every input, including `4531.large`. Go timed out on the three
+issue 4603 inputs and the large inline union in issue 4540. All four
+count as failures.
 
 ### Remaining work
 
