@@ -223,6 +223,7 @@ impl Actual<'_> {
     pub(super) fn source(&self, site: &Ty<'_>) -> String {
         match self.mode {
             Mode::FunctionResult(i) => super::function_result(i),
+            Mode::OkValue => "ok value of (comma, ok) expression".into(),
             _ => source(site, self.x),
         }
     }
@@ -233,7 +234,7 @@ impl Actual<'_> {
         }
         let mode = match self.mode {
             Mode::Variable => "variable",
-            Mode::Value | Mode::FunctionResult(_) => "value",
+            Mode::Value | Mode::OkValue | Mode::FunctionResult(_) => "value",
             Mode::MapIndex => "map index expression",
             Mode::CommaOk => "comma, ok expression",
         };

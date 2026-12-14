@@ -3,12 +3,13 @@
 mod assignment;
 mod clauses;
 mod range;
-use super::{Actual, BTreeSet, Context, Expr, FuncType, Mode, Token, arity, assign, binary};
+mod returns;
+use super::{Actual, BTreeSet, Context, Expr, FuncType, Mode, Token, assign, binary};
 use crate::getgo::check::{
     components, package_names,
     types::{Checker, Checks, constraints::Check, is_type, labels},
 };
-use crate::go::ast::{self, BlockStmt, Decl, Ident, Spec, Stmt};
+use crate::go::ast::{self, BlockStmt, Decl, FieldList, Ident, Spec, Stmt};
 
 struct Local<'a> {
     id: &'a Ident,
@@ -31,11 +32,11 @@ struct Branches {
 #[derive(Default)]
 struct Body<'a> {
     locals: Vec<Local<'a>>,
+    delayed: Vec<(&'a FuncType, &'a BlockStmt)>,
     unused: Vec<(usize, &'a Ident)>,
     scope: usize,
     next_scope: usize,
-    results: Vec<&'a Expr>,
-    named: bool,
+    results: Option<&'a FieldList>,
 }
 
 impl<'a> Context<'a> {
@@ -47,8 +48,7 @@ impl<'a> Context<'a> {
 impl<'a> Body<'a> {
     fn function(&mut self, c: &mut Context<'a>, sig: &'a FuncType, body: &'a BlockStmt) {
         let start = self.locals.len();
-        let outer = std::mem::take(&mut self.results);
-        let named = std::mem::take(&mut self.named);
+        let outer = std::mem::replace(&mut self.results, sig.results.as_ref());
         let unused = std::mem::take(&mut self.unused);
         for list in std::iter::once(&sig.params).chain(&sig.results) {
             for field in &list.list {
@@ -62,10 +62,6 @@ impl<'a> Body<'a> {
                     });
                 }
             }
-        }
-        if let Some(results) = &sig.results {
-            self.named = results.list.iter().any(|field| !field.names.is_empty());
-            self.results.extend(components(results));
         }
         for stmt in &body.list {
             self.stmt(
@@ -86,7 +82,6 @@ impl<'a> Body<'a> {
         }
         self.unused = unused;
         self.results = outer;
-        self.named = named;
     }
 
     fn leave(&mut self, start: usize) {
@@ -194,7 +189,13 @@ impl<'a> Body<'a> {
             in_argument: true,
             inherited: None,
         };
-        if usage == "type" {
+        if usage == "use" {
+            if matches!(x.unparen(), Expr::Call { .. }) {
+                checker.initializer_usage(x, "statement");
+            } else {
+                checker.use_operand(x);
+            }
+        } else if usage == "type" {
             if let Some(local) = self.local(x) {
                 if local.kind != Token::Type {
                     let kind = if local.kind == Token::Const {
@@ -226,7 +227,7 @@ impl<'a> Body<'a> {
         for mut task in delayed {
             task.bindings.clone_from(&c.bindings);
             if let Check::Body(typ, body) = task.check {
-                self.function(c, typ, body);
+                self.delayed.push((typ, body));
             } else {
                 task.run(
                     c.e,
@@ -324,54 +325,21 @@ impl<'a> Body<'a> {
         }
     }
 
-    fn returns(&mut self, c: &mut Context<'a>, pos: usize, results: &'a [Expr]) {
-        if results.is_empty() && self.named {
-            return;
-        }
-        let mut args = vec![];
-        let before = c.errors.len();
-        for x in results {
-            if !self.expr(c, x) {
-                continue;
-            }
-            if let Some(v) = Self::value(c, x) {
-                args.push(v);
-            } else if let Some(vals) = c.ty(x).values(&mut BTreeSet::new()) {
-                args.extend(vals);
-            }
-        }
-        if c.errors.len() > before {
-            return;
-        }
-        if args.len() == self.results.len() {
-            for (arg, t) in args.iter().zip(&self.results) {
-                match assign::check_value(&c.ty(arg.x), arg, &c.ty(t), || "return statement".into())
-                {
-                    Ok(errors) => c.report(errors),
-                    Err((pos, msg)) => c.error(pos, msg),
-                }
-            }
-        } else {
-            let (at, kind) = args
-                .get(self.results.len())
-                .map_or((results.last().map_or(pos, Expr::pos), "not enough"), |v| {
-                    (v.x.pos(), "too many")
-                });
-            let have = arity::summary(&args);
-            let want = self
-                .results
-                .iter()
-                .map(|x| c.ty(x).text())
-                .collect::<Vec<_>>()
-                .join(", ");
-            c.error(
-                at,
-                format!("{kind} return values\n\thave ({have})\n\twant ({want})"),
-            );
+    // A closure sees the enclosing scope before a short declaration
+    // introduces new variables. Check its body after the expression.
+    fn process_delayed(&mut self, c: &mut Context<'a>, start: usize) {
+        for (typ, body) in self.delayed.split_off(start) {
+            self.function(c, typ, body);
         }
     }
 
     fn stmt(&mut self, c: &mut Context<'a>, s: &'a Stmt, scope: Branches) {
+        let start = self.delayed.len();
+        self.statement(c, s, scope);
+        self.process_delayed(c, start);
+    }
+
+    fn statement(&mut self, c: &mut Context<'a>, s: &'a Stmt, scope: Branches) {
         let start = self.locals.len();
         let nested = Branches {
             fallthrough: false,
@@ -423,6 +391,7 @@ impl<'a> Body<'a> {
                                 if let Some(t) = typ {
                                     self.operand(c, t, "type");
                                 }
+                                let top = self.delayed.len();
                                 for v in values {
                                     if self.expr(c, v) {
                                         c.init(
@@ -433,6 +402,7 @@ impl<'a> Body<'a> {
                                         );
                                     }
                                 }
+                                self.process_delayed(c, top);
                                 for (i, id) in names.iter().enumerate() {
                                     if id.name != "_"
                                         && let Some(old) = self.locals[scope.start..]

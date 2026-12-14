@@ -26,7 +26,7 @@ impl<'a> Ty<'a> {
             .join(", ");
         format!(
             "multiple-value {} (value of type ({types})) in single-value context",
-            self.file.expression(x)
+            self.file.operand_text(x)
         )
     }
 

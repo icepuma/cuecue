@@ -37,6 +37,7 @@ type Diagnostic = (token::Pos, String);
 enum Mode {
     Value,
     FunctionResult(usize),
+    OkValue,
     Variable,
     MapIndex,
     CommaOk,

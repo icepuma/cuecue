@@ -472,6 +472,9 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       duplicate cases. Check integer and function iteration before Go 1.22.
 - [x] Compare 40 local assignment cases. Check short declarations, target
       validity, value counts, multiple results and compound operations.
+- [x] Compare 188 further declarations. Check return parameter shadowing,
+      short declaration scope, closure error order, untyped assignments,
+      comma-ok results and calls that return no values.
 - [x] Compare 81 struct literals and 42 Go 1.27 cases with Go CUE.
       Check field order, access, duplicate keys, promoted fields and conflicts
       with enclosing fields. Use Go simple Unicode folding for suggestions.

@@ -110,15 +110,7 @@ impl<'a> Body<'a> {
         else {
             unreachable!()
         };
-        let source = if self.expr(c, x) {
-            c.single_operand_in(x, "value", &mut std::collections::BTreeSet::new())
-                .unwrap_or_else(|msg| {
-                    c.errors.push(msg);
-                    None
-                })
-        } else {
-            None
-        };
+        let source = self.single_expr(c, x);
         let site = c.ty(x);
         let mut types = Vec::new();
         if let Some(arg) = &source {
