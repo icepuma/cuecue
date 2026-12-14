@@ -5,7 +5,6 @@ mod operand;
 use super::application;
 use crate::getgo::{Decl, Expr, Extractor, FieldList, File, Package, Spec, exported, token};
 use crate::go::ast::FuncType;
-pub(super) use constraints::selector_error;
 pub(in crate::getgo) use constraints::{Ty, render_constraint};
 pub(in crate::getgo) use operand::is_type;
 use std::rc::Rc;
@@ -24,7 +23,7 @@ pub(super) struct Checks {
     aliases: super::BTreeSet<*const Expr>,
     // A reference may be evaluated again while resolving a cycle.
     // Report argument errors after its missing callee on each visit.
-    pub(super) argument_errors: super::BTreeMap<*const Expr, Vec<String>>,
+    pub(super) argument_errors: super::BTreeMap<(*const Expr, Option<token::Pos>), Vec<String>>,
 }
 
 pub(super) fn check(
@@ -116,7 +115,14 @@ pub(super) fn check(
             &mut checks.invalid
         };
         previous = task.inherited;
-        task.run(e, pkg, invalid, &mut checks.unused_args, errors);
+        let diagnostics = match task.argument {
+            Some(arg) => checks
+                .argument_errors
+                .entry((std::ptr::from_ref(arg), task.inherited))
+                .or_default(),
+            None => &mut *errors,
+        };
+        task.run(e, pkg, invalid, &mut checks.unused_args, diagnostics);
     }
     checks
 }
@@ -807,13 +813,12 @@ impl<'a> Checker<'a, '_> {
 
     // Keep diagnostics from name resolution next to the type checks for
     // the same operand, before checking the next argument.
-    fn defer_operand_errors(&mut self, start: usize) -> bool {
+    fn defer_operand_errors(&mut self, operand: &'a Expr, start: usize) -> bool {
         if start == self.errors.len() {
             return false;
         }
-        for msg in self.errors.split_off(start) {
-            self.defer(constraints::Check::Error(msg));
-        }
+        let errors = self.errors.split_off(start);
+        self.defer(constraints::Check::InvalidOperand(operand, errors));
         true
     }
 
@@ -863,7 +868,7 @@ impl<'a> Checker<'a, '_> {
                         // field, so it cannot resolve as a variable here.
                         let before = self.errors.len();
                         self.error(expr.pos(), "missing type in composite literal");
-                        self.defer_operand_errors(before);
+                        self.defer_operand_errors(expr, before);
                         for elt in elts {
                             let value = if let Expr::KeyValue { key, value, .. } = elt {
                                 self.checks
@@ -874,7 +879,7 @@ impl<'a> Checker<'a, '_> {
                                 elt
                             };
                             self.use_operand(value);
-                            self.defer_operand_errors(before);
+                            self.defer_operand_errors(value, before);
                         }
                     }
                 }
@@ -899,10 +904,11 @@ impl<'a> Checker<'a, '_> {
                 }
                 Expr::Selector { x, .. } => {
                     // A type before a selector denotes a method expression.
-                    if !is_type(self.e, self.pkg, self.file, &self.bounds, x) {
-                        return true;
+                    if self.package_selector(expr) {
+                        return false;
                     }
-                    self.type_operand(x, false);
+                    self.value_or_type(x);
+                    self.defer(constraints::Check::Expression(expr));
                 }
                 Expr::Star { x, .. } | Expr::Unary { x, .. } => {
                     if matches!(expr, Expr::Star { .. }) {
@@ -958,16 +964,23 @@ impl<'a> Checker<'a, '_> {
                     }
                     // An invalid callee still requires name and type
                     // resolution in every argument (go/types.Checker.use).
-                    if let Some(root) = self.unresolved_root(fun) {
-                        let at = self.errors.len();
+                    if self.unresolved_root(fun).is_some() {
                         for arg in args {
-                            self.value_or_type(arg);
-                        }
-                        // The argument check already reported the unresolved callee.
-                        if !self.in_argument && self.errors.len() > at {
-                            self.checks
-                                .argument_errors
-                                .insert(std::ptr::from_ref(root), self.errors.split_off(at));
+                            let start = self.delayed.len();
+                            let at = self.errors.len();
+                            self.use_operand(arg);
+                            if matches!(
+                                arg.unparen(),
+                                Expr::Unary { .. } | Expr::Binary { .. } | Expr::BasicLit(_)
+                            ) {
+                                self.defer(constraints::Check::BuiltinArgument(arg));
+                            }
+                            if !self.in_argument {
+                                self.defer_operand_errors(arg, at);
+                                for task in &mut self.delayed[start..] {
+                                    task.argument.get_or_insert(arg);
+                                }
+                            }
                         }
                         return false;
                     }
@@ -1030,7 +1043,7 @@ impl<'a> Checker<'a, '_> {
                         } else {
                             self.initializer(arg);
                         }
-                        if !invalid && self.defer_operand_errors(before) {
+                        if !invalid && self.defer_operand_errors(arg, before) {
                             valid_args = false;
                         } else if builtin.is_some() && args.len() > 1 && !invalid {
                             // Only a sole argument can expand a tuple. Diagnose

@@ -79,7 +79,12 @@ impl Actual<'_> {
     pub(super) fn conversion_error(&self, site: &Ty<'_>, target: &Ty<'_>) -> Option<Diagnostic> {
         let kind = self.untyped?;
         if target.bound().is_none() {
-            return self.implicit_error(site, &target.underlying().text());
+            let base = target.underlying();
+            // The predeclared error interface has no underlying syntax node.
+            if base.interface() && base.key() == "error" {
+                return self.implicit_error(site, "interface{Error() string}");
+            }
+            return self.implicit_error(site, &base.text());
         }
         for u in target.underlying_types() {
             let invalid = if kind == "nil" {
@@ -216,7 +221,11 @@ impl Ty<'_> {
                 let u = typed.ty.underlying();
                 if val.untyped == Some("nil") && assign::nilable(&u) {
                     // Untyped nil retains its type.
-                } else if u.interface() {
+                } else if u.interface() && u.set().methods.is_empty() {
+                    // An empty interface uses the operand's default type. Its
+                    // representability checks precede the type mismatch.
+                    errors.extend(val.conversion_error(self, &val.ty));
+                    errors.extend(self.update_expr_type(val.x, &val.ty));
                     *text = val.ty.text();
                 } else {
                     if let Some(err) = val.conversion_error(self, &typed.ty) {
@@ -230,13 +239,14 @@ impl Ty<'_> {
         };
         let pos = x.x.pos();
         if a != b || (x.untyped.is_none() && y.untyped.is_none() && x.ty.key() != y.ty.key()) {
-            return Err(vec![(
+            errors.push((
                 pos,
                 format!(
                     "invalid operation: {} (mismatched types {a} and {b})",
                     self.call_text()
                 ),
-            )]);
+            ));
+            return Err(errors);
         }
         let target = if x.untyped.is_some() { &y.ty } else { &x.ty };
         if target.bound().is_some() && target.component_type("complex", self.x.pos()).is_some() {
@@ -249,47 +259,56 @@ impl Ty<'_> {
             return Ok(errors);
         }
         if !matches!(base.as_str(), "float32" | "float64" | "untyped float") {
-            return Err(vec![(
+            errors.push((
                 pos,
                 format!("invalid argument: arguments have type {a}, expected floating-point"),
-            )]);
+            ));
+            return Err(errors);
         }
         Ok(errors)
     }
 
     fn extrema(&self, name: &str, args: &[Actual<'_>]) -> NumericResult {
+        let mut errors = Vec::new();
         let mut current = &args[0];
         let mut winner = 0;
-        let mut converted = 0;
+        // matchTypes promotes only the pair being compared. Each discarded
+        // expression retains its last untyped kind until the final conversion.
+        let mut kinds = Vec::new();
+        let mut constant = true;
         for (i, arg) in args.iter().enumerate() {
             let Some(class) = arg.ty.ordered() else {
                 let desc = arg.operand(self);
-                return Err(vec![(
+                errors.push((
                     arg.x.pos(),
                     format!("invalid argument: {desc} cannot be ordered"),
-                )]);
+                ));
+                return Err(errors);
             };
-            if i == 0 {
-                continue;
-            }
-            if Some(class) != current.ty.ordered()
-                || (current.untyped.is_none()
-                    && arg.untyped.is_none()
-                    && current.ty.key() != arg.ty.key())
+            if i > 0
+                && (Some(class) != current.ty.ordered()
+                    || (current.untyped.is_none()
+                        && arg.untyped.is_none()
+                        && current.ty.key() != arg.ty.key()))
             {
                 let source = arg.source(self);
-                return Err(vec![(
+                errors.push((
                     arg.x.pos(),
                     format!(
                         "invalid argument: mismatched types {} (previous argument) and {} (type of {source})",
                         current.type_name(),
                         arg.type_name()
                     ),
-                )]);
+                ));
+                return Err(errors);
             }
             if current.untyped.is_none() {
-                if let Some(err) = arg.conversion_error(self, &current.ty) {
-                    return Err(vec![err]);
+                if arg.untyped.is_some() {
+                    if let Some(err) = arg.conversion_error(self, &current.ty) {
+                        errors.push(err);
+                        return Err(errors);
+                    }
+                    errors.extend(self.update_expr_type(arg.x, &current.ty));
                 }
             } else if arg.untyped.is_none() {
                 let selected = Actual {
@@ -297,38 +316,57 @@ impl Ty<'_> {
                     ..args[winner].clone()
                 };
                 if let Some(err) = selected.conversion_error(self, &arg.ty) {
-                    return Err(vec![err]);
+                    errors.push(err);
+                    if constant {
+                        return Err(errors);
+                    }
                 }
-                converted = i;
+                errors.extend(self.update_expr_type(selected.x, &arg.ty));
                 current = arg;
             } else {
                 if arg.untyped.and_then(values::rank) > current.untyped.and_then(values::rank) {
                     current = arg;
                 }
-                if self.e.preferred_constant(
-                    self.pkg,
-                    self.iota,
-                    self.file,
-                    name,
-                    args[winner].x,
-                    arg.x,
-                ) {
+                kinds.push(current.untyped);
+                kinds[winner] = current.untyped;
+                // Once the result is a runtime value, go/types keeps its
+                // expression even if a later constant would have won.
+                constant = constant
+                    && matches!(
+                        self.e
+                            .is_constant(self.pkg, self.iota, None, self.file, arg.x),
+                        Ok(true)
+                    );
+                if i > 0
+                    && constant
+                    && self.e.preferred_constant(
+                        self.pkg,
+                        self.iota,
+                        self.file,
+                        name,
+                        args[winner].x,
+                        arg.x,
+                    )
+                {
                     winner = i;
                 }
             }
         }
-        // go/types updates the other untyped arguments only after all
-        // comparisons succeed, including operands that did not win.
-        Ok(args[..converted]
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| *i != winner)
-            .filter_map(|(_, a)| a.conversion_error(self, &current.ty))
-            .chain(
-                args.iter()
-                    .filter(|arg| arg.untyped.is_some())
-                    .flat_map(|arg| self.update_expr_type(arg.x, &current.ty)),
-            )
-            .collect())
+        // A nonconstant untyped result takes its default type before the
+        // remaining operands are updated in source order.
+        if current.untyped.is_some() && constant {
+            return Ok(errors);
+        }
+        let defaulted = current.untyped.map(|_| winner);
+        let rest = (0..kinds.len()).filter(|&i| i != winner);
+        for i in defaulted.into_iter().chain(rest) {
+            let arg = Actual {
+                untyped: kinds[i],
+                ..args[i].clone()
+            };
+            errors.extend(arg.conversion_error(self, &current.ty));
+            errors.extend(self.update_expr_type(arg.x, &current.ty));
+        }
+        Ok(errors)
     }
 }

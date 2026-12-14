@@ -261,7 +261,7 @@ impl<'a> Ty<'a> {
                 matches!(u.at(x).underlying().x, Expr::ArrayType { len: Some(_), .. })
             }
             Expr::MapType { .. } => name == "len",
-            Expr::Ident(n) => name == "len" && n.name == "string",
+            Expr::Ident(n) => name == "len" && n.name == "string" && u.bound().is_none(),
             _ => false,
         })
     }
@@ -322,7 +322,7 @@ impl<'a> Actual<'a> {
         let mut has_string = false;
         for u in self.ty.underlying_types() {
             match u.x {
-                Expr::Ident(n) if n.name == "string" => has_string = true,
+                Expr::Ident(n) if n.name == "string" && u.bound().is_none() => has_string = true,
                 Expr::ArrayType { len: None, elt, .. } if u.at(elt).key() == "uint8" => {}
                 _ => return false,
             }

@@ -494,6 +494,10 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 - [x] Apply Go language version rules to generic declarations, type sets,
       instantiation, and assignment. All 234 comparisons across nine Go
       language versions matched, including diagnostic positions.
+- [x] Check invalid operands before the enclosing call or initializer.
+      Preserve diagnostic order for shared initializers, inherited constants
+      and missing callees. Distinguish shadowed type parameters from builtins.
+      Check numeric promotion and conversion errors in min, max and complex.
 - [ ] Complete Go type checking and constant evaluation in `get go`, including
       builtin calls and diagnostics for invalid expressions.
 - [x] Compare 57 import commands with Go CUE. Check mode selection,

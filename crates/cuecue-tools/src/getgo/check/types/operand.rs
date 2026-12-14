@@ -223,12 +223,48 @@ impl<'a> Checker<'a, '_> {
         for size in sizes {
             let before = self.errors.len();
             self.initializer(size);
-            if !self.defer_operand_errors(before) {
+            if !self.defer_operand_errors(size, before) {
                 self.defer(Check::MakeSize(size, length));
                 length = Some(size);
             }
         }
         self.in_argument = outer;
+    }
+
+    // Qualified names are resolved before checking the enclosing expression.
+    pub(super) fn package_selector(&mut self, expr: &Expr) -> bool {
+        let Expr::Selector { x, sel } = expr else {
+            return false;
+        };
+        let Expr::Ident(id) = x.as_ref() else {
+            return false;
+        };
+        let Some(path) = self.file.imports.get(&id.name) else {
+            return false;
+        };
+        let Some(dep) = self.e.packages.get(path) else {
+            return true;
+        };
+        if path == "unsafe" {
+            if self.file.unsafe_member(expr).is_none() {
+                self.error(sel.pos(), self.file.unknown_unsafe_member(expr, &sel.name));
+            }
+        } else if !dep.files.is_empty() && path != "C" {
+            let mut hint = String::new();
+            for n in super::super::initializers::exports(dep) {
+                if n == sel.name {
+                    return true;
+                }
+                if n.eq_ignore_ascii_case(&sel.name) {
+                    hint = format!(" (but have {n})");
+                }
+            }
+            self.error(
+                sel.pos(),
+                format!("undefined: {}.{}{hint}", id.name, sel.name),
+            );
+        }
+        true
     }
 
     // A built-in is valid as a callee but never as a value. Check it
@@ -240,11 +276,14 @@ impl<'a> Checker<'a, '_> {
             return false;
         };
         let name = id.name.as_str();
+        if name != "_" && self.file.imports.contains_key(name) {
+            self.error(id.pos(), format!("use of package {name} not in selector"));
+            return true;
+        }
         if !(self.in_argument || usage == "value" && is_builtin(name)) {
             return false;
         }
-        if self.file.imports.contains_key(name)
-            || self.bounds.contains_key(name)
+        if self.bounds.contains_key(name)
             || declared(self.pkg, self.file, &self.dots, self.names, name)
         {
             return false;

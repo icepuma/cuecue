@@ -1249,6 +1249,7 @@ const GO125: &[&[(&str, bool)]] = &[
     include!("getgo/indices.rs"),
     include!("getgo/assignments.rs"),
     include!("getgo/numeric.rs"),
+    include!("getgo/extrema.rs"),
     include!("getgo/builtins.rs"),
     include!("getgo/builtin_constraints.rs"),
     include!("getgo/make.rs"),

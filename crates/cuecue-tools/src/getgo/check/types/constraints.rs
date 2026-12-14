@@ -2,7 +2,6 @@
 //! its embedded sets and collects their method requirements.
 mod infer;
 use crate::getgo::render::Bound;
-pub(in crate::getgo::check) use infer::selector_error;
 mod methods;
 mod union;
 use super::{Checker, Expr, Extractor, FieldList, File, Package, Spec, Token, application, token};
@@ -148,7 +147,7 @@ impl<'a> Checker<'a, '_> {
         let outer = std::mem::replace(&mut self.in_argument, true);
         self.initializer(x);
         self.in_argument = outer;
-        self.defer_operand_errors(before);
+        self.defer_operand_errors(x, before);
         if self.delayed.len() > start {
             checks.insert(std::ptr::from_ref(x), self.delayed.split_off(start));
         }
@@ -478,8 +477,18 @@ impl<'a> Ty<'a> {
             }
             if mode.canonical()
                 && let Expr::Ident(n) = x
-                && t.bound().is_none()
             {
+                // A parameter may shadow a predeclared type. All its uses share
+                // one constraint position, including grouped declarations [T,U any].
+                if let Some(bound) = t.bound() {
+                    return Some(format!(
+                        "$param@{}:{}:{}:{}",
+                        bound.pkg.import_path,
+                        bound.file.name,
+                        bound.x.pos(),
+                        n.name
+                    ));
+                }
                 return Some(
                     match n.name.as_str() {
                         "byte" => "uint8",
@@ -867,10 +876,12 @@ pub(super) enum Check<'a> {
     Embedding(&'a Expr),
     ImportedConstraint(&'a Expr),
     Error(String),
+    InvalidOperand(&'a Expr, Vec<String>),
 }
 
 pub(super) struct Pending<'a> {
     pub(super) guard: Option<&'a Expr>,
+    pub(super) argument: Option<&'a Expr>,
     iota: usize,
     pub(super) inherited: Option<token::Pos>,
     file: &'a File,
@@ -905,6 +916,7 @@ impl<'a> Checker<'a, '_> {
     pub(super) fn pending(&self, check: Check<'a>) -> Pending<'a> {
         Pending {
             guard: None,
+            argument: None,
             iota: self.iota.unwrap_or_default(),
             inherited: self.inherited,
             file: self.file,
@@ -1030,6 +1042,16 @@ impl Pending<'_> {
             }
             Check::Expression(t) => {
                 let valid = match t {
+                    Expr::Selector { x, .. } => {
+                        if c.has_invalid_operand(x) {
+                            false
+                        } else if let Some((pos, msg)) = infer::selector_error(&c.ty(x), t) {
+                            c.error(pos, msg);
+                            false
+                        } else {
+                            true
+                        }
+                    }
                     Expr::Binary { .. } => c.binary(t),
                     Expr::Unary { .. } | Expr::Star { .. } => c.unary(t),
                     Expr::Call { args, .. } => {
@@ -1069,6 +1091,12 @@ impl Pending<'_> {
                 }
             }
             Check::Error(msg) => c.errors.push(msg),
+            Check::InvalidOperand(operand, messages) => {
+                // A failed operand has no type for the enclosing call or initializer.
+                // Apply this per declaration because inherited constants share the AST.
+                invalid.insert(std::ptr::from_ref(operand));
+                errors.extend(messages);
+            }
         }
     }
 }

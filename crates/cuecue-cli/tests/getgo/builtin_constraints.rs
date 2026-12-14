@@ -1,6 +1,14 @@
 // Type arguments in array bounds exercise builtins during package checking.
 // Include accepted calls and the first incompatible term in diagnostics.
 &[
+    ("import \"unsafe\"; type A[uint8 any] [unsafe.Sizeof(copy([]uint8{},\"s\"))]byte", false),
+    ("import \"unsafe\"; type A[uint8 any] [unsafe.Sizeof(append([]uint8{},\"s\"...))]byte", false),
+    ("import \"unsafe\"; type A[uint8 any] [unsafe.Sizeof(copy([]uint8{},[]byte{}))]byte", false),
+    ("import \"unsafe\"; type A[uint8 any] [unsafe.Sizeof(copy([]uint8{},[]uint8{}))]byte", true),
+    ("import \"unsafe\"; type A[uint8,U any] [unsafe.Sizeof(copy([]uint8{},[]U{}))]byte", false),
+    ("import \"unsafe\"; type A[string any] [unsafe.Sizeof(copy([]byte{},[]string{}[0]))]byte", false),
+    ("import \"unsafe\"; type A[string any] [unsafe.Sizeof(len([]string{}[0]))]byte", false),
+    ("import \"unsafe\"; type A[string ~[]int] [unsafe.Sizeof(len([]string{}[0]))]byte", true),
     ("import \"unsafe\"; type A[T any] [unsafe.Sizeof(len([]T{}[0]))]byte", false),
     ("import \"unsafe\"; type A[T ~[]int | ~chan string] [unsafe.Sizeof(len([]T{}[0]))]byte", true),
     ("import \"unsafe\"; type A[T ~map[string]int | ~string] [unsafe.Sizeof(len([]T{}[0]))]byte", true),

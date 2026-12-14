@@ -50,7 +50,7 @@ struct Actual<'a> {
 }
 
 mod selector;
-pub(in crate::getgo::check) use selector::selector_error;
+pub(super) use selector::selector_error;
 
 impl<'ctx> Context<'ctx> {
     fn single_operand<'a>(

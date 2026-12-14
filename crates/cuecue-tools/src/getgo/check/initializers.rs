@@ -67,13 +67,32 @@ pub(super) fn check(
         if !node.constant
             && let Some(prev) = prior.last()
             && std::ptr::eq(prev.expr, node.expr)
-            && !prev.deps.contains(&i)
         {
             node.deps.clone_from(&prev.deps);
         } else {
-            references(e, pkg, checks, node, &ids, names, errors);
+            let start = errors.len();
+            let refs = references(e, pkg, checks, node, &ids, names, errors);
+            if !node.constant && start < errors.len() {
+                // A reference to another name in the declaration starts checking
+                // the same expression at that point. Each name is entered once.
+                let resumes: Vec<_> = refs
+                    .into_iter()
+                    .filter(|&(j, _)| j > i && std::ptr::eq(rest[j - i].expr, rest[0].expr))
+                    .map(|(_, at)| at - start)
+                    .collect();
+                if !resumes.is_empty() {
+                    let messages = errors.split_off(start);
+                    for &at in &resumes {
+                        errors.extend_from_slice(&messages[..at]);
+                    }
+                    errors.extend_from_slice(&messages);
+                    for at in resumes.into_iter().rev() {
+                        errors.extend_from_slice(&messages[at..]);
+                    }
+                }
+            }
         }
-        for &j in &node.deps {
+        for &j in &rest[0].deps {
             users[j].push(i);
         }
     }
@@ -108,7 +127,7 @@ fn visit(
     f: &mut dyn FnMut(&Expr) -> bool,
 ) {
     ast::inspect_exprs(expr, &mut |x| match x {
-        _ if checks.unused_args.contains(&std::ptr::from_ref(x)) => false,
+        _ if checks.unused_args.contains(&std::ptr::from_ref(x)) || !f(x) => false,
         Expr::Call {
             fun,
             args,
@@ -146,11 +165,11 @@ fn visit(
             }
             false
         }
-        _ => f(x),
+        _ => true,
     });
 }
 
-fn exports(pkg: &Package) -> impl Iterator<Item = &str> {
+pub(super) fn exports(pkg: &Package) -> impl Iterator<Item = &str> {
     pkg.files
         .iter()
         .flat_map(|f| &f.ast.decls)
@@ -263,12 +282,13 @@ fn references(
     ids: &BTreeMap<&str, usize>,
     names: &super::Names<'_>,
     errors: &mut Vec<String>,
-) {
+) -> Vec<(usize, usize)> {
+    let mut refs = Vec::new();
     if checks
         .invalid_const
         .contains(&std::ptr::from_ref(node.expr))
     {
-        return;
+        return refs;
     }
     let file = node.file;
     let dots = file.dot_imports(e);
@@ -281,67 +301,32 @@ fn references(
                 p
             })
     };
+    let inherited = (node.expr.pos() < node.name.pos()).then(|| node.name.pos());
     visit(node.expr, file, checks, &mut |expr| {
         let key = std::ptr::from_ref(expr);
+        if let Some(messages) = checks.argument_errors.get(&(key, inherited)) {
+            errors.extend_from_slice(messages);
+        }
         if checks.applications.contains_key(&key) {
             return false;
         }
-        if let Expr::Selector { x, sel } = expr
-            && let Expr::Ident(id) = x.as_ref()
-            && let Some(path) = file.imports.get(&id.name)
+        if let Expr::Selector { x, .. } = expr
+            && matches!(x.as_ref(), Expr::Ident(id) if file.imports.contains_key(&id.name))
         {
-            let Some(dep) = e.packages.get(path) else {
-                return false;
-            };
-            if path == "unsafe" && file.unsafe_member(expr).is_none() {
-                errors.push(format!(
-                    "{}: {}",
-                    position(sel.pos()),
-                    file.unknown_unsafe_member(expr, &sel.name)
-                ));
-                return false;
-            }
-            if dep.files.is_empty() || path == "C" {
-                return false;
-            }
-            let mut hint = String::new();
-            for n in exports(dep) {
-                if n == sel.name {
-                    return false;
-                }
-                if n.eq_ignore_ascii_case(&sel.name) {
-                    hint = format!(" (but have {n})");
-                }
-            }
-            errors.push(format!(
-                "{}: undefined: {}.{}{hint}",
-                position(sel.pos()),
-                id.name,
-                sel.name
-            ));
+            // The type checker resolved this package member as an operand.
             return false;
-        }
-        if let Some((pos, message)) =
-            super::types::selector_error(e, pkg, file, expr, &checks.invalid)
-        {
-            errors.push(format!("{}: {message}", position(pos)));
         }
         let Expr::Ident(id) = expr else {
             return true;
         };
         let name = id.name.as_str();
         if let Some(&j) = ids.get(name) {
-            node.deps.insert(j);
+            if node.deps.insert(j) {
+                refs.push((j, errors.len()));
+            }
             return false;
         }
-        if name != "_" && file.imports.contains_key(name) {
-            errors.push(format!(
-                "{}: use of package {name} not in selector",
-                position(id.pos())
-            ));
-            return false;
-        }
-        if declared(pkg, file, &dots, names, name) {
+        if file.imports.contains_key(name) || declared(pkg, file, &dots, names, name) {
             return false;
         }
         let direct =
@@ -350,11 +335,9 @@ fn references(
             return false;
         };
         errors.push(format!("{}: {message}", position(at)));
-        if let Some(args) = checks.argument_errors.get(&std::ptr::from_ref(expr)) {
-            errors.extend_from_slice(args);
-        }
         false
     });
+    refs
 }
 
 fn report_cycle(nodes: &[Node<'_>], start: usize, errors: &mut Vec<String>) {

@@ -1,6 +1,6 @@
 //! A selector on a type produces a method expression. A selector on a
 //! value binds its receiver and may take the address of a variable.
-use super::super::{Extractor, File, Package, Spec, application};
+use super::super::{Spec, application};
 use super::{Actual, BTreeSet, Diagnostic, Expr, Mode, Selection, Ty, methods};
 use crate::getgo::exported;
 
@@ -113,17 +113,12 @@ pub(super) fn lookup_error(
     }
 }
 
-pub(in crate::getgo::check) fn selector_error(
-    e: &Extractor,
-    pkg: &Package,
-    file: &File,
-    expr: &Expr,
-    invalid: &BTreeSet<*const Expr>,
-) -> Option<Diagnostic> {
+pub(in super::super) fn selector_error(base: &Ty<'_>, expr: &Expr) -> Option<Diagnostic> {
     let Expr::Selector { x, sel } = expr else {
         return None;
     };
-    let base = Ty::new(e, pkg, file, x, Some(invalid));
+    let file = base.file;
+    let pkg = base.pkg;
     let (arg, type_expr) = base.receiver(&mut BTreeSet::new())?;
     if arg.ty.invalid_type() {
         return None;
