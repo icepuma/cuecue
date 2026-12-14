@@ -26,6 +26,16 @@ pub struct Error {
 }
 
 impl Error {
+    /// The first message and the number of additional errors, as in Go's
+    /// `errors.list.Error`. Display the error to include paths and positions.
+    pub fn summary(&self) -> String {
+        match self.diagnostics.as_slice() {
+            [] => "no errors".into(),
+            [first] => first.msg.clone(),
+            [first, rest @ ..] => format!("{} (and {} more errors)", first.msg, rest.len()),
+        }
+    }
+
     /// Whether every error is an incomplete-value error (`cue vet` without `-c` accepts
     /// those).
     pub fn is_incomplete(&self) -> bool {

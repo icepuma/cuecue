@@ -187,6 +187,9 @@ impl Engine {
 
     /// Build the data tree for a JSON encoder with its own formatting options.
     pub fn export_json_data(&mut self, v: VertexId) -> Result<Exported, Vec<ExportError>> {
+        if self.store.zero == Some(v) {
+            return Ok(Exported::Null);
+        }
         self.export_inner(v, Some(crate::Stats::default()), false)
     }
 

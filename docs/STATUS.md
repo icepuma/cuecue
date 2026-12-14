@@ -157,6 +157,9 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       expressions separately from missing fields.
 - [x] Return the root value and owned path from `Context::reference_path`.
       Preserve the imported package instance and the scope of field references.
+- [x] Keep invalid reference indices attached to their package root.
+      Report fractional values, overflow and dynamic selectors in source order.
+      Keep all three slice operands. Absent bounds use the zero value.
 - [x] Compare and format typed paths. Select optional and required definitions,
       hidden fields, indices and wildcards. Test the scope of hidden definitions.
 - [x] Return evaluated filters, selectors and combined constraints from
@@ -575,6 +578,8 @@ At `2bed4162`, 2,357 of 2,363 inputs matched. Go also exceeded the limit
 on issue 4540 medium. Rust exceeded it on issue 4531 large. After the
 allocation and ASCII changes, separate runs of both inputs matched the
 Go output and finished within 10 seconds. See `docs/PERFORMANCE.md`.
+The next strict run matched 2,359 of 2,363. Rust completed every input.
+The same four Go timeouts from the run at `179d608a` remain failures.
 
 ### Not started
 

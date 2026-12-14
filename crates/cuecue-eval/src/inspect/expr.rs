@@ -21,7 +21,7 @@ pub enum Op {
     Selector,
     /// `x[i]`
     Index,
-    /// `x[lo:hi]`: operands are `x` and the bounds that are present.
+    /// `x[lo:hi]`: operands are `x`, `lo` and `hi`. Omitted bounds do not exist.
     Slice,
     /// `f(args)` or a validator: the first operand is the function.
     Call,
@@ -128,6 +128,9 @@ impl Runtime {
     /// conjuncts is `And` of them. Operands are detached values: their references resolve
     /// where `v`'s did, so [`Runtime::reference`] works on them.
     pub fn expr(&mut self, v: VertexId) -> (Op, Vec<VertexId>) {
+        if self.eng.store.zero == Some(v) {
+            return (Op::None, Vec::new());
+        }
         if self.eng.store.v(v).evaluated_data() {
             return self.eval_expr(v);
         }
@@ -147,7 +150,11 @@ impl Runtime {
         let (label, parent) = (self.eng.store.v(v).label, self.eng.store.v(v).parent);
         for &x in &xs {
             let y = self.eng.store.v(x);
-            if x.0 as usize >= start && y.parent.is_none() && y.label == Label::index(0) {
+            if x.0 as usize >= start
+                && self.eng.store.zero != Some(x)
+                && y.parent.is_none()
+                && y.label == Label::index(0)
+            {
                 self.eng.store.vm(x).label = label;
                 self.eng.store.set_parent(x, parent);
             }
@@ -162,6 +169,9 @@ impl Runtime {
     /// (`int32 & >10` is `(And, [>10, int])`), a single bound is that bound, a single
     /// validator its call (`(Call, [list.UniqueItems])`); anything else is `(None, [v])`.
     pub fn eval_expr(&mut self, v: VertexId) -> (Op, Vec<VertexId>) {
+        if self.eng.store.zero == Some(v) {
+            return (Op::None, Vec::new());
+        }
         let w = self.resolved(v);
         let x = self.eng.store.v(w);
         if x.is_disjunction {
@@ -350,9 +360,14 @@ impl Runtime {
             }
             Ir::Index { x, index } => (Op::Index, vec![re(self, x), re(self, index)]),
             Ir::Slice { x, lo, hi } => {
-                let mut a = vec![re(self, x)];
-                a.extend(lo.into_iter().chain(hi).map(|y| re(self, y)));
-                (Op::Slice, a)
+                let bound = |rt: &mut Self, index| match index {
+                    Some(y) => re(rt, y),
+                    None => rt.eng.store.zero_value(),
+                };
+                (
+                    Op::Slice,
+                    vec![re(self, x), bound(self, lo), bound(self, hi)],
+                )
             }
             Ir::Call { func, args, .. } => {
                 let f = match self.eng.prog.ir(func) {

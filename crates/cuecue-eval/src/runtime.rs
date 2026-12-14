@@ -426,6 +426,9 @@ impl Runtime {
 
     /// Go CUE's `Value.Eval` resolves a reference and marks only its root as data.
     pub fn eval(&mut self, v: VertexId) -> VertexId {
+        if self.eng.store.zero == Some(v) {
+            return v;
+        }
         self.eng.finalize(v);
         let w = self.eng.store.deref(v);
         let mut data = self.eng.store.v(w).clone();
@@ -797,6 +800,11 @@ impl Runtime {
             return true;
         }
         x.scalar.is_some() && !matches!(x.scalar, Some(crate::value::Value::Vertex(_)))
+    }
+
+    /// Whether a value exists, including existing fields with evaluation errors.
+    pub fn exists(&mut self, v: VertexId) -> bool {
+        self.eng.store.zero != Some(v) && !self.bottom(v).is_some_and(|b| b.not_exists)
     }
 
     /// The error `v` evaluated to, if any (Go's `BaseValue` bottom of the finalized value):

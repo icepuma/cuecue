@@ -4,6 +4,7 @@ use cuecue::{Context, Error, Path, Selector::*, parse_path};
 fn parsed_paths_keep_label_types_and_format_as_cue() -> Result<(), Error> {
     for (input, printed, expected) in [
         ("", "", vec![]),
+        (r#"b["\uD800"]"#, r#"b."""#, vec![Field("b"), Field("")]),
         (
             "#Foo.a.b",
             "#Foo.a.b",
@@ -45,6 +46,12 @@ fn path_errors_keep_go_messages_and_order() {
             "foo._foo",
             "invalid path: hidden label _foo not allowed; use Hid to construct a selector for hidden fields",
         ),
+        ("a,", "expected 'EOF', found ','"),
+        ("a: 1", "expected 'EOF', found ':'"),
+        ("a.b\nc", "expected 'EOF', found 'IDENT' c"),
+        ("[a]", "invalid label [a] "),
+        ("(a)", "invalid label (a) "),
+        ("b[0.1Ki]", "invalid string index 0.1Ki"),
         ("b[a]", "non-constant expression a"),
         ("b['1']", "invalid string index '1'"),
         (
@@ -69,7 +76,7 @@ fn path_errors_keep_go_messages_and_order() {
     assert_eq!(errors.len(), 2);
     assert_eq!(errors[0].msg, "non-constant expression a");
     assert_eq!(errors[1].msg, "non-constant expression c");
-    for input in ["a,", "a: 1", "a.b\nc", "[a]", "[0,1]", "a..b", "(a)"] {
+    for input in ["[0,1]", "a..b"] {
         assert!(parse_path(input).is_err(), "{input}");
     }
 }

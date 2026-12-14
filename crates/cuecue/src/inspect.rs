@@ -241,8 +241,12 @@ impl Context {
     /// `ctx.lookup_path(root, &path.selectors())` to access the target.
     pub fn reference_path(&mut self, v: Value) -> Option<(Value, crate::Path)> {
         let (root, labels) = self.rt.reference_path(v.0)?;
-        let path =
-            crate::Path::from_selectors(labels.into_iter().map(|l| self.rt.path_selector(l)))?;
+        let path = match labels {
+            Ok(labels) => {
+                crate::Path::from_selectors(labels.into_iter().map(|l| self.rt.path_selector(l)))?
+            }
+            Err(errors) => crate::Path::invalid(errors),
+        };
         Some((Value::new(root), path))
     }
 
@@ -256,6 +260,8 @@ impl Context {
     /// The top-level operation of `v` as written and its operands (Go's `Value.Expr`):
     /// `#Score & >0` is `(And, [#Score, >0])`, `>0` is `(Greater, [0])`, a call
     /// `(Call, [function, args...])`, a value with several conjuncts `And` of them.
+    /// A slice always has three operands. Use [`Context::exists`] on each bound
+    /// to tell an omitted bound from an explicit index.
     pub fn expr(&mut self, v: Value) -> (Op, Vec<Value>) {
         let (op, a) = self.rt.expr(v.0);
         (op, a.into_iter().map(Value::new).collect())

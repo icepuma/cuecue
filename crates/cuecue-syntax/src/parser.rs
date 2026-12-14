@@ -148,7 +148,9 @@ pub fn parse_file_with(src: &str, file: FileId, opts: &ParseOptions) -> ParseRes
 /// a single [`Decl::Embed`] on success. Explicit trailing commas are errors.
 pub fn parse_expr(src: &str, file: FileId) -> ParseResult {
     parse(src, file, &ParseOptions::default(), |p| {
-        p.scanner.set_functions(p.exp.functions);
+        if !p.set_experiments() {
+            return;
+        }
         let expr = p.parse_rhs();
         if p.tok.is_inserted_comma() {
             p.next();
@@ -177,6 +179,9 @@ fn parse<'a>(
         };
     }
     let mut p = Parser::new(src, file, opts);
+    if p.tok.kind != T::Eof && p.diags.is_empty() {
+        p.ast.file_start = p.pos();
+    }
     run(&mut p);
     if let Some(t) = p.cmt.take() {
         t.finish(&mut p.ast);

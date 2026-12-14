@@ -214,17 +214,12 @@ impl Rewriter<'_> {
         if !n.is_int() {
             return;
         }
-        let Some(enum_) = n.to_int().and_then(|i| i.to_i64()) else {
-            let why = if n.compare(&cuecue_num::Num::int(0)).is_lt() {
-                "less than min"
-            } else {
-                "greater than max"
-            };
-            self.error(
-                format!("{path}: invalid enum index: {n}: {why} int64"),
-                node.at,
-            );
-            return;
+        let enum_ = match n.value().int64() {
+            Ok(index) => index,
+            Err(msg) => {
+                self.error(format!("{path}: invalid enum index: {msg}"), node.at);
+                return;
+            }
         };
         let (op, values) = self.ctx.expr(schema);
         let values = if op == Op::Or { values } else { vec![schema] };

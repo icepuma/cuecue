@@ -4,11 +4,24 @@ impl<'a> Selector<'a> {
     /// Largest list index. Go's adt.Feature reserves four tag bits and the wildcard.
     pub const MAX_INDEX: u32 = (1 << 28) - 2;
 
+    /// Check a signed index against the CUE label range.
+    pub fn checked_index(i: i64) -> Result<u32, String> {
+        let last = Self::MAX_INDEX;
+        u32::try_from(i)
+            .ok()
+            .filter(|&n| n <= last)
+            .ok_or_else(|| format!("int label out of range ({i} not >=0 and <= {last})"))
+    }
+
     /// Reports whether this selector specifies a constraint, including a pattern.
     pub fn is_constraint(self) -> bool {
         !matches!(
             self,
-            Self::Field(_) | Self::Definition(_) | Self::Hidden(..) | Self::Index(_)
+            Self::Field(_)
+                | Self::Definition(_)
+                | Self::Hidden(..)
+                | Self::Index(_)
+                | Self::Invalid(_)
         )
     }
 
@@ -68,6 +81,7 @@ impl<'a> Selector<'a> {
                     }
                     out.push_str(s);
                 }
+                Self::Invalid(_) => return Some("_|_".into()),
                 Self::Index(i) if i > Self::MAX_INDEX => return Some("_|_".into()),
                 Self::Index(i) => {
                     let _ = write!(out, "{i}");
@@ -162,6 +176,7 @@ impl<'a> Selector<'a> {
                 Self::OptionalHidden(s, p),
                 Self::RequiredHidden(s, p),
             ),
+            Self::Invalid(_) => (self, self, self),
             Self::Index(i) if i > Self::MAX_INDEX => (self, self, self),
             Self::Index(i) | Self::OptionalIndex(i) | Self::RequiredIndex(i) => (
                 Self::Index(i),

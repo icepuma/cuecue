@@ -670,6 +670,8 @@ impl Vertex {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Store {
     pub(crate) vertices: Vec<Vertex>,
+    /// Go's zero Value, shared by absent operands such as the bounds of a[:].
+    pub(crate) zero: Option<VertexId>,
     pub(crate) envs: Vec<Env>,
     /// Index from (parent, label) to arc for vertices with many arcs.
     pub(crate) arc_index: FxMap<(VertexId, Label), VertexId>,
@@ -679,6 +681,18 @@ pub(crate) struct Store {
 pub(crate) const INDEX_THRESHOLD: usize = 8;
 
 impl Store {
+    pub(crate) fn zero_value(&mut self) -> VertexId {
+        if let Some(id) = self.zero {
+            return id;
+        }
+        let mut v = Vertex::new(Label::index(0), None);
+        v.kind = Kind::BOTTOM;
+        v.status = Status::Final;
+        let id = self.push_vertex(v);
+        self.zero = Some(id);
+        id
+    }
+
     pub(crate) fn new_vertex(&mut self, label: Label, parent: Option<VertexId>) -> VertexId {
         let mut x = Vertex::new(label, parent);
         x.closed_recursive |= parent.is_some_and(|p| self.v(p).closed_recursive);

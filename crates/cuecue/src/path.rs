@@ -42,7 +42,7 @@ impl Context {
 
     /// Whether a lookup found a value, even if the value has an error.
     pub fn exists(&mut self, v: Value) -> bool {
-        !self.rt.bottom(v.0).is_some_and(|b| b.not_exists)
+        self.rt.exists(v.0)
     }
 
     /// Look up a CUE path such as `a.b.#c` or `items[1]."a.b"`.
@@ -67,6 +67,7 @@ enum Presence {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Step {
+    Invalid(Vec<String>),
     Field(String),
     Definition(String),
     Hidden(String, String),
@@ -77,6 +78,18 @@ enum Step {
 }
 
 impl Path {
+    pub(crate) fn invalid(errors: Vec<String>) -> Self {
+        Self(vec![(Step::Invalid(errors), Presence::Plain)])
+    }
+
+    /// Return all errors from evaluating a reference's indices.
+    pub fn error(&self) -> Option<Error> {
+        match self.0.as_slice() {
+            [(Step::Invalid(errors), _)] => Some(Error::messages(errors.iter().cloned())),
+            _ => None,
+        }
+    }
+
     /// Own the selectors, rejecting out-of-range indices and unnamed patterns.
     pub fn from_selectors<'a>(selectors: impl IntoIterator<Item = Selector<'a>>) -> Option<Self> {
         Self::default().append(selectors)
@@ -86,6 +99,16 @@ impl Path {
     pub fn append<'a>(&self, selectors: impl IntoIterator<Item = Selector<'a>>) -> Option<Self> {
         let mut path = self.clone();
         for s in selectors {
+            if let [(Step::Invalid(existing), _)] = path.0.as_mut_slice() {
+                if let Selector::Invalid(errors) = s {
+                    existing.extend_from_slice(errors);
+                }
+                continue;
+            }
+            if let Selector::Invalid(errors) = s {
+                path = Self::invalid(errors.to_vec());
+                continue;
+            }
             let plain = s.unconstrained();
             let step = match plain {
                 Selector::Field(name) => Step::Field(name.into()),
@@ -113,8 +136,10 @@ impl Path {
     #[must_use]
     pub fn optional(&self) -> Self {
         let mut path = self.clone();
-        for (_, presence) in &mut path.0 {
-            *presence = Presence::Optional;
+        for (step, presence) in &mut path.0 {
+            if !matches!(step, Step::Invalid(_)) {
+                *presence = Presence::Optional;
+            }
         }
         path
     }
@@ -130,6 +155,7 @@ impl Path {
             .iter()
             .map(|(step, presence)| {
                 let s = match step {
+                    Step::Invalid(errors) => Selector::Invalid(errors),
                     Step::Field(name) => Selector::Field(name),
                     Step::Definition(name) => Selector::Definition(name),
                     Step::Hidden(name, pkg) => Selector::Hidden(name, pkg),
@@ -185,11 +211,16 @@ fn parse(path: &str, scope: Option<&str>) -> Result<Path, Error> {
         }
     };
     let quoted = |s: &str| {
-        unquote(s)
+        if !s.trim_start_matches('#').starts_with('"') {
+            return Err(format!("invalid string index {s}"));
+        }
+        // basicLitSelector checks the quote kind, then uses Unquote's
+        // string result even on a decoding error (e.g. a lone surrogate).
+        let name = unquote(s)
             .ok()
             .and_then(|u| u.into_string().ok())
-            .map(Step::Field)
-            .ok_or_else(|| format!("invalid string index {s}"))
+            .unwrap_or_default();
+        Ok(Step::Field(name))
     };
     let literal = |id: ExprId| {
         let text = ast[id].span.text(path);
@@ -257,10 +288,5 @@ fn index(text: &str) -> Result<Step, String> {
         .to_int()
         .and_then(|n| n.to_i64())
         .ok_or_else(|| format!("integer {text} out of range"))?;
-    let last = Selector::MAX_INDEX;
-    u32::try_from(i)
-        .ok()
-        .filter(|&n| n <= last)
-        .map(Step::Index)
-        .ok_or_else(|| format!("int label out of range ({i} not >=0 and <= {last})"))
+    Selector::checked_index(i).map(Step::Index)
 }

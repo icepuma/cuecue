@@ -134,6 +134,30 @@ impl Parser<'_> {
         self.c_close(c, Some(NodeKey::new(NodeKind::ImportDecl, span)));
     }
 
+    pub(super) fn set_experiments(&mut self) -> bool {
+        match Experiments::new(&self.version, &self.exp_list) {
+            Ok(e) => {
+                self.exp = e;
+                self.exp.functions |= self.cfg_functions;
+                self.ast.experiments =
+                    version::FileExperiments::new(&self.version, &self.exp_list).ok();
+                self.ast.alias_v2 = e.alias_v2;
+            }
+            Err(e) => {
+                let v = self.version.clone();
+                self.diags.push(Diagnostic {
+                    file: self.file,
+                    span: Span::new(self.pos(), self.pos()),
+                    message: format!("parsing experiments for version {v:?}: {e}"),
+                });
+                self.origins.push(super::DiagnosticOrigin::Experiments(e));
+                return false;
+            }
+        }
+        self.scanner.set_functions(self.exp.functions);
+        true
+    }
+
     pub(super) fn parse_file(&mut self) {
         traced!(self, "File", self.parse_file_inner());
     }
@@ -142,9 +166,6 @@ impl Parser<'_> {
     fn parse_file_inner(&mut self) {
         if !self.diags.is_empty() {
             return; // likely not a CUE file at all
-        }
-        if self.tok.kind != T::Eof {
-            self.ast.file_start = self.pos();
         }
         // (attribute, leading) for every top-level attribute, for check_version_attrs.
         let mut top: Vec<(Attribute, bool)> = Vec::new();
@@ -209,26 +230,9 @@ impl Parser<'_> {
             .file_version
             .clone()
             .unwrap_or_else(|| self.cfg_version.clone());
-        match Experiments::new(&self.version, &self.exp_list) {
-            Ok(e) => {
-                self.exp = e;
-                self.exp.functions |= self.cfg_functions;
-                self.ast.experiments =
-                    version::FileExperiments::new(&self.version, &self.exp_list).ok();
-                self.ast.alias_v2 = e.alias_v2;
-            }
-            Err(e) => {
-                let v = self.version.clone();
-                self.diags.push(Diagnostic {
-                    file: self.file,
-                    span: Span::new(self.pos(), self.pos()),
-                    message: format!("parsing experiments for version {v:?}: {e}"),
-                });
-                self.origins.push(super::DiagnosticOrigin::Experiments(e));
-                return;
-            }
+        if !self.set_experiments() {
+            return;
         }
-        self.scanner.set_functions(self.exp.functions);
 
         #[allow(clippy::cast_possible_truncation)]
         let imp_start = self.ast.imports.len() as u32;

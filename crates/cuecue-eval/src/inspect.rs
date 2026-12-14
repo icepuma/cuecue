@@ -27,6 +27,8 @@ use crate::value::Value;
 /// A selector for a field or list element, as in Go's cue.Value.Allows.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Selector<'a> {
+    /// An invalid reference path, with errors in selector order.
+    Invalid(&'a [String]),
     /// A regular string label, including names that start with # or _.
     Field(&'a str),
     /// An optional regular field (`a?:`).
@@ -138,6 +140,9 @@ pub struct Disjunction {
     /// (`null | #B`).
     pub references: Vec<Option<Reference>>,
 }
+
+/// The package root with either its reference labels or the invalid index errors.
+pub type ReferencePath = (VertexId, Result<Vec<Label>, Vec<String>>);
 
 /// Where a reference points: a path in a package.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -399,7 +404,7 @@ impl Runtime {
         for (x, _) in elems {
             references.push(
                 self.expr_reference(x, c.env)
-                    .map(|r| self.describe_reference(r)),
+                    .and_then(|r| self.describe_reference(r)),
             );
             // Detached: a reference to an enclosing definition is not a structural cycle here.
             let t = self.eng.store.new_vertex(Label::index(0), None);
@@ -654,10 +659,12 @@ impl Runtime {
 
     /// If `v` is declared by exactly one reference (`x: #A`, `x: pkg.#B`), where it points.
     pub fn reference(&mut self, v: VertexId) -> Option<Reference> {
-        self.reference_path(v).map(|r| self.describe_reference(r))
+        self.reference_path(v)
+            .and_then(|r| self.describe_reference(r))
     }
 
-    fn describe_reference(&self, (root, labels): (VertexId, Vec<Label>)) -> Reference {
+    fn describe_reference(&self, (root, labels): ReferencePath) -> Option<Reference> {
+        let labels = labels.ok()?;
         let package = self
             .eng
             .pkgs
@@ -665,11 +672,11 @@ impl Runtime {
             .find(|p| p.root == Some(root))
             .map_or_else(String::new, |p| p.path.clone());
         let path = labels.into_iter().map(|l| self.label_selector(l)).collect();
-        Reference { package, path }
+        Some(Reference { package, path })
     }
 
     /// The actual root and typed labels of a single reference (Go's `ReferencePath`).
-    pub fn reference_path(&mut self, v: VertexId) -> Option<(VertexId, Vec<Label>)> {
+    pub fn reference_path(&mut self, v: VertexId) -> Option<ReferencePath> {
         if self.eng.store.v(v).evaluated_data() {
             return None;
         }
@@ -700,12 +707,13 @@ impl Runtime {
         &mut self,
         e: crate::ir::ExprId,
         env: crate::store::EnvId,
-    ) -> Option<(VertexId, Vec<Label>)> {
+    ) -> Option<ReferencePath> {
         // A name or import, possibly with selectors and indices (Go's `reference` follows
         // `IndexExpr` with the label of the evaluated index); not a selection from an
         // inline expression (`({a: 1} & {}).a`).
         let mut base = e;
         let mut sels = Vec::new();
+        let mut errors = Vec::new();
         loop {
             match self.eng.prog.ir(base).clone() {
                 Ir::Selector { x, label } => {
@@ -713,16 +721,26 @@ impl Runtime {
                     base = x;
                 }
                 Ir::Index { x, index } => {
-                    // Go's `valueToSel`: a string or integer index, else no reference.
                     let raw = self.eng.eval_expr(index, env);
-                    let pos = self.eng.prog.pos(index);
-                    sels.push(self.eng.index_label(index, &raw, env, pos).ok()?);
+                    match self.reference_index(raw) {
+                        Ok(label) => sels.push(label),
+                        Err(error) => errors.push(error),
+                    }
                     base = x;
                 }
                 _ => break,
             }
         }
         sels.reverse();
+        errors.reverse();
+        let finish = |root, path| {
+            let labels = if errors.is_empty() {
+                Ok(path)
+            } else {
+                Err(errors)
+            };
+            Some((root, labels))
+        };
         // A field reference starts at its lexical frame, even when its target
         // is shared with another value or lies inside an unresolved disjunction.
         let (frame, label) = match *self.eng.prog.ir(base) {
@@ -734,7 +752,7 @@ impl Runtime {
                     && !self.eng.pkgs.iter().any(|p| p.root == Some(frame))
                 {
                     let target = self.eng.resolve(e, env).ok()??;
-                    return Some((self.root_of(target), self.eng.path_of(target)));
+                    return finish(self.root_of(target), self.eng.path_of(target));
                 }
                 (frame, Some(label))
             }
@@ -749,13 +767,36 @@ impl Runtime {
             // The scope operand made by Expr. Host literals lower their
             // embedded vertices to ConjExpr::Value before inspection.
             Ir::Vertex(scope) => (scope, None),
-            Ir::Import(p) => return Some((self.eng.pkg_root(p), sels)),
+            Ir::Import(p) => return finish(self.eng.pkg_root(p), sels),
             _ => return None,
         };
         let mut path = self.eng.path_of(frame);
         path.extend(label);
         path.extend(sels);
-        Some((self.root_of(frame), path))
+        finish(self.root_of(frame), path)
+    }
+
+    // Go's valueToSel unwraps the index without choosing a default. Unlike
+    // evaluation, reference inspection also accepts integral decimal values.
+    fn reference_index(&mut self, raw: Value) -> Result<Label, String> {
+        let value = match raw {
+            Value::Vertex(v) => {
+                let w = self.resolved(v);
+                self.eng.store.v(w).scalar.clone()
+            }
+            other => Some(other),
+        };
+        match value {
+            Some(Value::Str(s)) => Ok(self.string_label(&s)),
+            Some(Value::Num(n)) => {
+                let i = n
+                    .value()
+                    .int64()
+                    .map_err(|msg| format!("invalid number: {msg}"))?;
+                Selector::checked_index(i).map(Label::index)
+            }
+            _ => Err("dynamic selector".into()),
+        }
     }
 
     /// The errors of `v`, definitions and hidden fields included (Go's `Value.Validate` with

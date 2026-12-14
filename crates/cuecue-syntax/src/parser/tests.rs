@@ -1,8 +1,40 @@
 //! Parser unit tests. ASTs are compared as compact S-expressions.
 
 use crate::ast::*;
-use crate::{FileId, ParseOptions, parse_file, parse_file_with};
+use crate::{FileId, ParseOptions, parse_expr, parse_file, parse_file_with};
 use std::fmt::Write;
+
+#[test]
+fn expression_uses_the_same_default_experiments_as_a_file() {
+    let src = "  a.b[0]\n";
+    let parsed = parse_expr(src, FileId(3));
+    assert!(parsed.is_ok(), "{:?}", parsed.diagnostics);
+    let ast = parsed.ast;
+    assert_eq!(ast.file_start(), 2);
+    assert_eq!(
+        ast.experiments(),
+        parse_file(src, FileId(3)).ast.experiments()
+    );
+    assert!(ast.alias_v2());
+    assert!(matches!(
+        ast[ast.file.decls],
+        [Decl::Embed(expr)] if ast[expr].span.text(src) == "a.b[0]"
+    ));
+}
+
+#[test]
+fn expression_rejects_trailing_tokens() {
+    for (src, message) in [
+        ("a,", "expected 'EOF', found ','"),
+        ("a: 1", "expected 'EOF', found ':'"),
+        ("a.b\nc", "expected 'EOF', found 'IDENT' c"),
+    ] {
+        let parsed = parse_expr(src, FileId(3));
+        assert_eq!(parsed.diagnostics.len(), 1, "{src}");
+        assert_eq!(parsed.diagnostics[0].file, FileId(3));
+        assert_eq!(parsed.diagnostics[0].message, message, "{src}");
+    }
+}
 
 #[test]
 fn diagnostic_origins_preserve_scanner_and_parser_positions() {

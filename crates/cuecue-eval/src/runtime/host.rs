@@ -136,6 +136,7 @@ impl Runtime {
 
     fn selector_label(&mut self, sel: Selector<'_>) -> Result<(Label, ArcType), String> {
         let label = match sel.unconstrained() {
+            Selector::Invalid(errors) => return Err(errors.join("\n")),
             Selector::Field(name) => self.string_label(name),
             Selector::AnyString => Label::ANY_STRING,
             Selector::AnyIndex => Label::ANY_INDEX,
@@ -161,15 +162,7 @@ impl Runtime {
                 }
                 Label::ident(&mut self.eng.int, name, pkg)
             }
-            Selector::Index(i) => {
-                const LAST: u32 = Selector::MAX_INDEX;
-                if i > LAST {
-                    return Err(format!(
-                        "int label out of range ({i} not >=0 and <= {LAST})"
-                    ));
-                }
-                Label::index(i)
-            }
+            Selector::Index(i) => Label::index(Selector::checked_index(i.into())?),
             _ => return Err("expected a field or index".into()),
         };
         Ok((label, sel.arc_type()))

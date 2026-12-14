@@ -135,3 +135,86 @@ fn selector_operand_links_to_its_lexical_scope() -> Result<(), Error> {
     assert!(ctx.reference_path(c).is_none());
     Ok(())
 }
+
+#[test]
+fn reference_through_an_embedded_import_uses_the_library_root() -> Result<(), Error> {
+    // Go TestReferencePathEmbeddedImport, issue 4436.
+    let mut fs = cuecue_load::MemFs::new();
+    fs.insert(
+        "cue.mod/module.cue",
+        r#"module: "example.com"
+language: version: "v0.17.0""#,
+    );
+    fs.insert(
+        "lib/lib.cue",
+        "package lib\n#Inner: X: int\n#Outer: Inner: #Inner",
+    );
+    fs.insert(
+        "leaf/leaf.cue",
+        r#"package leaf
+import "example.com/lib"
+#MyLeaf: { lib.#Outer, Extra: string }
+"#,
+    );
+    let mut ctx = Context::new();
+    let leaf = ctx.load(&fs, "", &["./leaf".into()])?[0];
+    let inner = ctx.lookup(leaf, "#MyLeaf.Inner").expect("embedded field");
+    let (library, path) = ctx.reference_path(inner).expect("reference to #Inner");
+    assert_ne!(library, leaf);
+    assert_eq!(path.selectors(), [Selector::Definition("#Inner")]);
+    let target = ctx
+        .lookup_path(library, &path.selectors())
+        .expect("library definition");
+    assert_eq!(ctx.dereference(inner), Some(target));
+    Ok(())
+}
+
+#[test]
+fn invalid_reference_indices_keep_the_root_and_all_errors() -> Result<(), Error> {
+    let mut ctx = Context::new();
+    for (index, message) in [
+        ("1.5", "invalid number: 1.5: has fractional part"),
+        ("i", "invalid number: 1.50: has fractional part"),
+        ("-1", "int label out of range (-1 not >=0 and <= 268435454)"),
+        (
+            "268435455",
+            "int label out of range (268435455 not >=0 and <= 268435454)",
+        ),
+        ("1e30", "invalid number: 1E+30: greater than max int64"),
+        ("-1e30", "invalid number: -1E+30: less than min int64"),
+        ("*1 | 2", "dynamic selector"),
+        ("true", "dynamic selector"),
+        ("int", "dynamic selector"),
+    ] {
+        let root = ctx.compile_str("in.cue", &format!("i: 1.50, l: [1,2], x: l[{index}]"))?;
+        let x = ctx.lookup(root, "x").expect("x");
+        let (base, path) = ctx.reference_path(x).expect(index);
+        assert_eq!(base, root);
+        assert_eq!(path.to_string(), "_|_");
+        assert_eq!(path.error().expect("invalid index").to_string(), message);
+        assert!(ctx.lookup_path(base, &path.selectors()).is_none());
+    }
+    let root = ctx.compile_str("in.cue", "l: [1,2], x: l[1.0], y: l[1.5][0.5]")?;
+    let x = ctx.lookup(root, "x").expect("x");
+    assert_eq!(
+        ctx.reference_path(x).expect("integer").1.to_string(),
+        "l[1]"
+    );
+    let y = ctx.lookup(root, "y").expect("y");
+    let (_, path) = ctx.reference_path(y).expect("y reference");
+    let err = path.error().expect("invalid path");
+    assert_eq!(
+        err.summary(),
+        "invalid number: 1.5: has fractional part (and 1 more errors)"
+    );
+    assert_eq!(err.diagnostics.len(), 2);
+    assert_eq!(
+        err.diagnostics[0].msg,
+        "invalid number: 1.5: has fractional part"
+    );
+    assert_eq!(
+        err.diagnostics[1].msg,
+        "invalid number: 0.5: has fractional part"
+    );
+    Ok(())
+}

@@ -181,6 +181,32 @@ impl Decimal {
         flip(o)
     }
 
+    /// Convert an integral decimal to a signed integer, as in apd's `Decimal.Int64`.
+    pub fn int64(&self) -> Result<i64, String> {
+        if !self.is_finite() {
+            return Err(format!("{self} is not finite"));
+        }
+        let (int, frac) = self.modf();
+        if !frac.is_zero() {
+            return Err(format!("{self}: has fractional part"));
+        }
+        if int.is_zero() {
+            return Ok(0);
+        }
+        if int.num_digits() + i64::from(int.exponent) <= 19 {
+            let mag = int.coeff * pow10(i64::from(int.exponent)).as_ref();
+            if let Some(i) = crate::Int::from_sign_mag(int.negative, mag).to_i64() {
+                return Ok(i);
+            }
+        }
+        let why = if self.negative {
+            "less than min"
+        } else {
+            "greater than max"
+        };
+        Err(format!("{self}: {why} int64"))
+    }
+
     /// Splits into integral and fractional parts, both with the sign of `self` (apd's `Modf`).
     pub(crate) fn modf(&self) -> (Self, Self) {
         let neg = self.negative;
@@ -345,5 +371,33 @@ pub(crate) fn pow10(n: i64) -> Cow<'static, UBig> {
     match table.get(n) {
         Some(p) => Cow::Borrowed(p),
         None => Cow::Owned(UBig::from(10u8).pow(n)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Decimal;
+
+    #[test]
+    fn int64_accepts_exact_integral_values_only() {
+        for (text, want) in [
+            ("-0.00", 0),
+            ("1.00", 1),
+            ("12E+3", 12_000),
+            ("9223372036854775807.0", i64::MAX),
+            ("-9223372036854775808", i64::MIN),
+        ] {
+            assert_eq!(text.parse::<Decimal>().expect(text).int64(), Ok(want));
+        }
+        for (text, why) in [
+            ("-1.25", "has fractional part"),
+            ("9223372036854775808", "greater than max int64"),
+            ("-9223372036854775809", "less than min int64"),
+        ] {
+            assert_eq!(
+                text.parse::<Decimal>().expect(text).int64(),
+                Err(format!("{text}: {why}"))
+            );
+        }
     }
 }
