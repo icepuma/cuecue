@@ -264,6 +264,10 @@ impl<'a> Ty<'a> {
                 ..typed(self.at(t))
             },
             Expr::Call { fun, args, .. } => {
+                let ty = self.at(fun);
+                if ty.bound().is_some() {
+                    return Some(vec![typed(ty)]);
+                }
                 if let Some(name) = self.file.unsafe_member(fun) {
                     let ty = self.unsafe_result(name, args, seen)?;
                     return Some(vec![typed(ty)]);
@@ -346,7 +350,6 @@ impl<'a> Ty<'a> {
                     Some("len" | "cap" | "copy") => typed(self.at(basic("int")?)),
                     Some(_) => return None,
                     _ => {
-                        let ty = self.at(fun);
                         if ty.named().is_none_or(|(p, n)| p.type_spec(n).is_none())
                             && !matches!(ty.x,Expr::Ident(n) if self.e.target.basic(&n.name).is_some())
                             && !matches!(

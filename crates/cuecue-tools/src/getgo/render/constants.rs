@@ -833,7 +833,13 @@ impl<'a> Writer<'a> {
         let mut next = 0u64;
         let mut count = 0;
         for e in elts {
-            if let Expr::KeyValue { key, .. } = e {
+            // go/types.indexedElts keeps the running index after a
+            // failed key check. Only a valid key resets the index.
+            if let Expr::KeyValue { key, .. } = e
+                && !self
+                    .invalid
+                    .is_some_and(|set| set.contains(&std::ptr::from_ref(e)))
+            {
                 next = self.array_bound(scope, key, iota, seen, true)?;
             }
             next = next.checked_add(1)?;
@@ -1115,6 +1121,7 @@ impl super::Extractor<'_> {
         }
         let mut writer = Writer::empty_for(self, pkg);
         writer.params = site.parameters();
+        writer.invalid = site.invalid;
         let Some((v, typ)) = writer.check_constant(iota, inherited, file, x)? else {
             return Ok(None);
         };

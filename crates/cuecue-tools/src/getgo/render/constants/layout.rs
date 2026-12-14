@@ -546,9 +546,14 @@ impl<'a> Measure<'_, 'a> {
             }
             Expr::CompositeLit { elts, .. } => elts.iter().map(mode).fold(Value, Mode::max),
             Expr::Call { fun, args, .. } => {
-                // Checking a nested len or cap already visits its operand.
+                let invalid = self
+                    .writer
+                    .invalid
+                    .is_some_and(|set| set.contains(&std::ptr::from_ref(o.expr)));
+                // Go restores hasCallOrRecv after checking len and cap.
+                // Only a valid nonconstant result sets it in the caller.
                 if matches!(s.pkg.builtin(fun), Some("len" | "cap")) {
-                    return self.call_mode(o);
+                    return if invalid { Value } else { self.call_mode(o) };
                 }
                 let arg = args
                     .iter()
@@ -557,6 +562,9 @@ impl<'a> Measure<'_, 'a> {
                     .unwrap_or(Constant);
                 if arg == CallOrReceive {
                     return arg;
+                }
+                if invalid {
+                    return Value;
                 }
                 if let Some(name) = s.file.unsafe_builtin(fun) {
                     return match name {
@@ -578,6 +586,10 @@ impl<'a> Measure<'_, 'a> {
                     && pkg.decl(name).is_some()
                 {
                     return arg;
+                }
+                if matches!(fun.unparen(), Expr::Ident(n) if o.bounds.contains_key(n.name.as_str()))
+                {
+                    return Value.max(arg);
                 }
                 match self.shape(&o.typ(fun)).map(|t| t.kind) {
                     None | Some(Kind::Function(_)) => CallOrReceive,

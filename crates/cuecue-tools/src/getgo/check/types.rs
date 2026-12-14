@@ -21,6 +21,7 @@ pub(super) struct Checks {
     pub(super) invalid_const: super::BTreeSet<*const Expr>,
     pub(super) invalid: super::BTreeSet<*const Expr>,
     pub(super) applications: Applications,
+    aliases: super::BTreeSet<*const Expr>,
     // A reference may be evaluated again while resolving a cycle.
     // Report argument errors after its missing callee on each visit.
     pub(super) argument_errors: super::BTreeMap<*const Expr, Vec<String>>,
@@ -206,30 +207,79 @@ impl<'a> Checker<'a, '_> {
     }
 
     fn spec(&mut self, spec: &'a Spec) {
-        self.bounds = Rc::default();
-        match spec {
-            Spec::Type {
-                type_params,
-                typ,
-                assign,
-                ..
-            } => {
-                self.parameters(type_params.as_ref());
-                if let Expr::Ident(n) = typ.unparen()
-                    && self.bounds.contains_key(n.name.as_str())
-                {
-                    let msg = if *assign == token::NO_POS {
-                        "cannot use a type parameter as RHS in type declaration"
-                    } else {
-                        "cannot use type parameter declared in alias declaration as RHS"
-                    };
-                    self.error(n.pos(), msg);
-                } else {
-                    self.typ(typ);
-                }
-            }
-            Spec::Value { .. } | Spec::Import { .. } => {}
+        let Spec::Type {
+            type_params,
+            typ,
+            assign,
+            ..
+        } = spec
+        else {
+            return;
+        };
+        let alias = *assign != token::NO_POS && type_params.is_some();
+        if alias && !self.checks.aliases.insert(std::ptr::from_ref(typ)) {
+            return;
         }
+        self.bounds = Rc::default();
+        self.parameters(type_params.as_ref());
+        let before = self.errors.len();
+        if self.parameter(typ) {
+            let msg = if alias {
+                "cannot use type parameter declared in alias declaration as RHS"
+            } else {
+                "cannot use a type parameter as RHS in type declaration"
+            };
+            self.error(typ.pos(), msg);
+        } else {
+            self.typ(typ);
+        }
+        // A composite still denotes a type if an element is invalid.
+        // An unresolved name or instantiation invalidates the alias itself.
+        if alias
+            && self.errors.len() != before
+            && matches!(
+                typ.unparen(),
+                Expr::Ident(_)
+                    | Expr::Selector { .. }
+                    | Expr::Index { .. }
+                    | Expr::IndexList { .. }
+            )
+        {
+            self.checks.invalid.insert(std::ptr::from_ref(typ));
+        }
+    }
+
+    // Check forward references in the declaration's file and parameter scope.
+    fn invalid_alias(&mut self, file: &'a File, spec: &'a Spec) -> bool {
+        let Spec::Type {
+            type_params: Some(_),
+            typ,
+            assign,
+            ..
+        } = spec
+        else {
+            return false;
+        };
+        if *assign == token::NO_POS {
+            return false;
+        }
+        let key = std::ptr::from_ref(typ);
+        if !self.checks.aliases.contains(&key) {
+            let mut checker = Checker {
+                file,
+                dots: file.dot_imports(self.e),
+                bounds: Rc::default(),
+                iota: None,
+                in_argument: false,
+                inherited: None,
+                checks: self.checks,
+                errors: self.errors,
+                delayed: self.delayed,
+                ..*self
+            };
+            stacker::maybe_grow(256 * 1024, 4 * 1024 * 1024, || checker.spec(spec));
+        }
+        self.checks.invalid.contains(&key)
     }
 
     fn declaration(
@@ -522,14 +572,20 @@ impl<'a> Checker<'a, '_> {
                 return;
             }
         };
-        if let Some((file, Spec::Type { type_params, .. })) = pkg.type_spec(&n.name) {
+        if let Some((file, spec @ Spec::Type { type_params, .. })) = pkg.type_spec(&n.name) {
             if !std::ptr::eq(pkg, self.pkg) && !exported(&n.name) {
                 self.error(
                     n.pos(),
                     format!("name {} not exported by package {}", n.name, pkg.name),
                 );
             } else {
-                self.arity(t, type_params.as_ref().map(|p| (pkg, file, p)));
+                let expr = if std::ptr::eq(pkg, self.pkg) && self.invalid_alias(file, spec) {
+                    self.checks.invalid.insert(std::ptr::from_ref(t));
+                    base
+                } else {
+                    t
+                };
+                self.arity(expr, type_params.as_ref().map(|p| (pkg, file, p)));
             }
             return;
         }

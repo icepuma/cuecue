@@ -69,6 +69,8 @@ impl<'ctx> Context<'ctx> {
                 };
                 if let Some(n) = explicit {
                     index = n;
+                } else {
+                    literal.invalid.insert(std::ptr::from_ref(entry));
                 }
                 (value.as_ref(), explicit.is_some())
             } else if let Some(n) = limit

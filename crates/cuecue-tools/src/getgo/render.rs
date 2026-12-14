@@ -77,6 +77,7 @@ pub(super) struct Writer<'a> {
     render_error: Option<String>,
     inherited: Option<token::Position>,
     require_constant: bool,
+    invalid: Option<&'a BTreeSet<*const Expr>>,
 }
 
 fn basic(x: &Expr) -> Option<&str> {
@@ -304,6 +305,7 @@ impl<'a> Writer<'a> {
             render_error: None,
             inherited: None,
             require_constant: true,
+            invalid: None,
         }
     }
 

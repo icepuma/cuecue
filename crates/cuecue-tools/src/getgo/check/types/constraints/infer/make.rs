@@ -68,7 +68,7 @@ impl Context<'_> {
                 size.pos(),
                 format!(
                     "index {} must be integer constant",
-                    self.file.expression(size)
+                    self.file.operand_text(size)
                 ),
             );
         }

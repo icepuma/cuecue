@@ -42,7 +42,7 @@ pub(in crate::getgo) struct Ty<'a> {
     pub(in crate::getgo) pkg: &'a Package,
     pub(in crate::getgo) file: &'a File,
     pub(in crate::getgo) x: &'a Expr,
-    invalid: Option<&'a BTreeSet<*const Expr>>,
+    pub(in crate::getgo) invalid: Option<&'a BTreeSet<*const Expr>>,
     bounds: Rc<Bounds<'a>>,
     args: Rc<BTreeMap<&'a str, Ty<'a>>>,
 }
@@ -158,6 +158,7 @@ impl<'a> Checker<'a, '_> {
 struct Inputs<'a, 'b> {
     root: &'a Expr,
     operands: Operands<'a>,
+    invalid: BTreeSet<*const Expr>,
     unused: &'b mut BTreeSet<*const Expr>,
 }
 
@@ -166,13 +167,16 @@ impl Inputs<'_, '_> {
         let Some(tasks) = self.operands.remove(&std::ptr::from_ref(x)) else {
             return !c.has_invalid_operand(x);
         };
-        // An operand error does not invalidate the type of the enclosing expression.
-        let mut invalid = c.invalid.clone();
-        let before = c.errors.len();
+        let mut valid = true;
         for task in tasks {
-            task.run(c.e, c.pkg, &mut invalid, self.unused, c.errors);
+            // indexedElts checks the value of the key even when an
+            // element inside a nested literal failed assignment.
+            let elements = matches!(task.check, Check::Literal(..));
+            let before = c.errors.len();
+            task.run(c.e, c.pkg, &mut self.invalid, self.unused, c.errors);
+            valid &= elements || before == c.errors.len();
         }
-        before == c.errors.len()
+        valid
     }
 }
 
@@ -952,6 +956,7 @@ impl Pending<'_> {
                 let mut state = Inputs {
                     root,
                     operands,
+                    invalid: c.invalid.clone(),
                     unused: unused_args,
                 };
                 match root {
@@ -960,11 +965,12 @@ impl Pending<'_> {
                     }
                     Expr::Slice { .. } => {
                         if !c.subscript(root, Some(&mut state)) {
-                            invalid.insert(std::ptr::from_ref(root));
+                            state.invalid.insert(std::ptr::from_ref(root));
                         }
                     }
                     _ => unreachable!(),
                 }
+                *invalid = state.invalid;
             }
             Check::Assignment(name, target, x) => c.assignment(name, target, x),
             Check::Call(t) => {
@@ -1040,6 +1046,12 @@ impl<'a> Context<'a> {
         let mut found = false;
         crate::go::ast::inspect_exprs(x, &mut |v| {
             found |= self.invalid.contains(&std::ptr::from_ref(v));
+            // A literal keeps its declared type even if one of its
+            // elements is invalid. The element checks still matter to len.
+            if let Expr::CompositeLit { typ, .. } = v {
+                found |= typ.as_ref().is_some_and(|t| self.has_invalid_operand(t));
+                return false;
+            }
             // The result type of a subscript survives errors in its indices.
             // A bad base already invalidated the subscript itself.
             !found

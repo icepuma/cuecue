@@ -472,6 +472,9 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       have variable size. Check nested unsafe calls for constant results.
       Preserve the first compatible channel in `make` diagnostics.
       All 144 direct Go comparisons matched.
+- [x] Check conversions across the type sets of Go parameters and resolve
+      generic aliases in their declaration scope. Preserve literal types
+      after invalid elements and keys. All 920 direct comparisons matched.
 - [ ] Complete Go type checking and constant evaluation in `get go`, including
       builtin calls and diagnostics for invalid expressions.
 - [x] Compare 57 import commands with Go CUE. Check mode selection,
