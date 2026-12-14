@@ -199,6 +199,9 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       identity, declarations, references, operands with shared offsets and
       the expression that supplies a merged scalar. Test imported fields,
       comprehensions and synthetic builtin ranges against Go v0.18.0.
+- [x] Apply `CompileOptions` to loaded instances with `Context::build_with_options`.
+      Resolve free names in the supplied scope and keep cache entries separate
+      across scopes, import paths and builtin inference settings.
 - [x] Add `Context::build_instance` for loaded, standalone and builtin
       package roots. Keep imported snapshots across reloads. A child field
       has no instance. Use the root from `reference_path` for its import.

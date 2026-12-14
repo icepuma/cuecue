@@ -71,7 +71,7 @@ impl Value {
     }
 }
 
-/// Options for compiling an in-memory CUE file.
+/// Options for compiling CUE sources or loaded instances.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct CompileOptions<'a> {
     /// Resolve free names in this value and its ancestors, from this context.
@@ -169,6 +169,9 @@ struct ImportKey {
     module: Option<String>,
     dir: String,
     fingerprint: u64,
+    scope: Option<Value>,
+    infer_builtins: bool,
+    import_path: String,
 }
 
 /// Holds everything one evaluation needs. Values are handles into it.
@@ -435,7 +438,30 @@ impl Context {
 
     /// Like [`Context::build`], placing data documents as `opts` says.
     pub fn build_with(&mut self, inst: &Instance, opts: &DataOptions) -> Result<Value, Error> {
-        let id = self.compile_instance(Arc::new(inst.clone()), None, None)?;
+        self.build_configured(inst, opts, CompileOptions::default())
+    }
+
+    /// Build a loaded instance with the same scope, builtin inference and
+    /// import path options as [`Context::compile_str_with`]. The options also
+    /// apply to imported instances. The scope supplies only unresolved names.
+    ///
+    /// # Errors
+    /// Returns diagnostics if a file or one of its imports cannot be compiled.
+    pub fn build_with_options(
+        &mut self,
+        inst: &Instance,
+        options: CompileOptions<'_>,
+    ) -> Result<Value, Error> {
+        self.build_configured(inst, &DataOptions::default(), options)
+    }
+
+    fn build_configured(
+        &mut self,
+        inst: &Instance,
+        opts: &DataOptions,
+        options: CompileOptions<'_>,
+    ) -> Result<Value, Error> {
+        let id = self.compile_instance(Arc::new(inst.clone()), None, None, options)?;
         let root = self.id.value(self.rt.root(id));
         if inst.data.is_empty() {
             return Ok(root);
@@ -1730,7 +1756,12 @@ impl Context {
     /// files do not declare may refer to the fields of `scope`. Data files of `inst` are
     /// not used.
     pub fn build_in(&mut self, inst: &Instance, scope: Value) -> Result<Value, Error> {
-        let id = self.compile_instance(Arc::new(inst.clone()), None, Some(scope))?;
+        let id = self.compile_instance(
+            Arc::new(inst.clone()),
+            None,
+            Some(scope),
+            CompileOptions::default(),
+        )?;
         Ok(self.id.value(self.rt.root(id)))
     }
 
@@ -1741,7 +1772,12 @@ impl Context {
         self.id.value(self.rt.merge(&ids))
     }
 
-    fn compile_import(&mut self, dep: &Arc<Instance>, path: &str) -> Result<PkgId, Error> {
+    fn compile_import(
+        &mut self,
+        dep: &Arc<Instance>,
+        path: &str,
+        options: CompileOptions<'_>,
+    ) -> Result<PkgId, Error> {
         let key = ImportKey {
             package: dep.key(),
             module: dep
@@ -1750,13 +1786,16 @@ impl Context {
                 .map(|m| m.resolved_module.as_ref().unwrap_or(&m.path).clone()),
             dir: self.dir.clone(),
             fingerprint: dep.fingerprint(),
+            scope: options.scope,
+            infer_builtins: options.infer_builtins,
+            import_path: options.import_path.to_owned(),
         };
         if let Some(&id) = self.pkgs.get(&key) {
             return Ok(id);
         }
         // The loader rejects cycles. Only publish an import after all its files
         // and dependencies have compiled successfully.
-        let id = self.compile_instance(Arc::clone(dep), Some(&key.package), None)?;
+        let id = self.compile_instance(Arc::clone(dep), Some(&key.package), None, options)?;
         self.import_paths
             .entry(key.package.clone())
             .or_insert_with(|| path.to_owned());
@@ -1764,30 +1803,21 @@ impl Context {
         Ok(id)
     }
 
-    fn compile_instance(
-        &mut self,
-        inst: Arc<Instance>,
-        key: Option<&str>,
-        outer: Option<Value>,
-    ) -> Result<PkgId, Error> {
-        let key = if let Some(k) = key {
-            k.to_owned()
-        } else {
-            self.anon += 1;
-            format!("main:{}", self.anon)
-        };
+    fn check_instance_files(&self, inst: &Instance) -> Result<(), Error> {
         let mut diags = Vec::new();
-        for f in &inst.files {
+        for f in inst
+            .files
+            .iter()
+            .filter(|f| !f.parsed.diagnostics.is_empty())
+        {
+            let map = SourceMap::new(&f.src);
+            let name = self.display(&f.path);
             for d in &f.parsed.diagnostics {
+                let pos = map.line_col(d.span.start);
                 diags.push(Diagnostic {
                     path: String::new(),
                     msg: d.message.clone(),
-                    positions: vec![format!(
-                        "{}:{}:{}",
-                        self.display(&f.path),
-                        SourceMap::new(&f.src).line_col(d.span.start).line,
-                        SourceMap::new(&f.src).line_col(d.span.start).col
-                    )],
+                    positions: vec![format!("{name}:{}:{}", pos.line, pos.col)],
                     incomplete: false,
                     primary: true,
                 });
@@ -1796,6 +1826,26 @@ impl Context {
         if !diags.is_empty() {
             return Err(Error { diagnostics: diags });
         }
+        Ok(())
+    }
+
+    fn compile_instance(
+        &mut self,
+        mut inst: Arc<Instance>,
+        key: Option<&str>,
+        outer: Option<Value>,
+        options: CompileOptions<'_>,
+    ) -> Result<PkgId, Error> {
+        if !options.import_path.is_empty() {
+            Arc::make_mut(&mut inst).set_import_path(options.import_path);
+        }
+        let key = if let Some(k) = key {
+            k.to_owned()
+        } else {
+            self.anon += 1;
+            format!("main:{}", self.anon)
+        };
+        self.check_instance_files(&inst)?;
         let mut map: HashMap<String, PkgId> = HashMap::new();
         for f in &inst.files {
             for imp in &f.imports {
@@ -1805,7 +1855,7 @@ impl Context {
                 let pid = if let Some(p) = self.rt.builtin_package(imp) {
                     p
                 } else if let Some(dep) = inst.import(imp) {
-                    self.compile_import(dep, imp)?
+                    self.compile_import(dep, imp, options)?
                 } else if !imp.contains('.') {
                     // An undefined builtin package, which compiling reports.
                     continue;
@@ -1855,6 +1905,10 @@ impl Context {
         let id = self.rt.new_package(&key);
         if let Some(o) = outer {
             self.rt.set_package_scope(id, o.vertex(self.id));
+        } else if options.scope.is_some() || options.infer_builtins {
+            let scopes = self.scope_chain(options.scope);
+            self.rt
+                .set_package_context(id, &scopes, options.infer_builtins);
         }
         let errs =
             self.rt

@@ -429,15 +429,10 @@ impl Instance {
     pub fn from_parsed(path: String, src: String, parsed: ParseResult, import_path: &str) -> Self {
         let file = File::from_parsed(path.clone(), src, None, parsed);
         let mut inst = Self {
-            import_path: import_path.into(),
             dir: path,
-            id: import_path.into(),
+            package: file.package.clone().unwrap_or_else(|| "_".into()),
+            files: vec![file],
             ..Self::empty()
-        };
-        inst.package = if import_path.is_empty() {
-            file.package.clone().unwrap_or_else(|| "_".into())
-        } else {
-            cuecue_syntax::scope::import_qualifier(import_path)
         };
         if import_path.is_empty() {
             inst.id = if inst.package == "_" {
@@ -445,10 +440,27 @@ impl Instance {
             } else {
                 format!(":{}", inst.package)
             };
+            inst.compute_fingerprint();
+        } else {
+            inst.set_import_path(import_path);
         }
-        inst.files.push(file);
-        inst.compute_fingerprint();
         inst
+    }
+
+    /// Apply a build-time import path. A package resolved by the module
+    /// loader retains its canonical identity for hidden fields.
+    pub fn set_import_path(&mut self, path: &str) {
+        if path.is_empty() {
+            return;
+        }
+        if self.module.is_none() || self.import_path.is_empty() {
+            path.clone_into(&mut self.id);
+        } else if self.id.is_empty() {
+            self.id.clone_from(&self.import_path);
+        }
+        path.clone_into(&mut self.import_path);
+        self.package = cuecue_syntax::scope::import_qualifier(path);
+        self.compute_fingerprint();
     }
 
     /// A hash of everything the instance's value depends on: file paths and contents, the
