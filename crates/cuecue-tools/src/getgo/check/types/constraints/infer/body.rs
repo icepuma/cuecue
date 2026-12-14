@@ -9,7 +9,7 @@ use super::{Actual, BTreeSet, Context, Expr, FuncType, Mode, Token, assign, bina
 use crate::getgo::check::{
     components, package_names,
     types::{
-        Checker, Checks, Local,
+        Checker, Checks, Initializer, Local,
         constraints::{Check, Pending},
         is_type, labels,
     },
@@ -136,7 +136,7 @@ impl<'a> Body<'a> {
         };
         c.file.check_arity(spec, None, c.errors);
         let top = self.delayed.len();
-        let mut tuple = None;
+        let mut tuple = false;
         if let [v] = values.as_slice()
             && names.len() > 1
         {
@@ -150,7 +150,7 @@ impl<'a> Body<'a> {
                     if typ.is_some() {
                         c.init(v, typ.as_ref(), Token::Var, names.len());
                     }
-                    tuple = Some(vals);
+                    tuple = true;
                 } else {
                     c.assignment_mismatch(names.len(), values, vals.len());
                 }
@@ -173,8 +173,9 @@ impl<'a> Body<'a> {
                 start,
                 Local {
                     id,
-                    typ: typ.as_ref().or_else(|| tuple.as_ref().map(|vs| vs[i].ty.x)),
-                    init: values.get(i).filter(|_| names.len() == values.len()),
+                    typ: typ.as_ref(),
+                    init: Initializer::new(values, i, tuple)
+                        .filter(|_| tuple || names.len() == values.len()),
                     used: false,
                     type_spec: None,
                     constant: None,

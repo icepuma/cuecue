@@ -156,10 +156,27 @@ pub(super) fn check(
     checks
 }
 
+// Keep the original expression and result slot. A result type can refer
+// to the callee's package or to its instantiated type parameters.
+#[derive(Clone, Copy)]
+pub(in crate::getgo) struct Initializer<'a> {
+    pub(in crate::getgo) expr: &'a Expr,
+    pub(in crate::getgo) result_index: Option<usize>,
+}
+
+impl<'a> Initializer<'a> {
+    fn new(values: &'a [Expr], i: usize, tuple: bool) -> Option<Self> {
+        Some(Self {
+            expr: values.get(if tuple { 0 } else { i })?,
+            result_index: tuple.then_some(i),
+        })
+    }
+}
+
 pub(super) struct Local<'a> {
     pub(super) id: &'a super::Ident,
     pub(super) typ: Option<&'a Expr>,
-    init: Option<&'a Expr>,
+    init: Option<Initializer<'a>>,
     used: bool,
     pub(super) type_spec: Option<&'a Spec>,
     constant: Option<crate::getgo::render::LocalConstant<'a>>,

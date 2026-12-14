@@ -16,7 +16,7 @@ use std::rc::Rc;
 pub(in crate::getgo) struct Binding<'a> {
     pub(in crate::getgo) type_spec: Option<&'a Spec>,
     pub(in crate::getgo) typ: Option<&'a Expr>,
-    pub(in crate::getgo) init: Option<&'a Expr>,
+    pub(in crate::getgo) init: Option<super::Initializer<'a>>,
     pub(in crate::getgo) constant: Option<crate::getgo::render::LocalConstant<'a>>,
 }
 pub(in crate::getgo) type Bindings<'a> = Rc<BTreeMap<*const Expr, Binding<'a>>>;

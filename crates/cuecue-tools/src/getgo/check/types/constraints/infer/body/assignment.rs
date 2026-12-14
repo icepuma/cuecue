@@ -1,5 +1,5 @@
 //! Local assignments and short declarations (go/types/assignments.go).
-use super::{Actual, BTreeSet, Body, Context, Expr, Local, Mode, Token, assign};
+use super::{Actual, BTreeSet, Body, Context, Expr, Initializer, Local, Mode, Token, assign};
 
 impl<'a> Body<'a> {
     pub(super) fn writable(c: &mut Context<'_>, dest: &Actual<'_>) -> bool {
@@ -207,12 +207,8 @@ impl<'a> Body<'a> {
         for (i, id) in new {
             self.locals.push(Local {
                 id,
-                typ: tuple
-                    .as_ref()
-                    .filter(|t| t.len() > 1)
-                    .and_then(|t| t.get(i))
-                    .map(|v| v.ty.x),
-                init: rhs.get(i),
+                typ: None,
+                init: Initializer::new(rhs, i, tuple.as_ref().is_some_and(|t| t.len() > 1)),
                 used: false,
                 type_spec: None,
                 constant: None,

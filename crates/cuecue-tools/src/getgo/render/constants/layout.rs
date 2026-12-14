@@ -229,6 +229,29 @@ impl<'a> Measure<'_, 'a> {
         })
     }
 
+    fn initializer(&mut self, o: &Operand<'a>, result_index: Option<usize>) -> Option<Shape<'a>> {
+        let Some(i) = result_index else {
+            return self.shape(o);
+        };
+        match o.expr.unparen() {
+            Expr::Call { .. } => {
+                let values = self.tuple(o)?;
+                self.shape(values.get(i)?)
+            }
+            // The optional second result of a map lookup, assertion or receive is a bool.
+            Expr::Index { .. }
+            | Expr::TypeAssert { .. }
+            | Expr::Unary {
+                op: Token::Arrow, ..
+            } => match i {
+                0 => self.shape(o),
+                1 => self.scalar("bool"),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     fn operand(&mut self, o: &Operand<'a>) -> Option<Shape<'a>> {
         let s = o.scope;
         let base = crate::getgo::check::application(o.expr.unparen())
@@ -246,12 +269,11 @@ impl<'a> Measure<'_, 'a> {
             });
         }
         if let Some(local) = self.writer.binding(o.expr) {
-            let input = if let Some(t) = local.typ {
-                o.typ(t)
-            } else {
-                o.at(local.init?)
-            };
-            return self.shape(&input);
+            if let Some(t) = local.typ {
+                return self.shape(&o.typ(t));
+            }
+            let init = local.init?;
+            return self.initializer(&o.at(init.expr), init.result_index);
         }
         let word = self.writer.e.target.word();
         let kind = match o.expr {
@@ -802,7 +824,9 @@ impl<'a> Measure<'_, 'a> {
             params = o.type_bindings(type_params.as_ref(), self.seen)?;
             (file, typ, true)
         } else if let Some(v) = pkg.value_decl(name) {
-            result_index = v.result_index;
+            if v.typ.is_none() {
+                result_index = v.result_index;
+            }
             inferred_variable = v.token == Token::Var && v.typ.is_none();
             (v.file, v.typ.or(v.initializer)?, v.typ.is_some())
         } else {
@@ -845,12 +869,7 @@ impl<'a> Measure<'_, 'a> {
             bounds: Rc::default(),
             params: Rc::new(params),
         };
-        let shape = if let Some(index) = result_index {
-            self.tuple(&operand)
-                .and_then(|values| self.shape(values.get(index)?))
-        } else {
-            self.shape(&operand)
-        };
+        let shape = self.initializer(&operand, result_index);
         self.seen.remove(&key);
         let mut shape = shape?;
         if inferred_variable {
