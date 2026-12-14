@@ -60,3 +60,23 @@ fn opened_or_satisfied_requirements_permit_the_field() -> Result<(), Error> {
     }
     Ok(())
 }
+
+#[test]
+fn recursive_optional_schema_keeps_its_cycle_across_inline_lists() -> Result<(), Error> {
+    let mut ctx = Context::new();
+    ctx.set_limits(cuecue::Limits {
+        max_depth: 64,
+        max_steps: 10_000,
+        max_vertices: 1_000,
+    });
+    let root = ctx.compile_str(
+        "schema.cue",
+        "#S: matchN(1, [{n?: #S & (int | {})}])\ns: #S & {n: n: _}",
+    )?;
+    let err = ctx.export_json(root).expect_err("incomplete leaf");
+    assert_eq!(ctx.stop_reason(), None);
+    assert_eq!(err.diagnostics.len(), 1, "{err}");
+    assert_eq!(err.diagnostics[0].path, "s.n.n");
+    assert_eq!(err.diagnostics[0].msg, "incomplete value _");
+    Ok(())
+}

@@ -88,8 +88,10 @@ pub(crate) struct NodeCtx {
     pub(super) waiting_disjunctions: Vec<(NodeCtx, Pos, ReadMode)>,
     /// The selector and reference history of a resolver evaluating its operand.
     pub(super) resolver: Option<(ExprId, crate::store::RefId)>,
-    /// References inherited by anonymous conjunctions in this expression.
+    /// Anonymous conjunctions inherit the reference chain. Inline lists
+    /// also inherit its cycle state (Go ListLit.evaluate).
     pub(super) expr_refs: crate::store::RefId,
+    pub(super) expr_cycle: CycleType,
     /// Struct scopes that admit declarations beside legacy embeddings.
     pub(super) legacy: BTreeMap<u32, super::fields::LegacyScope>,
     /// Vertices already unified in, with the closedness context of the first time. A vertex
@@ -184,6 +186,7 @@ impl NodeCtx {
             inherited_waits: 0,
             resolver: None,
             expr_refs: crate::store::RefId(0),
+            expr_cycle: CycleType::No,
             seen: Vec::new(),
             aliases: Vec::new(),
             legacy: BTreeMap::new(),
@@ -1563,6 +1566,7 @@ impl Engine {
         let first_wait = ctx.operand_waits.len();
         let first_read = self.blocked_reads.len();
         let prior = std::mem::replace(&mut ctx.expr_refs, close.refs);
+        let prior_cycle = std::mem::replace(&mut ctx.expr_cycle, close.cycle);
         // The overlay inherits finished tasks. Re-evaluating the expression
         // can create a second comprehension with different bindings.
         let node = self.store.v(ctx.v);
@@ -1589,6 +1593,7 @@ impl Engine {
             })
         };
         ctx.expr_refs = prior;
+        ctx.expr_cycle = prior_cycle;
         self.cycle_refs = outer;
         if ctx.alternatives_evaluated && self.store.v(ctx.v).err.is_some() {
             return;

@@ -510,7 +510,16 @@ impl Engine {
         }
 
         let t = self.temp_vertex(ConjExpr::Expr(e), env);
-        if refs.0 != 0 {
+        // ListLit.evaluate carries the active cycle into every element.
+        // In particular a recursive optional schema that has already gone
+        // around once must not become optional again in a fresh list.
+        if matches!(self.prog.ir(e), Ir::List { .. })
+            && let Some(ctx) = self.parked.last()
+        {
+            let close = &mut self.store.vm(t).conjuncts[0].close;
+            close.refs = ctx.resolver.map_or(ctx.expr_refs, |r| r.1);
+            close.cycle = ctx.expr_cycle;
+        } else if refs.0 != 0 {
             let close = &mut self.store.vm(t).conjuncts[0].close;
             close.refs = refs;
             if self.cycle_refs.is_some() {
