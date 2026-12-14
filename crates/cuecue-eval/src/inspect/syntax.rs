@@ -2142,14 +2142,15 @@ impl Syn<'_> {
                 Expr::Kind(k)
             };
         }
-        let implied = cs.iter().fold(Kind::BOTTOM, |acc, c| match c {
-            Constraint::Bound { op, value } => match (*op, value) {
-                ("=~" | "!~", _) | (_, Literal::String(_)) => acc | Kind::STRING,
-                ("!=" | "==", _) => acc,
-                _ => acc | Kind::NUMBER,
-            },
-            Constraint::Validator { .. } => acc,
-        });
+        // getValidators intersects the kinds implied by all surviving checks.
+        // For example, !=1 implies number, while !=null admits every non-null kind.
+        let implied = rt
+            .eng
+            .store
+            .v(rt.eng.store.deref(v))
+            .constraints()
+            .iter()
+            .fold(Kind::TOP, |kind, (c, _)| kind & rt.eng.constraint_kind(c));
         let int = k == Kind::INT;
         if !self.raw
             && let Some(t) = builtin_range(&cs, int, k == Kind::NUMBER)
@@ -2157,42 +2158,23 @@ impl Syn<'_> {
             return Expr::Type(t);
         }
         let mut out = Vec::new();
-        // Go's `boundSimplifier`: an int with a lower and an upper bound is `int` or `uint`
-        // and the bounds (`>=0` folded into `uint`).
-        let num = |c: &Constraint, ops: [&str; 2]| match c {
-            Constraint::Bound {
-                op,
-                value: Literal::Num(n),
-            } if ops.contains(op) => Some(n.clone()),
-            _ => None,
-        };
-        let min = cs.iter().position(|c| num(c, [">", ">="]).is_some());
-        let max = cs.iter().position(|c| num(c, ["<", "<="]).is_some());
-        let mut skip = None;
-        if !self.raw
-            && int
-            && let (Some(lo), Some(_)) = (min, max)
-        {
-            let n = cs.get(lo).and_then(|c| num(c, [">", ">="]));
-            let zero = parse_literal("0").ok();
-            let sign = match (n, zero) {
-                (Some(n), Some(z)) => n.compare(&z),
-                _ => std::cmp::Ordering::Equal,
-            };
-            out.push(Expr::Type(if sign.is_lt() { "int" } else { "uint" }));
-            if sign.is_eq() && matches!(cs.get(lo), Some(Constraint::Bound { op: ">=", .. })) {
-                skip = Some(lo);
-            }
-        } else if implied != Kind::BOTTOM && implied != k {
-            out.push(Expr::Kind(k));
-        }
+        let mut min = None;
+        let mut max = None;
         let mut vals = rt.validators(v).into_iter();
-        for (i, c) in cs.into_iter().enumerate() {
-            if skip == Some(i) {
-                continue;
-            }
+        for c in cs {
             out.push(match c {
-                Constraint::Bound { op, value } => Expr::Bound(op, Box::new(lit_expr(value))),
+                Constraint::Bound { op, value } => {
+                    if !self.raw
+                        && let Literal::Num(n) = &value
+                    {
+                        match op {
+                            ">" | ">=" => min = Some((out.len(), op, n.value().sign())),
+                            "<" | "<=" => max = Some(out.len()),
+                            _ => {}
+                        }
+                    }
+                    Expr::Bound(op, Box::new(lit_expr(value)))
+                }
                 Constraint::Validator { name, .. } => {
                     let args = vals.next().map_or_else(Vec::new, |(_, a)| a);
                     let args = args
@@ -2206,6 +2188,25 @@ impl Syn<'_> {
                     Expr::Call(Box::new(Expr::Builtin(name)), args)
                 }
             });
+        }
+        // A complete numeric range precedes the remaining conjuncts. Go's
+        // boundSimplifier folds the integer type into the range itself.
+        let emit_kind = (implied & k) != implied;
+        if let (Some((lo, op, sign)), Some(hi)) = (min, max) {
+            let lower = out.remove(lo);
+            let upper = out.remove(hi - usize::from(lo < hi));
+            if emit_kind && !int {
+                out.insert(0, Expr::Kind(k));
+            }
+            out.insert(0, upper);
+            if !(int && op == ">=" && sign == 0) {
+                out.insert(0, lower);
+            }
+            if int {
+                out.insert(0, Expr::Type(if sign < 0 { "int" } else { "uint" }));
+            }
+        } else if emit_kind {
+            out.insert(0, Expr::Kind(k));
         }
         if out.len() == 1 {
             return out.pop().unwrap_or(Expr::Top);

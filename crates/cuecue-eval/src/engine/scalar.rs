@@ -577,7 +577,8 @@ impl Engine {
                     })
             }
             (Value::Bound(o1, v1, ..), Value::Bound(o2, v2, ..)) => {
-                o1 == o2 && scalar_eq(v1, v2) && v1.scalar_kind() == v2.scalar_kind()
+                // SimplifyBounds uses CUE equality, including across numeric kinds.
+                o1 == o2 && scalar_eq(v1, v2)
             }
             _ => false,
         }

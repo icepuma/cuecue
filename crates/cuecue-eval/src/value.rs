@@ -156,7 +156,7 @@ pub(crate) fn bound_kind(op: BoundOp, v: &Value) -> Kind {
     }
 }
 
-/// Equality of concrete scalars (numbers compare by value and kind).
+/// Equality of concrete scalars (numbers compare by value across kinds).
 pub(crate) fn scalar_eq(a: &Value, b: &Value) -> bool {
     match (a, b) {
         (Value::Null, Value::Null) => true,

@@ -341,3 +341,25 @@ fn pattern_bounds_preserve_operand_kinds_and_error_sources() -> io::Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn evaluated_bounds_preserve_types_and_simplify_numeric_ranges() -> io::Result<()> {
+    for source in [
+        "v: <=2 & >=2",
+        "v: <=2 & int & >0",
+        "v: <2.0 & float & >=1",
+        "v: >=0 & int & <10 & !=3",
+        "v: >='a' & <='a'",
+        "v: =~'x' & bytes",
+        "v: !=null & string",
+        "v: !=1 & int",
+        "v: !=1.0 & float",
+        "v: !=1 & !=1.0",
+        "v: !=1.0 & !=1",
+    ] {
+        for cmd in ["eval", "def", "export"] {
+            compare(source, &[cmd, "-"])?;
+        }
+    }
+    Ok(())
+}
