@@ -5,43 +5,7 @@ use std::fmt::Write as _;
 
 use cuecue_encoding::ini;
 
-use crate::output::Format;
 use crate::{Fail, Result};
-
-/// The `flavor=` tag among `tags`, checked as `cue` checks it.
-fn flavor<'t>(tags: impl Iterator<Item = &'t str>) -> Result<Option<&'static str>> {
-    let mut found: Option<&'static str> = None;
-    for t in tags {
-        let Some(v) = t.strip_prefix("flavor=") else {
-            continue;
-        };
-        let Some(&f) = ini::FLAVORS.iter().find(|&&f| f == v) else {
-            return Err(Fail::new(format!(
-                "invalid value \"{v}\" for tag \"flavor\"; must be one of: {}",
-                ini::FLAVORS.join(", ")
-            )));
-        };
-        if let Some(prev) = found
-            && prev != f
-        {
-            return Err(Fail::new(format!(
-                "conflicting values for tag \"flavor\": \"{prev}\" and \"{f}\""
-            )));
-        }
-        found = Some(f);
-    }
-    Ok(found)
-}
-
-/// The output format of `--out` or an `-o` qualifier, if it is one of these.
-pub(crate) fn output_format(s: &str) -> Result<Option<Format>> {
-    let mut tags = s.split('+');
-    match tags.next() {
-        Some("xml" | "koala") => Err(Fail::new("unsupported encoding \"xml\"")),
-        Some("ini") => Ok(Some(Format::Ini(flavor(tags)?.unwrap_or_default()))),
-        _ => Ok(None),
-    }
-}
 
 /// `--out ini`: the value written in the flavor, or the error `cue` reports, with the
 /// position `pos` gives for the offending path.
@@ -63,7 +27,7 @@ pub(crate) fn encode_ini(
 
 /// `cue import binary [--ext e]... <files or dirs>`: each file becomes a bytes literal in
 /// `<name>.cue` next to it (`-o -`: on stdout).
-pub(crate) fn import_binary(a: &crate::EvalArgs, args: &[String]) -> Result<()> {
+pub(crate) fn import_binary(a: &crate::ImportArgs, args: &[String]) -> Result<()> {
     let exts: Vec<&str> = a.ext.iter().map(|e| e.trim_start_matches('.')).collect();
     let mut files = Vec::new();
     for arg in args {
@@ -96,7 +60,7 @@ pub(crate) fn import_binary(a: &crate::EvalArgs, args: &[String]) -> Result<()> 
             None => {
                 let stem = f.rsplit_once('.').map_or(f.as_str(), |(s, _)| s);
                 let out = format!("{stem}.cue");
-                if !crate::EvalArgs::on(a.force) && std::path::Path::new(&out).exists() {
+                if !crate::on(a.force) && std::path::Path::new(&out).exists() {
                     eprintln!("Skipping file \"{out}\": already exists.\nUse -f to override.");
                     continue;
                 }
@@ -167,12 +131,12 @@ fn module() -> Option<(std::path::PathBuf, String)> {
 
 /// `cue import proto [-I path]... <files>`: CUE files generated from `.proto` files, next to
 /// them inside the module, else under `cue.mod/gen`.
-pub(crate) fn import_proto(a: &crate::EvalArgs, args: &[String]) -> Result<()> {
+pub(crate) fn import_proto(a: &crate::ImportArgs, args: &[String]) -> Result<()> {
     use cuecue_encoding::proto;
     let cwd = crate::input::getwd().map_err(|e| Fail::new(e.to_string()))?;
     let (root, module) = module().unwrap_or_else(|| (cwd.clone(), String::new()));
     let root_s = root.to_string_lossy().into_owned();
-    let mut paths = a.proto_path.clone();
+    let mut paths = a.input.proto_path.clone();
     if !module.is_empty() {
         paths.insert(0, root_s.clone());
     }
@@ -180,8 +144,12 @@ pub(crate) fn import_proto(a: &crate::EvalArgs, args: &[String]) -> Result<()> {
         root: root_s.clone(),
         module,
         paths,
-        pkg_name: a.package.clone().unwrap_or_default(),
-        enum_mode: a.proto_enum.clone().unwrap_or_else(|| "int".to_owned()),
+        pkg_name: a.input.package.clone().unwrap_or_default(),
+        enum_mode: a
+            .input
+            .proto_enum
+            .clone()
+            .unwrap_or_else(|| "int".to_owned()),
     };
     let mut read = |p: &str| std::fs::read_to_string(p).ok();
     let mut x = proto::Extractor::new(cfg, &mut read);
@@ -205,7 +173,7 @@ pub(crate) fn import_proto(a: &crate::EvalArgs, args: &[String]) -> Result<()> {
         }
         let path = std::path::Path::new(&target);
         let in_gen = path.starts_with(&gen_dir);
-        let force = crate::EvalArgs::on(a.force) && !(crate::EvalArgs::on(a.recursive) && in_gen);
+        let force = crate::on(a.force) && !(crate::on(a.recursive) && in_gen);
         if path.exists() && !force {
             let rel = path.strip_prefix(&root).unwrap_or(path).to_string_lossy();
             let hint = if rel.starts_with("cue.mod") {

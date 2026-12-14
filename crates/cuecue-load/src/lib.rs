@@ -41,6 +41,7 @@
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::panic))]
 
 mod args;
+pub use args::OutputFile;
 mod attr;
 pub use attr::{AttrField, ParsedAttr, parse_attr};
 mod cache;

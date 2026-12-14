@@ -4,44 +4,46 @@ use std::fmt::Write as _;
 
 use crate::input::{self, Env, LoadOpts};
 use crate::output::{Format, Sink};
-use crate::{EvalArgs, Fail, Result};
+use crate::{EvalArgs, Fail, InjectionArgs, InputArgs, RenderArgs, Result, on};
 
-/// Flags the embedding API cannot honour yet.
-fn reject_unsupported(a: &EvalArgs) -> Result<()> {
-    // `-n/--name` only exists for `import`.
-    if a.name.is_some() {
-        let long = std::env::args().any(|x| x == "--name" || x.starts_with("--name="));
-        return Err(Fail::new(if long {
-            "unknown flag: --name".to_owned()
-        } else {
-            "unknown shorthand flag: 'n' in -n".to_owned()
-        }));
-    }
+fn validate_placement(a: &InputArgs) -> Result<()> {
     cuecue::ArgOptions::validate_placement(
-        !a.path.is_empty() || EvalArgs::on(a.list) || EvalArgs::on(a.files),
-        EvalArgs::on(a.with_context),
+        !a.path.is_empty() || on(a.list),
+        on(a.with_context),
         !a.schema.is_empty(),
     )?;
     Ok(())
 }
 
-fn opts<'a>(a: &'a EvalArgs, mode: &'static str) -> LoadOpts<'a> {
+fn opts<'a>(a: &'a RenderArgs, mode: &'static str) -> LoadOpts<'a> {
+    let mut opts = input_opts(&a.input, &a.injection, mode);
+    opts.build.exprs.clone_from(&a.expression);
+    if on(a.force) {
+        opts.build.package = None;
+    }
+    opts
+}
+
+fn input_opts<'a>(
+    a: &'a InputArgs,
+    injection: &'a InjectionArgs,
+    mode: &'static str,
+) -> LoadOpts<'a> {
     let mut data = cuecue::DataOptions::default();
     data.path.clone_from(&a.path);
-    data.with_context = EvalArgs::on(a.with_context);
-    data.list = EvalArgs::on(a.list);
+    data.with_context = on(a.with_context);
+    data.list = on(a.list);
     let mut build = cuecue::ArgOptions::default();
     build.data = data;
     build.schema.clone_from(&a.schema);
-    build.exprs.clone_from(&a.expression);
     build.split = a.merge == Some(false);
-    build.package = a.package.clone().filter(|_| !EvalArgs::on(a.force));
+    build.package.clone_from(&a.package);
     build.schema_package.clone_from(&a.package);
     LoadOpts {
         build,
         file_mode: Some(mode),
-        tags: &a.inject,
-        tag_vars: EvalArgs::on(a.inject_vars),
+        tags: &injection.inject,
+        tag_vars: on(injection.inject_vars),
         proto: (&a.proto_path, a.package.as_deref()),
         tools: false,
         language_version: a.language_version.as_deref(),
@@ -49,29 +51,30 @@ fn opts<'a>(a: &'a EvalArgs, mode: &'static str) -> LoadOpts<'a> {
     }
 }
 
-pub(crate) fn export(a: &EvalArgs) -> Result<()> {
-    export_as(a, false)
-}
-
-/// `export`, or `eval` with a data `--out` (`per_value`): Go's runEval encodes each value on
-/// its own, reports one that fails and goes on with the others.
-fn export_as(a: &EvalArgs, per_value: bool) -> Result<()> {
-    reject_unsupported(a)?;
-    let mode = if per_value { "eval" } else { "export" };
-    // Go's encoder interprets the value as a schema for these outputs, as `def` does.
-    if let Some(target) = schema_target(a) {
-        return def_generate(a, &target, mode);
-    }
-    let mut sink = Sink::new(
+fn output(a: &RenderArgs, mode: &str, escape: bool) -> Result<Sink> {
+    validate_placement(&a.input)?;
+    Sink::new(
         a.out.as_deref(),
         a.outfile.as_deref(),
-        EvalArgs::on(a.force),
-        EvalArgs::on(a.escape),
-    )?;
-    sink.check_form("export")?;
-    sink.package.clone_from(&a.package);
+        on(a.force),
+        escape,
+        mode,
+    )
+}
+
+pub(crate) fn export(a: &RenderArgs, escape: bool) -> Result<()> {
+    export_as(a, "export", output(a, "export", escape)?)
+}
+
+/// Encode data values. Only eval continues after an individual value fails.
+fn export_as(a: &RenderArgs, mode: &'static str, mut sink: Sink) -> Result<()> {
+    if sink.interpretation.is_some() {
+        return def_generate(a, &sink, mode);
+    }
+    let per_value = mode == "eval";
+    sink.package.clone_from(&a.input.package);
     let env = Env::new()?;
-    let mut l = input::load(&env, &a.args, &opts(a, mode))?;
+    let mut l = input::load(&env, &a.input.args, &opts(a, mode))?;
     let mut docs = Vec::new();
     let mut kept = Vec::new();
     let mut failed = false;
@@ -170,16 +173,13 @@ fn finish(sink: &Sink, hard: Option<Fail>, text: &(impl AsRef<[u8]> + ?Sized)) -
     Err(e)
 }
 
-pub(crate) fn vet(a: &EvalArgs) -> Result<()> {
-    reject_unsupported(a)?;
-    if !a.expression.is_empty() {
-        return Err(Fail::new("unknown shorthand flag: 'e' in -e"));
-    }
+pub(crate) fn vet(a: &InputArgs, injection: &InjectionArgs, concrete: Option<bool>) -> Result<()> {
+    validate_placement(a)?;
     let env = Env::new()?;
     // Data files that are not placed (`-l`, `--list`) are Go's orphaned files, which
     // `vetFiles` checks against the schema one document at a time, always concretely.
-    let unplaced = a.path.is_empty() && !EvalArgs::on(a.list);
-    let mut o = opts(a, "input");
+    let unplaced = a.path.is_empty() && !on(a.list);
+    let mut o = input_opts(a, injection, "input");
     o.build.split |= unplaced;
     o.build.require_schema = unplaced;
     let mut l = input::load(&env, &a.args, &o)?;
@@ -195,7 +195,7 @@ pub(crate) fn vet(a: &EvalArgs) -> Result<()> {
     let mut msgs = Vec::new();
     let mut shown = false;
     for (_, v) in l.values.clone() {
-        let res = match (orphans, a.concrete) {
+        let res = match (orphans, concrete) {
             (true, _) => l.ctx.validate(v, true),
             (false, Some(c)) => l.ctx.validate(v, c),
             // Without `-c`, an instance that is only incomplete is reported once for all.
@@ -227,39 +227,24 @@ pub(crate) fn vet(a: &EvalArgs) -> Result<()> {
     }
 }
 
-/// The `--out` of `eval`/`def`, which write CUE: `cue` with its options (`cue+compact`).
-fn cue_out(a: &EvalArgs) -> &str {
-    a.out
-        .as_deref()
-        .filter(|o| o.starts_with("cue"))
-        .unwrap_or("cue")
-}
-
-pub(crate) fn eval(a: &EvalArgs, ignore: bool) -> Result<()> {
-    reject_unsupported(a)?;
-    if a.out.as_deref().is_some_and(|o| !o.starts_with("cue")) {
-        // `eval --out json|yaml|...` writes data like `export`, value by value.
-        return export_as(a, true);
+pub(crate) fn eval(flags: &EvalArgs, ignore: bool) -> Result<()> {
+    let a = &flags.render;
+    let sink = output(a, "eval", false)?;
+    if sink.format != Format::Cue || sink.interpretation.is_some() {
+        return export_as(a, "eval", sink);
     }
-    let sink = Sink::new(
-        Some(cue_out(a)),
-        a.outfile.as_deref(),
-        EvalArgs::on(a.force),
-        false,
-    )?;
-    sink.check_form("eval")?;
-    let all = EvalArgs::on(a.all);
+    let all = on(flags.all);
     let mut popts = cuecue::PrintOptions::default();
-    popts.hidden = all || EvalArgs::on(a.show_hidden);
-    popts.optional = all || EvalArgs::on(a.show_optional);
-    popts.attributes = EvalArgs::on(a.show_attributes);
-    popts.definitions = !EvalArgs::on(a.concrete);
+    popts.hidden = all || on(flags.show_hidden);
+    popts.optional = all || on(flags.show_optional);
+    popts.attributes = on(flags.show_attributes);
+    popts.definitions = !on(flags.concrete);
     popts.errors = ignore;
-    popts.concrete = EvalArgs::on(a.concrete);
+    popts.concrete = on(flags.concrete);
     popts.compact = sink.compact;
-    popts.simplify = EvalArgs::on(a.simplify);
+    popts.simplify = on(flags.simplify);
     let env = Env::new()?;
-    let mut l = input::load(&env, &a.args, &opts(a, "eval"))?;
+    let mut l = input::load(&env, &a.input.args, &opts(a, "eval"))?;
     let n = a.expression.len();
     let mut out = String::new();
     // Like Go's runEval, an invalid value is reported (under a `// expr` header when there
@@ -293,7 +278,8 @@ pub(crate) fn eval(a: &EvalArgs, ignore: bool) -> Result<()> {
         // The encoder gives the file `-p`'s package clause.
         let mut file = l.ctx.print_linked(v, &popts);
         file.place(&place_labels(&l.places[i], &l.place_idents[i]));
-        l.ctx.add_file_head(&mut file, None, a.package.as_deref());
+        l.ctx
+            .add_file_head(&mut file, None, a.input.package.as_deref());
         out.push_str(&file.format(&popts));
     }
     if failed {
@@ -305,17 +291,11 @@ pub(crate) fn eval(a: &EvalArgs, ignore: bool) -> Result<()> {
     sink.write(&out)
 }
 
-pub(crate) fn def(a: &EvalArgs) -> Result<()> {
-    reject_unsupported(a)?;
-    if let Some(target) = schema_target(a) {
-        return def_generate(a, &target, "def");
+pub(crate) fn def(a: &RenderArgs, inline_imports: bool) -> Result<()> {
+    let sink = output(a, "def", false)?;
+    if sink.format != Format::Cue || sink.interpretation.is_some() {
+        return export_as(a, "def", sink);
     }
-    let sink = Sink::new(
-        Some(cue_out(a)),
-        a.outfile.as_deref(),
-        EvalArgs::on(a.force),
-        false,
-    )?;
     let mut popts = cuecue::PrintOptions::default();
     popts.hidden = true;
     popts.optional = true;
@@ -323,24 +303,23 @@ pub(crate) fn def(a: &EvalArgs) -> Result<()> {
     popts.docs = true;
     popts.schema = true;
     popts.indent = "\t".into();
-    popts.inline_imports = EvalArgs::on(a.inline_imports);
+    popts.inline_imports = inline_imports;
     popts.compact = sink.compact;
     popts.simplify = true;
-    sink.check_form("def")?;
     if sink.form == Some("graph") {
         // A graph resolves references and drops definitions.
         popts.schema = false;
         popts.definitions = false;
     }
     let env = Env::new()?;
-    let mut l = input::load(&env, &a.args, &opts(a, "def"))?;
+    let mut l = input::load(&env, &a.input.args, &opts(a, "def"))?;
     // The output targets the language version of the first instance that has one (its
     // module's, else --language-version), as Go's `TargetLanguageVersion`.
     popts.language_version = l
         .instances
         .iter()
         .find_map(|i| i.language_version.clone().filter(|v| !v.is_empty()))
-        .or_else(|| a.language_version.clone());
+        .or_else(|| a.input.language_version.clone());
     let mut texts = Vec::new();
     for (i, (_, v)) in l.values.clone().into_iter().enumerate() {
         l.ctx.validate(v, false)?;
@@ -353,7 +332,7 @@ pub(crate) fn def(a: &EvalArgs) -> Result<()> {
         let labels = place_labels(&l.places[i], &l.place_idents[i]);
         let head = |ctx: &cuecue::Context, out: &mut cuecue::DefOutput| {
             out.place(&labels);
-            ctx.add_file_head(out, inst, a.package.as_deref());
+            ctx.add_file_head(out, inst, a.input.package.as_deref());
         };
         let text = if popts.schema {
             // The output targets the selected language version, else the instance's (its
@@ -421,64 +400,13 @@ pub(crate) fn def_text(
     Ok(cuecue_format::print(&mut f.tree, f.root, &fo))
 }
 
-/// `def --out jsonschema|openapi[+json|yaml|cue]` or `-o openapi[+…]:file`: the schema kind,
-/// its encoding and the output file.
-struct SchemaTarget {
-    openapi: bool,
-    enc: String,
-    /// The `allSchemas` tag: every top-level definition in `components.schemas` (`OpenAPI`
-    /// under `CUE_EXPERIMENT=openapiv2`).
-    all_schemas: bool,
-    outfile: Option<String>,
-}
-
-fn schema_target(a: &EvalArgs) -> Option<SchemaTarget> {
-    // The qualifiers in any order: `openapi+yaml`, `yaml+openapi+allSchemas`.
-    let parse = |q: &str| {
-        let mut openapi = None;
-        let mut enc = "json".to_owned();
-        let mut all_schemas = false;
-        for p in q.split('+') {
-            match p {
-                "jsonschema" => openapi = Some(false),
-                "openapi" => openapi = Some(true),
-                "allSchemas" => all_schemas = true,
-                _ => p.clone_into(&mut enc),
-            }
-        }
-        let openapi = openapi?;
-        Some((openapi, enc, all_schemas))
-    };
-    if let Some((openapi, enc, all_schemas)) = a.out.as_deref().and_then(parse) {
-        return Some(SchemaTarget {
-            openapi,
-            enc,
-            all_schemas,
-            outfile: a.outfile.clone(),
-        });
-    }
-    let (q, file) = a.outfile.as_deref()?.split_once(':')?;
-    let (openapi, enc, all_schemas) = parse(q)?;
-    Some(SchemaTarget {
-        openapi,
-        enc,
-        all_schemas,
-        outfile: Some(file.to_owned()),
-    })
-}
-
 /// Generates a JSON Schema or `OpenAPI` document from the instance and writes it in the
 /// target encoding.
-fn def_generate(a: &EvalArgs, t: &SchemaTarget, mode: &'static str) -> Result<()> {
+fn def_generate(a: &RenderArgs, sink: &Sink, mode: &'static str) -> Result<()> {
     use cuecue_schema::{cue::CueValue, generate, openapi};
-    let sink = Sink::new(
-        Some(&t.enc),
-        t.outfile.as_deref(),
-        EvalArgs::on(a.force),
-        false,
-    )?;
+    let is_openapi = sink.interpretation == Some(cuecue_load::Interpretation::OpenApi);
     let env = Env::new()?;
-    let loaded = input::load(&env, &a.args, &opts(a, mode))?;
+    let loaded = input::load(&env, &a.input.args, &opts(a, mode))?;
     let (Some(&(_, v)), Some(&root)) = (loaded.values.first(), loaded.roots.first()) else {
         return Ok(());
     };
@@ -488,13 +416,13 @@ fn def_generate(a: &EvalArgs, t: &SchemaTarget, mode: &'static str) -> Result<()
     let ctx = std::cell::RefCell::new(lctx);
     // References of a `-e` value resolve in its instance.
     let cv = CueValue::new(&ctx, root, v);
-    let text = if t.openapi && cuecue_schema::experiment("openapiv2") {
+    let text = if is_openapi && cuecue_schema::experiment("openapiv2") {
         let cfg = openapi::v2::GenerateConfig {
-            all_schemas: t.all_schemas,
+            all_schemas: sink.all_schemas,
             ..openapi::v2::GenerateConfig::default()
         };
         openapi::v2::generate(&cv, cfg).map_err(Fail::new)?
-    } else if t.openapi {
+    } else if is_openapi {
         openapi::generate(&cv, &openapi::GenConfig::default())
             .map_err(|e| Fail::from(e.into_error(&ctx, v)))?
     } else {

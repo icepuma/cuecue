@@ -82,6 +82,30 @@ impl From<cuecue_load::LoadError> for Fail {
     }
 }
 
+/// Import selects packages before filtering their non-CUE files by mode.
+/// An empty argument list names the current directory just as it does for eval.
+pub(crate) fn import_inputs(
+    env: &Env,
+    args: &[String],
+) -> Result<(Vec<cuecue::Instance>, Vec<String>)> {
+    let (dirs, files): (Vec<_>, Vec<_>) = args
+        .iter()
+        .cloned()
+        .partition(|arg| arg.ends_with("...") || std::path::Path::new(arg).is_dir());
+    if dirs.is_empty() && !args.is_empty() {
+        return Ok((Vec::new(), files));
+    }
+    let mut cfg = LoadConfig::new(env.cwd.clone());
+    cfg.data_files = true;
+    let fs = OsFs::new(&env.root);
+    let dirs = Loader::with_config(&fs, cfg)
+        .load_each(&dirs)?
+        .into_iter()
+        .map(|(inst, error)| error.map_or(Ok(inst), Err))
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    Ok((dirs, files))
+}
+
 /// Load the data files and handle CUE sources separately.
 pub(crate) fn classify(env: &Env, args: &[String], cue: CueFiles) -> Result<Vec<DataFile>> {
     let mut inp = Vec::new();

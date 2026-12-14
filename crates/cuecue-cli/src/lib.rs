@@ -114,11 +114,30 @@ enum Cmd {
     /// evaluate and print a configuration
     Eval(EvalArgs),
     /// output data in a standard format
-    Export(EvalArgs),
+    Export {
+        #[command(flatten)]
+        args: RenderArgs,
+        #[arg(long, num_args = 0..=1, require_equals = true, default_missing_value = "true")]
+        escape: Option<bool>,
+    },
     /// validate data
-    Vet(EvalArgs),
+    Vet {
+        #[command(flatten)]
+        args: InputArgs,
+        #[command(flatten)]
+        injection: InjectionArgs,
+        #[arg(short = 'c', long, num_args = 0..=1, require_equals = true, default_missing_value = "true")]
+        concrete: Option<bool>,
+    },
     /// print consolidated definitions
-    Def(EvalArgs),
+    Def {
+        #[command(flatten)]
+        args: RenderArgs,
+        #[arg(short = 'A', long = "show-attributes", num_args = 0..=1, require_equals = true, default_missing_value = "true")]
+        show_attributes: Option<bool>,
+        #[arg(long = "inline-imports", num_args = 0..=1, require_equals = true, default_missing_value = "true")]
+        inline_imports: Option<bool>,
+    },
     /// experimental commands
     #[command(hide = true)]
     Exp {
@@ -141,7 +160,7 @@ enum Cmd {
     /// formats CUE configuration files
     Fmt(cmd_fmt::FmtArgs),
     /// convert other formats to CUE files
-    Import(EvalArgs),
+    Import(ImportArgs),
     /// download packages or modules for non-CUE languages
     Get {
         #[command(subcommand)]
@@ -164,39 +183,11 @@ enum Cmd {
     },
 }
 
-/// The flags shared by `eval`, `export`, `vet`, `def` and `import` (unused ones are rejected
-/// per command, as `cue` does by not defining them).
-#[derive(Args, Debug, Default, Clone)]
-pub(crate) struct EvalArgs {
+#[derive(Args, Debug)]
+pub(crate) struct InputArgs {
     pub args: Vec<String>,
-    #[arg(short = 'e', long = "expression")]
-    pub expression: Vec<String>,
-    #[arg(long)]
-    pub out: Option<String>,
-    #[arg(short = 'o', long = "outfile")]
-    pub outfile: Option<String>,
-    #[arg(short = 'f', long, num_args = 0..=1, require_equals = true, default_missing_value = "true")]
-    pub force: Option<bool>,
-    #[arg(long, num_args = 0..=1, require_equals = true, default_missing_value = "true")]
-    pub escape: Option<bool>,
     #[arg(long, num_args = 0..=1, require_equals = true, default_missing_value = "true")]
     pub list: Option<bool>,
-    #[arg(short = 'c', long, num_args = 0..=1, require_equals = true, default_missing_value = "true")]
-    pub concrete: Option<bool>,
-    #[arg(short = 'a', long, num_args = 0..=1, require_equals = true, default_missing_value = "true")]
-    pub all: Option<bool>,
-    #[arg(short = 'H', long = "show-hidden", num_args = 0..=1, require_equals = true, default_missing_value = "true")]
-    pub show_hidden: Option<bool>,
-    #[arg(short = 'O', long = "show-optional", num_args = 0..=1, require_equals = true, default_missing_value = "true")]
-    pub show_optional: Option<bool>,
-    #[arg(short = 'A', long = "show-attributes", num_args = 0..=1, require_equals = true, default_missing_value = "true")]
-    pub show_attributes: Option<bool>,
-    #[arg(short = 's', long, num_args = 0..=1, require_equals = true, default_missing_value = "true")]
-    pub simplify: Option<bool>,
-    #[arg(short = 't', long = "inject")]
-    pub inject: Vec<String>,
-    #[arg(short = 'T', long = "inject-vars", num_args = 0..=1, require_equals = true, default_missing_value = "true")]
-    pub inject_vars: Option<bool>,
     #[arg(short = 'p', long)]
     pub package: Option<String>,
     #[arg(short = 'l', long)]
@@ -209,8 +200,62 @@ pub(crate) struct EvalArgs {
     pub merge: Option<bool>,
     #[arg(long = "language-version")]
     pub language_version: Option<String>,
-    #[arg(long = "inline-imports", num_args = 0..=1, require_equals = true, default_missing_value = "true")]
-    pub inline_imports: Option<bool>,
+    #[arg(long = "proto_path", short = 'I')]
+    pub proto_path: Vec<String>,
+    #[arg(long = "proto_enum")]
+    pub proto_enum: Option<String>,
+}
+
+#[derive(Args, Debug)]
+pub(crate) struct InjectionArgs {
+    #[arg(short = 't', long = "inject")]
+    pub inject: Vec<String>,
+    #[arg(short = 'T', long = "inject-vars", num_args = 0..=1, require_equals = true, default_missing_value = "true")]
+    pub inject_vars: Option<bool>,
+}
+
+#[derive(Args, Debug)]
+pub(crate) struct RenderArgs {
+    #[command(flatten)]
+    pub input: InputArgs,
+    #[command(flatten)]
+    pub injection: InjectionArgs,
+    #[arg(short = 'e', long = "expression")]
+    pub expression: Vec<String>,
+    #[arg(long)]
+    pub out: Option<String>,
+    #[arg(short = 'o', long = "outfile")]
+    pub outfile: Option<String>,
+    #[arg(short = 'f', long, num_args = 0..=1, require_equals = true, default_missing_value = "true")]
+    pub force: Option<bool>,
+}
+
+#[derive(Args, Debug)]
+pub(crate) struct EvalArgs {
+    #[command(flatten)]
+    pub render: RenderArgs,
+    #[arg(short = 'c', long, num_args = 0..=1, require_equals = true, default_missing_value = "true")]
+    pub concrete: Option<bool>,
+    #[arg(short = 'a', long, num_args = 0..=1, require_equals = true, default_missing_value = "true")]
+    pub all: Option<bool>,
+    #[arg(short = 'H', long = "show-hidden", num_args = 0..=1, require_equals = true, default_missing_value = "true")]
+    pub show_hidden: Option<bool>,
+    #[arg(short = 'O', long = "show-optional", num_args = 0..=1, require_equals = true, default_missing_value = "true")]
+    pub show_optional: Option<bool>,
+    #[arg(short = 'A', long = "show-attributes", num_args = 0..=1, require_equals = true, default_missing_value = "true")]
+    pub show_attributes: Option<bool>,
+    #[arg(short = 's', long, num_args = 0..=1, require_equals = true, default_missing_value = "true")]
+    pub simplify: Option<bool>,
+}
+
+#[derive(Args, Debug)]
+pub(crate) struct ImportArgs {
+    #[command(flatten)]
+    pub input: InputArgs,
+    #[arg(short = 'o', long = "outfile")]
+    pub outfile: Option<String>,
+    #[arg(short = 'f', long, num_args = 0..=1, require_equals = true, default_missing_value = "true")]
+    pub force: Option<bool>,
     #[arg(long = "dry-run", num_args = 0..=1, require_equals = true, default_missing_value = "true")]
     pub dry_run: Option<bool>,
     #[arg(long)]
@@ -221,16 +266,10 @@ pub(crate) struct EvalArgs {
     pub name: Option<String>,
     #[arg(short = 'R', long, num_args = 0..=1, require_equals = true, default_missing_value = "true")]
     pub recursive: Option<bool>,
-    #[arg(long = "proto_path", short = 'I')]
-    pub proto_path: Vec<String>,
-    #[arg(long = "proto_enum")]
-    pub proto_enum: Option<String>,
 }
 
-impl EvalArgs {
-    pub(crate) fn on(b: Option<bool>) -> bool {
-        b.unwrap_or(false)
-    }
+fn on(b: Option<bool>) -> bool {
+    b.unwrap_or(false)
 }
 
 const VERSION: &str = "cuecue version v0.18.0
@@ -334,7 +373,7 @@ fn dispatch(files: &StatsFiles) -> ExitCode {
     }
     let mut matches = match command(Cli::command()).try_get_matches_from(&argv) {
         Ok(m) => m,
-        Err(e) => return clap_error(&e),
+        Err(e) => return clap_error(&e, &argv[1..]),
     };
     for (i, dir) in matches
         .get_many::<String>("chdir")
@@ -356,7 +395,7 @@ fn dispatch(files: &StatsFiles) -> ExitCode {
     }
     let cli = match Cli::from_arg_matches_mut(&mut matches) {
         Ok(c) => c,
-        Err(e) => return clap_error(&e),
+        Err(e) => return clap_error(&e, &argv[1..]),
     };
     // Cobra stops looking for child commands at --. The help command can
     // still look up ordinary commands, but additional topics are children.
@@ -448,15 +487,23 @@ fn run_cmd(cli: Cli) -> Result<()> {
             output::stdout(&script)
         }
         Some(Cmd::Custom(a)) => cmd_cmd::run(&a),
-        Some(Cmd::Eval(a)) => cmd_eval::eval(&a, EvalArgs::on(cli.ignore)),
-        Some(Cmd::Export(a)) => cmd_eval::export(&a),
-        Some(Cmd::Vet(a)) => cmd_eval::vet(&a),
-        Some(Cmd::Def(a)) => cmd_eval::def(&a),
+        Some(Cmd::Eval(a)) => cmd_eval::eval(&a, on(cli.ignore)),
+        Some(Cmd::Export { args, escape }) => cmd_eval::export(&args, on(escape)),
+        Some(Cmd::Vet {
+            args,
+            injection,
+            concrete,
+        }) => cmd_eval::vet(&args, &injection, concrete),
+        Some(Cmd::Def {
+            args,
+            inline_imports,
+            ..
+        }) => cmd_eval::def(&args, on(inline_imports)),
         Some(Cmd::Import(a)) => cmd_import::import(&a),
         Some(Cmd::Exp { cmd }) => cmd_exp::run(&cmd),
         Some(Cmd::Fix(a)) => cmd_fix::fix(&a),
         Some(Cmd::Fmt(a)) => cmd_fmt::fmt(&a),
-        Some(Cmd::Trim(a)) => cmd_trim::trim(&a, EvalArgs::on(cli.ignore)),
+        Some(Cmd::Trim(a)) => cmd_trim::trim(&a, on(cli.ignore)),
         Some(Cmd::Refactor { cmd }) => cmd_refactor::run(&cmd),
         Some(Cmd::Add(a)) => cmd_add::add(&a),
         Some(Cmd::Get { cmd }) => cmd_get::run(&cmd),
@@ -522,7 +569,7 @@ fn group_error(name: &str, arg: Option<&str>) -> String {
 }
 
 /// Renders clap's errors the way cobra does (`unknown flag: --x`, `unknown command "x" for "cue"`).
-fn clap_error(e: &clap::Error) -> ExitCode {
+fn clap_error(e: &clap::Error, words: &[String]) -> ExitCode {
     use clap::error::{ContextKind, ContextValue, ErrorKind};
     let ctx = |k| match e.get(k) {
         Some(ContextValue::String(s)) => s.clone(),
@@ -562,10 +609,12 @@ fn clap_error(e: &clap::Error) -> ExitCode {
             if let Some(s) = a.strip_prefix("--") {
                 format!("unknown flag: --{s}")
             } else {
-                format!(
-                    "unknown shorthand flag: '{}' in {a}",
-                    a.trim_start_matches('-').chars().next().unwrap_or('?')
-                )
+                shell_complete::flag_error(words).unwrap_or_else(|| {
+                    format!(
+                        "unknown shorthand flag: '{}' in {a}",
+                        a.trim_start_matches('-').chars().next().unwrap_or('?')
+                    )
+                })
             }
         }
         (ErrorKind::InvalidSubcommand, _) => {

@@ -53,7 +53,7 @@ impl Form {
         Ok(())
     }
 
-    fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             Form::Schema => "schema",
             Form::Graph => "graph",

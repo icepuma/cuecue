@@ -412,3 +412,124 @@ fn repeated_field_documentation() -> io::Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn command_specific_flags() -> io::Result<()> {
+    for command in ["eval", "export", "def", "vet", "import"] {
+        for flag in [
+            "--files",
+            "--recursive",
+            "--inline-imports",
+            "--dry-run",
+            "--all",
+            "--simplify",
+            "--show-hidden",
+            "--show-optional",
+            "--show-attributes",
+            "--concrete",
+            "--escape",
+            "--inject-vars",
+            "-c=false",
+            "-Rfoo",
+            "-ac",
+            "-fcs",
+            "-H",
+            "-A",
+            "-T",
+            "-a=1",
+            "-xyz",
+        ] {
+            let args = [command, flag, "--help"];
+            assert_eq!(run(RUST, &args)?, run("cue", &args)?, "{args:?}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn output_qualifiers_and_forms() -> io::Result<()> {
+    for command in ["eval", "def", "export"] {
+        for format in [
+            "jsonl",
+            "ndjson",
+            "cue+compact=foo",
+            "json+compact=0",
+            "json+indentSequences",
+            "json+x",
+            "cue+foo=true",
+            "json+yaml",
+            "data+schema",
+            "json+compact+",
+            "json+compact=1",
+            "json+json",
+            "yaml+indentSequences=0",
+            "proto",
+            "go",
+            "pb",
+            "graph",
+            "schema",
+            "auto",
+            "cue+data",
+            "jsonschema+strict",
+            "jsonschema+yaml",
+            "jsonschema+cue",
+            "json+pb",
+            "jsonl+compact",
+            "koala",
+        ] {
+            let args = [command, "--out", format, "-"];
+            assert_eq!(run(RUST, &args)?, run("cue", &args)?, "{args:?}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn qualified_output_files_and_stdout() -> io::Result<()> {
+    use std::{fs, process::Command};
+    let dir = std::env::temp_dir().join(format!("cuecue-output-{}", std::process::id()));
+    fs::create_dir(&dir)?;
+    fs::write(dir.join("x.cue"), "a: 1\n")?;
+    let capture = |bin: &str, args: &[&str]| -> io::Result<_> {
+        let output = Command::new(bin)
+            .current_dir(&dir)
+            .env("CUE_REGISTRY", "none")
+            .args(args)
+            .output()?;
+        let mut files = std::collections::BTreeMap::new();
+        for entry in fs::read_dir(&dir)? {
+            let entry = entry?;
+            if entry.file_name() != "x.cue" {
+                files.insert(entry.file_name(), fs::read(entry.path())?);
+                fs::remove_file(entry.path())?;
+            }
+        }
+        Ok((output, files))
+    };
+    for command in ["eval", "def", "export"] {
+        for name in [
+            "test",
+            "foo.abc",
+            "data.json",
+            "a.yaml",
+            "out.cue",
+            "json:-",
+            "cue:-",
+            "text:-",
+            "bad:-",
+            "data:-",
+            "schema:-",
+            "graph:-",
+            "yaml:foo",
+            "-",
+        ] {
+            for format in [&[][..], &["--out", "json"], &["--out", "cue"]] {
+                let mut args = vec![command, "-f"];
+                args.extend_from_slice(format);
+                args.extend(["-o", name, "x.cue"]);
+                assert_eq!(capture(RUST, &args)?, capture("cue", &args)?, "{args:?}");
+            }
+        }
+    }
+    fs::remove_dir_all(dir)
+}

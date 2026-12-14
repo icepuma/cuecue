@@ -36,7 +36,7 @@ pub(crate) fn encoder() -> Result<Option<Sink>> {
     if file.is_empty() {
         return Ok(None);
     }
-    Sink::new(None, Some(&file), true, false).map(Some)
+    Sink::new(None, Some(&file), true, false, "export").map(Some)
 }
 
 /// Files supplied only by the script runner, like Go's testing.Testing branch.

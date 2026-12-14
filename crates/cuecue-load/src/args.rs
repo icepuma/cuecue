@@ -19,6 +19,21 @@ pub(crate) enum Inputs {
     CueSource,
 }
 
+/// A package pattern that failed to match still participates in tag injection.
+/// Argument expansion errors stop loading before tag injection.
+pub(crate) enum PackageMatch {
+    Found(Vec<Instance>),
+    Failed(LoadError),
+}
+
+impl PackageMatch {
+    fn unmatched(pattern: &str) -> Self {
+        Self::Failed(LoadError::new(format!(
+            "cue: {pattern:?} matched no packages"
+        )))
+    }
+}
+
 impl Loader<'_> {
     fn local_display(arg_path: &str) -> String {
         let c = resolve("", arg_path.trim_start_matches("./")).unwrap_or_default();
@@ -94,20 +109,6 @@ impl Loader<'_> {
             .map_err(LoadError::new)
     }
 
-    /// The error for a wildcard pattern that is not a local path. Go's `cutModulePrefix`:
-    /// a pattern inside the main module passes expansion but then matches nothing
-    /// (`matchPackages` is a stub); any other is an external package path.
-    fn non_local_pattern(&self, a: &str, ip: &ImportPath) -> LoadError {
-        let mod_path = self.module.as_ref().map_or("", |m| m.path.as_str());
-        if ip.in_module(mod_path) {
-            LoadError::new(format!("cue: {a:?} matched no packages"))
-        } else {
-            LoadError::new(format!(
-                "pattern not allowed in external package path {a:?}"
-            ))
-        }
-    }
-
     /// Go's checks of a local package argument `orig` naming `dir`: inside a module it
     /// must lie in the module root (`importPathFromAbsDir`), and without a qualifier it must
     /// not be a file (`appendExpandedUnqualifiedPackagePath`).
@@ -142,11 +143,38 @@ impl Loader<'_> {
         Ok(())
     }
 
-    pub(crate) fn load_pkg_arg(&self, orig: &str) -> Result<Vec<Instance>, LoadError> {
+    fn non_local_package(&self, a: &str, ip: &ImportPath) -> Result<PackageMatch, LoadError> {
+        if ip.path.contains("...") {
+            let module = self.module.as_ref().map_or("", |m| m.path.as_str());
+            if module.is_empty() || ip.in_module(module) {
+                // Go expands the pattern to check package names and @if
+                // tags before matchPackages returns no nonlocal packages.
+                let base = cuecue_syntax::module_path::split_path_version(module).0;
+                let root = self.root.as_deref().unwrap_or(&self.dir);
+                self.walk_pattern(rel(&ip.path, base), root, |dir, _| {
+                    self.dir_package(&self.main_loc(), dir, ip, None)
+                        .map(|_| ())
+                })?;
+                return Ok(PackageMatch::unmatched(a));
+            }
+            return Err(LoadError::new(format!(
+                "pattern not allowed in external package path {a:?}"
+            )));
+        }
+        let inst = match self.import(a) {
+            Ok(inst) => inst,
+            Err(err) => return Ok(PackageMatch::Failed(err)),
+        };
+        let mut i = (*inst).clone();
+        a.clone_into(&mut i.import_path);
+        Ok(PackageMatch::Found(vec![i]))
+    }
+
+    pub(crate) fn load_pkg_arg(&self, orig: &str) -> Result<PackageMatch, LoadError> {
         let a = &clean_pattern(orig);
         // Go's meta packages (`isMetaPackage`) match nothing: `matchPackages` is unimplemented.
         if matches!(a.as_str(), "std" | "cmd" | "all") {
-            return Err(LoadError::new(format!("cue: {a:?} matched no packages")));
+            return Ok(PackageMatch::unmatched(a));
         }
         // A local :* asks Go to infer the package even with an explicit
         // package option. The selected package gets the normal import path.
@@ -174,24 +202,15 @@ impl Loader<'_> {
             ip.path.as_str()
         };
         if !is_local(path) {
-            if path.contains("...") {
-                return Err(self.non_local_pattern(a, &ip));
-            }
-            let inst = self.import(a)?;
-            let mut i = (*inst).clone();
-            a.clone_into(&mut i.import_path);
-            return Ok(vec![i]);
+            return self.non_local_package(a, &ip);
         }
         if path.contains("...") {
             let out = self.match_fs(path, &mode, a)?;
             // Go's `warnUnmatched`.
             if out.is_empty() {
-                let pattern = inferred.unwrap_or(a);
-                return Err(LoadError::new(format!(
-                    "cue: {pattern:?} matched no packages"
-                )));
+                return Ok(PackageMatch::unmatched(inferred.unwrap_or(a)));
             }
-            return Ok(out);
+            return Ok(PackageMatch::Found(out));
         }
         let Some(dir) = resolve(&self.dir, path) else {
             return Err(LoadError::new(format!("cannot find package {path:?}")));
@@ -205,7 +224,9 @@ impl Loader<'_> {
             mode
         };
         if !self.fs.is_dir(&dir) {
-            return Err(LoadError::new(format!("cannot find package {display:?}")));
+            return Ok(PackageMatch::Failed(LoadError::new(format!(
+                "cannot find package {display:?}"
+            ))));
         }
         if let (Some(root), true) = (&self.root, self.module.is_some())
             && !within(&dir, &join(root, "cue.mod"))
@@ -227,9 +248,7 @@ impl Loader<'_> {
             .read_dir(&dir)
             .is_ok_and(|es| es.iter().any(|e| !e.is_dir))
         {
-            return Err(LoadError::new(format!(
-                "cue: {display:?} matched no packages"
-            )));
+            return Ok(PackageMatch::unmatched(&display));
         }
         let req = Request {
             loc: &loc,
@@ -243,12 +262,14 @@ impl Loader<'_> {
         };
         let mut out = Vec::new();
         for b in self.import_pkg(&req)? {
-            if let Some(e) = b.no_files(&display) {
-                return Err(e);
+            if !self.cfg.data_files
+                && let Some(e) = b.no_files(&display)
+            {
+                return Ok(PackageMatch::Failed(e));
             }
             out.push(self.instance(&loc, b, &dir, &display, inferred.unwrap_or(a)));
         }
-        Ok(out)
+        Ok(PackageMatch::Found(out))
     }
 
     /// The package of a directory argument without qualifier: the one named like the
@@ -290,9 +311,58 @@ impl Loader<'_> {
 
     /// `./...` patterns (Go's `matchPackagesInFS`).
     fn match_fs(&self, pattern: &str, mode: &Mode, arg: &str) -> Result<Vec<Instance>, LoadError> {
+        let mod_root = self.root.clone().unwrap_or_else(|| self.dir.clone());
+        let loc = self.main_loc();
+        let mut out = Vec::new();
+        self.walk_pattern(pattern, &self.dir, |dir, r| {
+            let display = if r.is_empty() {
+                ".".to_owned()
+            } else {
+                format!("./{r}")
+            };
+            let m = if *mode == Mode::First {
+                self.dir_package(
+                    &loc,
+                    dir,
+                    &ImportPath::default(),
+                    arg.ends_with(":*").then_some(display.as_str()),
+                )?
+            } else {
+                mode.clone()
+            };
+            let req = Request {
+                loc: &loc,
+                dirs: vec![(mod_root.clone(), dir.to_owned())],
+                mode: m,
+                ancestors: self.root.is_some(),
+                rel_dir: self.rel_dir(dir),
+            };
+            for b in self.import_pkg(&req)? {
+                if b.no_files(&display).is_none()
+                    || self.cfg.data_files && (!b.other_files.is_empty() || !b.ignored.is_empty())
+                {
+                    let ip = if arg.contains(':') && !arg.ends_with(":*") {
+                        format!("{display}:{}", b.name)
+                    } else {
+                        display.clone()
+                    };
+                    out.push(self.instance(&loc, b, dir, &display, &ip));
+                }
+            }
+            Ok(())
+        })?;
+        Ok(out)
+    }
+
+    fn walk_pattern(
+        &self,
+        pattern: &str,
+        from: &str,
+        mut select: impl FnMut(&str, &str) -> Result<(), LoadError>,
+    ) -> Result<(), LoadError> {
         let before = &pattern[..pattern.find("...").unwrap_or(pattern.len())];
         let dir_part = before.rfind('/').map_or("", |i| &before[..=i]);
-        let Some(root) = resolve(&self.dir, dir_part) else {
+        let Some(root) = resolve(from, dir_part) else {
             return Err(LoadError::new(format!("cannot find package {pattern:?}")));
         };
         let mod_root = self.root.clone().unwrap_or_else(|| self.dir.clone());
@@ -312,8 +382,6 @@ impl Loader<'_> {
             .filter_map(|e| resolve("", e))
             .filter(|e| !e.is_empty())
             .collect();
-        let loc = self.main_loc();
-        let mut out = Vec::new();
         let mut stack = vec![root.clone()];
         while let Some(dir) = stack.pop() {
             let top = dir == root;
@@ -323,41 +391,10 @@ impl Loader<'_> {
                 }
                 continue;
             };
-            let r = rel(&dir, &self.dir);
+            let r = rel(&dir, from);
             let relp = if r.is_empty() { "." } else { r };
-            if within(&dir, &self.dir) && matches(relp) {
-                let display = if r.is_empty() {
-                    ".".to_owned()
-                } else {
-                    format!("./{r}")
-                };
-                let m = if *mode == Mode::First {
-                    self.dir_package(
-                        &loc,
-                        &dir,
-                        &ImportPath::default(),
-                        arg.ends_with(":*").then_some(display.as_str()),
-                    )?
-                } else {
-                    mode.clone()
-                };
-                let req = Request {
-                    loc: &loc,
-                    dirs: vec![(mod_root.clone(), dir.clone())],
-                    mode: m,
-                    ancestors: self.root.is_some(),
-                    rel_dir: self.rel_dir(&dir),
-                };
-                for b in self.import_pkg(&req)? {
-                    if b.no_files(&display).is_none() {
-                        let ip = if arg.contains(':') && !arg.ends_with(":*") {
-                            format!("{display}:{}", b.name)
-                        } else {
-                            display.clone()
-                        };
-                        out.push(self.instance(&loc, b, &dir, &display, &ip));
-                    }
-                }
+            if within(&dir, from) && matches(relp) {
+                select(&dir, r)?;
             }
             let mut subs = Vec::new();
             for e in entries.iter().filter(|e| e.is_dir && !e.symlink) {
@@ -388,7 +425,7 @@ impl Loader<'_> {
             }
             stack.extend(subs.into_iter().rev());
         }
-        Ok(out)
+        Ok(())
     }
 
     /// Records a skipped directory if it holds CUE files somewhere below.
@@ -613,6 +650,58 @@ struct FileArg<'a> {
     kind: FileKind,
 }
 
+fn cut_scope(a: &str) -> Option<(&str, &str)> {
+    let drive = matches!(
+        a.as_bytes(),
+        [b'a'..=b'z' | b'A'..=b'Z', b':', b'/' | b'\\', ..]
+    );
+    (!drive && !a.starts_with(['/', '\\']))
+        .then(|| a.split_once(':'))
+        .flatten()
+}
+
+/// The output file and tags resolved from a single file specification.
+#[derive(Debug)]
+#[non_exhaustive]
+pub struct OutputFile<'a> {
+    pub name: &'a str,
+    pub kind: FileKind,
+    pub form: Option<&'static str>,
+    pub interpretation: Option<Interpretation>,
+    pub tags: SchemaTags,
+    pub compact: bool,
+    pub indent_sequences: bool,
+}
+
+impl<'a> OutputFile<'a> {
+    /// Resolve a qualified file name. The default encoding applies only to stdout.
+    pub fn parse(spec: &'a str, default: FileKind) -> Result<Self, LoadError> {
+        let (qualifier, name) = match cut_scope(spec) {
+            Some(("", _)) => {
+                return Err(LoadError::new(format!("empty filetype prefix in {spec:?}")));
+            }
+            Some((_, "")) => return Err(LoadError::new(format!("empty file name in {spec:?}"))),
+            Some((scope, file)) => (Qualifier::parse(scope)?, file),
+            None if spec.is_empty() => return Err(LoadError::new("empty file name")),
+            None => (Qualifier::default(), spec),
+        };
+        let file = qualifier.resolve(name, default)?;
+        Ok(Self {
+            name,
+            kind: file.kind,
+            form: file.scope.form.map(Form::name),
+            interpretation: file.scope.interpretation,
+            tags: file.scope.tags,
+            compact: qualifier.booleans.get("compact").copied().unwrap_or(false),
+            indent_sequences: qualifier
+                .booleans
+                .get("indentSequences")
+                .copied()
+                .unwrap_or(true),
+        })
+    }
+}
+
 /// Go's filetypes.ParseArgs validates the complete argument list before
 /// the loader checks whether any of the named files exist.
 fn parse_file_args<'a>(args: &[&'a str]) -> Result<Vec<FileArg<'a>>, LoadError> {
@@ -620,14 +709,7 @@ fn parse_file_args<'a>(args: &[&'a str]) -> Result<Vec<FileArg<'a>>, LoadError> 
     let mut qualifier = Qualifier::default();
     let mut pending = None;
     for (i, &a) in args.iter().enumerate() {
-        let drive = matches!(
-            a.as_bytes(),
-            [b'a'..=b'z' | b'A'..=b'Z', b':', b'/' | b'\\', ..]
-        );
-        if !drive
-            && !a.starts_with(['/', '\\'])
-            && let Some((q, file)) = a.split_once(':')
-        {
+        if let Some((q, file)) = cut_scope(a) {
             if q.is_empty() {
                 return Err(LoadError::new(format!("empty filetype prefix in {a:?}")));
             }
@@ -653,7 +735,7 @@ fn parse_file_args<'a>(args: &[&'a str]) -> Result<Vec<FileArg<'a>>, LoadError> 
         if a.is_empty() {
             return Err(LoadError::new("empty file name"));
         }
-        files.push(qualifier.file(a)?);
+        files.push(qualifier.resolve(a, FileKind::Cue)?);
     }
     Ok(files)
 }
@@ -730,7 +812,7 @@ impl<'a> Qualifier<'a> {
         Ok(result)
     }
 
-    fn file<'f>(&self, name: &'f str) -> Result<FileArg<'f>, LoadError> {
+    fn resolve<'f>(&self, name: &'f str, default: FileKind) -> Result<FileArg<'f>, LoadError> {
         let mut scope = self.scope;
         // A scope can be well formed but select incompatible tags. Go
         // checks compatibility when a file actually uses that scope.
@@ -753,7 +835,7 @@ impl<'a> Qualifier<'a> {
                 scope.protobuf = false;
                 FileKind::Unsupported("binarypb")
             }
-            None if name == "-" => FileKind::Cue,
+            None if name == "-" => default,
             None => FileKind::of_path(name).ok_or_else(|| {
                 let ext = extension(name);
                 LoadError::new(if ext.is_empty() {

@@ -188,7 +188,18 @@ struct Parsed {
     end_flags: bool,
 }
 
-fn parse(path: &str, flags: &[Flag], args: &[&str]) -> Result<Parsed, String> {
+/// Clap returns only the first unrecognized short option. Cobra reports
+/// the remaining letters too, using the same flag parser as completion.
+pub(crate) fn flag_error(words: &[String]) -> Option<String> {
+    let (path, args) = find(words).ok()?;
+    parse(&flags(&path), &args, |_, _| Ok(())).err()
+}
+
+fn parse(
+    flags: &[Flag],
+    args: &[&str],
+    check: impl Fn(&Flag, &str) -> Result<(), String>,
+) -> Result<Parsed, String> {
     let mut parsed = Parsed::default();
     let mut args = args.iter().copied();
     while let Some(arg) = args.next() {
@@ -219,7 +230,7 @@ fn parse(path: &str, flags: &[Flag], args: &[&str]) -> Result<Parsed, String> {
                     .ok_or_else(|| format!("flag needs an argument: --{name}"))?,
                 None => "true",
             };
-            validate(path, flag, value)?;
+            check(flag, value)?;
             parsed.used.push(flag.name);
         } else {
             let mut short = &arg[1..];
@@ -246,7 +257,7 @@ fn parse(path: &str, flags: &[Flag], args: &[&str]) -> Result<Parsed, String> {
                     short = rest;
                     "true"
                 };
-                validate(path, flag, value)?;
+                check(flag, value)?;
                 parsed.used.push(flag.name);
             }
         }
@@ -308,12 +319,13 @@ fn complete(words: &[String], prefix: &str, descriptions: bool) -> Result<(Strin
     if value && !attached {
         args.pop();
     }
-    let parsed = parse(&path, &flags, &args).map_err(|error| {
-        format!(
-            "Error while parsing flags from args [{}]: {error}",
-            args.join(" ")
-        )
-    })?;
+    let parsed =
+        parse(&flags, &args, |flag, value| validate(&path, flag, value)).map_err(|error| {
+            format!(
+                "Error while parsing flags from args [{}]: {error}",
+                args.join(" ")
+            )
+        })?;
     if let Some(name) = candidate
         && flag.is_none()
         && !parsed.end_flags

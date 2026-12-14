@@ -8,7 +8,7 @@ use std::sync::Arc;
 use cuecue_syntax::scope::go_unquote;
 use cuecue_syntax::{Diagnostic, SourceMap};
 
-use crate::args::Inputs;
+use crate::args::{Inputs, PackageMatch};
 use crate::cache::ParseCache;
 use crate::config::LoadConfig;
 use crate::embed;
@@ -451,8 +451,14 @@ impl<'a> Loader<'a> {
             return loader.load_instances(&args, inputs, errors);
         }
         let mut out = Vec::new();
+        let mut failed_match = None;
         for a in pkgs {
-            out.extend(self.load_pkg_arg(a)?);
+            match self.load_pkg_arg(a)? {
+                PackageMatch::Found(instances) => out.extend(instances),
+                PackageMatch::Failed(err) => {
+                    failed_match.get_or_insert(err);
+                }
+            }
         }
         if !files.is_empty() {
             out.push(self.load_files(&files, inputs)?);
@@ -476,6 +482,17 @@ impl<'a> Loader<'a> {
             && let Err(e) = self.inject_tags(&mut out)
         {
             failures.insert(0, e);
+            // Without tag values the caller cannot build these files. Include
+            // the syntax errors it would otherwise report during compilation.
+            let loc = self.main_loc();
+            for file in out.iter().flat_map(|i| &i.files) {
+                if let Some(d) = file.parsed.diagnostics.first() {
+                    failures.push(self.syntax_error(&loc, file, d));
+                }
+            }
+        }
+        if let Some(err) = failed_match {
+            failures.insert(0, err);
         }
         if let Some(e) = LoadError::join(failures) {
             return Err(e);

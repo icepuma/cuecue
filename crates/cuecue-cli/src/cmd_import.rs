@@ -5,29 +5,40 @@ use std::io::Write as _;
 
 use crate::cuetext::{self, Gen};
 use crate::input::{self, DataFile, Env};
-use crate::{EvalArgs, Fail, Result, output};
+use crate::{Fail, ImportArgs, Result, on, output};
 use cuecue::Interpretation;
 use cuecue_load::FileKind;
 
-pub(crate) fn import(a: &EvalArgs) -> Result<()> {
+pub(crate) fn import(a: &ImportArgs) -> Result<()> {
     // Import always places the input into files.
     cuecue::ArgOptions::validate_placement(
         true,
-        EvalArgs::on(a.with_context),
-        !a.schema.is_empty(),
+        on(a.input.with_context),
+        !a.input.schema.is_empty(),
     )?;
     // Go's runImport reserves the first bare argument for the mode, even if a
     // directory has that name. A qualifier (json:) is part of the inputs.
-    let (mode, rest) = match a.args.split_first() {
+    let (mode, rest) = match a.input.args.split_first() {
         Some((m, rest)) if !m.contains(['/', '\\', ':', '.']) => (Some(m.as_str()), rest),
-        _ => (None, a.args.as_slice()),
+        _ => (None, a.input.args.as_slice()),
     };
     let extensions = match mode {
         Some("binary") if a.ext.is_empty() => {
             return Err(Fail::new("use of --ext flag required in binary mode"));
         }
-        Some("binary") => return crate::encodings::import_binary(a, rest),
-        Some("proto") => return crate::encodings::import_proto(a, rest),
+        Some("binary" | "proto") => {
+            let (dirs, files) = input::import_inputs(&Env::new()?, rest)?;
+            let inputs: Vec<_> = dirs
+                .into_iter()
+                .map(|d| d.display_path)
+                .chain(files)
+                .collect();
+            return if mode == Some("proto") {
+                crate::encodings::import_proto(a, &inputs)
+            } else {
+                crate::encodings::import_binary(a, &inputs)
+            };
+        }
         Some("json") => "json|jsonl|ndjson|ldjson",
         Some("yaml") => "yaml|yml",
         Some("toml") => "toml",
@@ -39,14 +50,14 @@ pub(crate) fn import(a: &EvalArgs) -> Result<()> {
     };
     let env = Env::new()?;
     let groups = import_files(&env, a, rest, mode, extensions)?;
-    let list = EvalArgs::on(a.list);
+    let list = on(a.input.list);
     let mut opts = cuecue::DataOptions::default();
-    opts.path.clone_from(&a.path);
-    opts.with_context = EvalArgs::on(a.with_context);
+    opts.path.clone_from(&a.input.path);
+    opts.with_context = on(a.input.with_context);
     // Go decodes every file (`parseArgs`) before it writes any.
     let mut pending = Vec::new();
 
-    let lang = language_version(&env, a.language_version.as_deref());
+    let lang = language_version(&env, a.input.language_version.as_deref());
     for (i, files) in groups.iter().enumerate() {
         let mut schemas = Vec::new();
         let mut values = Vec::new();
@@ -63,7 +74,7 @@ pub(crate) fn import(a: &EvalArgs) -> Result<()> {
                 continue;
             }
 
-            let labels = if a.path.is_empty() {
+            let labels = if a.input.path.is_empty() {
                 vec![Some(Vec::new()); docs.len()]
             } else {
                 input::data_labels(&env, d, &opts)?
@@ -81,11 +92,11 @@ pub(crate) fn import(a: &EvalArgs) -> Result<()> {
             };
             let mut g = Gen {
                 plain: d.kind() == FileKind::Text,
-                hoist: EvalArgs::on(a.recursive).then(cuetext::Hoist::default),
+                hoist: on(a.recursive).then(cuetext::Hoist::default),
                 ..Gen::new(Some(d.src()), layout)
             };
-            let per_file = EvalArgs::on(a.files);
-            if (per_file || opts.with_context) && !list && a.path.is_empty() {
+            let per_file = on(a.files);
+            if (per_file || opts.with_context) && !list && a.input.path.is_empty() {
                 for doc in &docs {
                     match doc.kind() {
                         cuecue_encoding::Kind::Map(_) => {}
@@ -98,7 +109,7 @@ pub(crate) fn import(a: &EvalArgs) -> Result<()> {
                     }
                 }
             }
-            let body = if per_file && a.path.is_empty() && !list {
+            let body = if per_file && a.input.path.is_empty() && !list {
                 docs.iter()
                     .map(|doc| cuetext::document(*doc, Some(d.src()), layout))
                     .collect::<String>()
@@ -124,7 +135,7 @@ pub(crate) fn import(a: &EvalArgs) -> Result<()> {
                 }
                 // Go builds the list and the fields of the label paths without positions.
                 g.finish(true)
-            } else if !a.path.is_empty() {
+            } else if !a.input.path.is_empty() {
                 for (doc, ls) in docs.iter().zip(&labels) {
                     head(&mut g, ls);
                     g.field_value(*doc, 0);
@@ -153,8 +164,11 @@ pub(crate) fn import(a: &EvalArgs) -> Result<()> {
                 )));
             };
             let mut text = String::new();
-            if let Some(p) = &a.package {
-                let _ = write!(text, "package {p}\n\n");
+            if let Some(p) = &a.input.package {
+                let _ = writeln!(text, "package {p}");
+                if !body.trim().is_empty() {
+                    text.push('\n');
+                }
             }
             match g.hoist.as_ref().map(|h| &h.imports) {
                 Some(i) if i.len() == 1 => {
@@ -173,7 +187,9 @@ pub(crate) fn import(a: &EvalArgs) -> Result<()> {
                 }
                 _ => {}
             }
-            text.push_str(&body);
+            if text.is_empty() || !body.trim().is_empty() {
+                text.push_str(&body);
+            }
             values.push((d, text));
         }
         // Go places schemas first in each directory. In the last group
@@ -191,7 +207,7 @@ pub(crate) fn import(a: &EvalArgs) -> Result<()> {
 }
 
 /// Writes an imported file: to stdout (collected in `stdout`) or next to the input.
-fn out(a: &EvalArgs, d: &DataFile, text: &str, stdout: &mut String) -> Result<()> {
+fn out(a: &ImportArgs, d: &DataFile, text: &str, stdout: &mut String) -> Result<()> {
     let path = match a.outfile.as_deref() {
         Some(f) => f.to_owned(),
         None if d.display == "-" => "-".to_owned(),
@@ -203,13 +219,7 @@ fn out(a: &EvalArgs, d: &DataFile, text: &str, stdout: &mut String) -> Result<()
             format!("{stem}.cue")
         }
     };
-    write(
-        &path,
-        text,
-        EvalArgs::on(a.force),
-        EvalArgs::on(a.dry_run),
-        stdout,
-    )
+    write(&path, text, on(a.force), on(a.dry_run), stdout)
 }
 
 /// The module's language version (else `--language-version`), which schema conversion
@@ -233,15 +243,15 @@ fn detect(data: &cuecue_encoding::Data<'_>) -> Option<Interpretation> {
 /// the map of its offsets back to the source (empty when placed).
 fn schema(
     env: &Env,
-    a: &EvalArgs,
+    a: &ImportArgs,
     opts: &cuecue::DataOptions,
     d: &DataFile,
     data: &cuecue_encoding::Data<'_>,
     interp: Interpretation,
     lang: &str,
 ) -> Result<(String, Vec<(u32, u32)>)> {
-    let pkg = if a.path.is_empty() {
-        a.package.clone().unwrap_or_default()
+    let pkg = if a.input.path.is_empty() {
+        a.input.package.clone().unwrap_or_default()
     } else {
         String::new()
     };
@@ -253,11 +263,11 @@ fn schema(
     sch.language_version = lang;
     let extracted = cuecue_schema::convert(&sch);
     let cuecue::Converted { text, map, .. } = extracted.map_err(Fail::new)?;
-    if a.path.is_empty() {
+    if a.input.path.is_empty() {
         return Ok((text, map));
     }
     let mut path = Vec::new();
-    for l in &a.path {
+    for l in &a.input.path {
         path.extend(parse_label_flag(l)?);
     }
     // Labels are evaluated in the converted schema, or with --with-context in the source.
@@ -305,7 +315,10 @@ fn schema(
             PathLabel::Expr(_) => cuetext::label(v),
         })
         .collect();
-    Ok((place(&text, &labels, a.package.as_deref()), Vec::new()))
+    Ok((
+        place(&text, &labels, a.input.package.as_deref()),
+        Vec::new(),
+    ))
 }
 
 /// A `-l` label: an identifier or string of a full path (`#A: "b":`), or an expression to
@@ -446,7 +459,7 @@ fn head(g: &mut Gen<'_>, labels: &[String]) {
 /// encoding only when a mode and --ext were both specified.
 fn import_files(
     env: &Env,
-    a: &EvalArgs,
+    a: &ImportArgs,
     args: &[String],
     mode: Option<&str>,
     extensions: &str,
@@ -470,26 +483,23 @@ fn import_files(
         };
         (kind, interp)
     });
-    let mut inputs = Vec::new();
+    let (dirs, inputs) = input::import_inputs(env, args)?;
+    if dirs.len() > 1
+        && a.input.package.as_deref().is_none_or(str::is_empty)
+        && dirs.iter().any(|d| d.package == "_")
+    {
+        return Err(Fail::new("must specify package name with the -p flag"));
+    }
     let mut files = Vec::new();
-    let default = [".".to_owned()];
-    for arg in if args.is_empty() { &default[..] } else { args } {
-        let (dir, rec) = match arg.strip_suffix("/...") {
-            Some(d) => (d, true),
-            None if arg == "..." => (".", true),
-            None => (arg.as_str(), false),
-        };
-        let dir = std::path::Path::new(dir);
-        if !dir.is_dir() {
-            inputs.push(arg.clone());
-            continue;
-        }
-        if rec && a.package.is_none() {
-            return Err(Fail::new("must specify package name with the -p flag"));
-        }
-        let mut paths = Vec::new();
-        let absolute = input::absolute(dir).map_err(|e| Fail::new(e.to_string()))?;
-        walk(&absolute, rec, &filter, &mut paths);
+    for dir in dirs {
+        let absolute = env.root.join(dir.dir);
+        let mut paths: Vec<_> = dir
+            .other_files
+            .into_iter()
+            .filter(|name| filter.is_match(name))
+            .map(|name| absolute.join(name).to_string_lossy().into_owned())
+            .filter(|path| filter.is_match(path))
+            .collect();
         paths.sort();
         if let Some((kind, _)) = forced
             && !paths.is_empty()
@@ -497,6 +507,17 @@ fn import_files(
             paths.insert(0, format!("{}:", kind.ok_or_else(no_encoding)?.encoding()));
         } else {
             paths.retain(|p| FileKind::of_path(p).is_some());
+        }
+        if let Some(pkg) = &a.input.package
+            && !paths.is_empty()
+            && !dir.files.is_empty()
+            && dir.package != "_"
+            && dir.package != *pkg
+        {
+            return Err(Fail::new(format!(
+                "\"package\" flag clashes with existing package name ({pkg} vs {})",
+                dir.package
+            )));
         }
         files.push(input::classify(env, &paths, input::CueFiles::Schema)?);
     }
@@ -516,29 +537,6 @@ fn import_files(
         }
     }
     Ok(files)
-}
-
-fn walk(dir: &std::path::Path, rec: bool, filter: &regex::Regex, out: &mut Vec<String>) {
-    let Ok(rd) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for e in rd.flatten() {
-        let p = e.path();
-        let name = e.file_name().to_string_lossy().into_owned();
-        if name.starts_with(['.', '_']) || name == "cue.mod" {
-            continue;
-        }
-        if p.is_dir() {
-            if rec {
-                walk(&p, rec, filter, out);
-            }
-        } else if !name.ends_with(".cue")
-            && filter.is_match(&name)
-            && filter.is_match(&p.to_string_lossy())
-        {
-            out.push(p.to_string_lossy().into_owned());
-        }
-    }
 }
 
 /// Go's `getFilename` and `writeFile`.

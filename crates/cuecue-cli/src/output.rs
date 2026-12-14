@@ -1,5 +1,6 @@
 //! Writing exported values: `--out json|yaml|toml|text|cue` and `-o/--outfile`.
 
+use cuecue_load::{FileKind, Interpretation, OutputFile};
 use std::io::Write as _;
 
 use cuecue_encoding::{FileId, Kind, NodeRef, json, toml, yaml};
@@ -23,30 +24,29 @@ pub(crate) enum Format {
 
 impl Format {
     pub(crate) fn parse(s: &str) -> Result<Format> {
-        Ok(match s {
-            "json" => Format::Json,
-            "yaml" => Format::Yaml,
-            "toml" => Format::Toml,
-            "text" => Format::Text,
-            "cue" => Format::Cue,
-            "binary" => Format::Binary,
-            "textproto" => Format::Textproto,
-            _ if let Some(f) = crate::encodings::output_format(s)? => f,
-            _ => return Err(Fail::new(format!("unknown filetype {s}"))),
-        })
+        Self::from_kind(OutputFile::parse(&format!("{s}:-"), FileKind::Json)?.kind)
     }
 
-    /// The format implied by a file name's extension.
     pub(crate) fn from_ext(name: &str) -> Option<Format> {
-        Some(match name.rsplit_once('.')?.1 {
-            "json" => Format::Json,
-            "yaml" | "yml" => Format::Yaml,
-            "toml" => Format::Toml,
-            "txt" => Format::Text,
-            "cue" => Format::Cue,
-            "ini" => Format::Ini(""),
-            "textproto" | "textpb" => Format::Textproto,
-            _ => return None,
+        Self::from_kind(FileKind::of_path(name)?).ok()
+    }
+
+    fn from_kind(kind: FileKind) -> Result<Self> {
+        Ok(match kind {
+            FileKind::Json | FileKind::Jsonl => Self::Json,
+            FileKind::Yaml => Self::Yaml,
+            FileKind::Toml => Self::Toml,
+            FileKind::Text => Self::Text,
+            FileKind::Cue => Self::Cue,
+            FileKind::Ini(flavor) => Self::Ini(flavor.unwrap_or_default()),
+            FileKind::Binary => Self::Binary,
+            FileKind::Textproto => Self::Textproto,
+            other => {
+                return Err(Fail::new(format!(
+                    "unsupported encoding {:?}",
+                    other.encoding()
+                )));
+            }
         })
     }
 }
@@ -55,6 +55,8 @@ impl Format {
 #[derive(Debug)]
 pub(crate) struct Sink {
     pub format: Format,
+    pub interpretation: Option<Interpretation>,
+    pub all_schemas: bool,
     pub file: Option<String>,
     pub force: bool,
     pub escape: bool,
@@ -71,96 +73,56 @@ pub(crate) struct Sink {
     pub yaml_metadata: Vec<Vec<(Vec<usize>, cuecue::YamlMetadata)>>,
 }
 
-/// Splits `fmt+opt[=bool]+...` into the format and its boolean options.
-fn split_opts(s: &str) -> Result<(&str, Vec<(&str, bool)>)> {
-    let mut it = s.split('+');
-    let f = it.next().unwrap_or_default();
-    let mut opts = Vec::new();
-    for o in it {
-        let (k, v) = match o.split_once('=') {
-            Some((k, v)) => (
-                k,
-                v.parse::<bool>()
-                    .map_err(|_| Fail::new(format!("invalid value {v:?} for {k}")))?,
-            ),
-            None => (o, true),
-        };
-        opts.push((k, v));
-    }
-    Ok((f, opts))
-}
-
 impl Sink {
     pub(crate) fn new(
         out: Option<&str>,
         outfile: Option<&str>,
         force: bool,
         escape: bool,
+        mode: &str,
     ) -> Result<Sink> {
-        let (out, opts) = match out {
-            Some(o) if let Ok(Some(_)) = crate::encodings::output_format(o) => {
-                (Some(o), Vec::new())
+        let name = outfile.filter(|s| !s.is_empty()).unwrap_or("-");
+        let qualified;
+        let spec = if let Some(out) = out.filter(|s| !s.is_empty()) {
+            if out.contains(':') && name.contains(':') {
+                return Err(Fail::new(
+                    "cannot specify qualifier in both --out and --outfile",
+                ));
             }
-            Some(o) => {
-                let (f, opts) = split_opts(o)?;
-                (Some(f), opts)
-            }
-            None => (None, Vec::new()),
+            qualified = format!("{out}:{name}");
+            &qualified
+        } else {
+            name
         };
-        let mut format = out.map(Format::parse).transpose()?;
-        let (mut compact, mut indent_seq) = (false, true);
-        for (k, v) in opts {
-            match (format, k) {
-                (Some(Format::Json | Format::Cue), "compact") => compact = v,
-                (Some(Format::Yaml), "indentSequences") => indent_seq = v,
-                _ => return Err(Fail::new(format!("field \"{k}\" not allowed"))),
-            }
+        let default = if matches!(mode, "def" | "eval") {
+            FileKind::Cue
+        } else {
+            FileKind::Json
+        };
+        let target = OutputFile::parse(spec, default)?;
+        if target.interpretation == Some(Interpretation::Auto) {
+            return Err(Fail::new("unsupported interpretation \"auto\""));
         }
-        let mut file = None;
-        let mut form = None;
-        if let Some(of) = outfile.filter(|f| *f != "-") {
-            let (mut q, name) = match of.split_once(':') {
-                Some((q, n)) if !q.contains('/') && !q.contains('.') => (Some(q), n),
-                _ => (None, of),
-            };
-            if let Some(f) = ["data", "graph", "dag", "schema"]
-                .into_iter()
-                .find(|f| q == Some(*f))
-            {
-                form = Some(f);
-                q = None;
-            }
-            if format.is_none() {
-                format = match q {
-                    Some(q) => Some(Format::parse(q)?),
-                    None => Format::from_ext(name),
-                };
-            }
-            file = Some(name.to_owned());
-            if format.is_none() {
-                return Err(Fail::new(if name.contains('.') {
-                    format!("unknown file extension {}", ext(name))
-                } else {
-                    format!("no encoding specified for file {name:?}")
-                }));
-            }
-        }
-        Ok(Sink {
-            format: format.unwrap_or(Format::Json),
-            file,
+        let sink = Sink {
+            format: Format::from_kind(target.kind)?,
+            interpretation: target.interpretation,
+            all_schemas: target.tags.all_schemas.unwrap_or(false),
+            file: (target.name != "-").then(|| target.name.to_owned()),
             force,
             escape,
-            compact,
-            indent_seq,
+            compact: target.compact,
+            indent_seq: target.indent_sequences,
             package: None,
-            form,
+            form: target.form,
             yaml_metadata: Vec::new(),
-        })
+        };
+        sink.check_form(mode)?;
+        Ok(sink)
     }
 
     /// Checks the `-o` form qualifier against the form `mode` (`export`, `eval`, `def`) writes
     /// CUE in: export writes data, def a schema (or a graph), eval its final form.
-    pub(crate) fn check_form(&self, mode: &str) -> Result<()> {
+    fn check_form(&self, mode: &str) -> Result<()> {
         let ok = match (self.form, mode) {
             (None, _) => true,
             _ if self.format != Format::Cue => true,
@@ -307,11 +269,6 @@ impl Sink {
         file.and_then(|mut w| w.write_all(text.as_ref()))
             .map_err(|e| Fail::new(format!("error writing \"{f}\": {e}")))
     }
-}
-
-fn ext(name: &str) -> String {
-    name.rsplit_once('.')
-        .map_or_else(String::new, |(_, e)| format!(".{e}"))
 }
 
 /// Set by `CUE_BENCH`: what commands print to stdout is dropped (Go's `cmd.SetOut(io.Discard)`).

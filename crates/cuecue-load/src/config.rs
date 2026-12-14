@@ -36,6 +36,9 @@ pub struct LoadConfig {
     pub tags: Vec<String>,
     /// Values for `@tag(name, var=X)` (`cue -T`). `None` leaves such fields alone.
     pub tag_vars: Option<BTreeMap<String, TagVar>>,
+    /// Match directories containing data files even without a CUE file
+    /// (Go's `Config.DataFiles`). The caller filters [`crate::Instance::other_files`].
+    pub data_files: bool,
     /// Include `_test.cue` files.
     pub tests: bool,
     /// Include `_tool.cue` files.

@@ -763,7 +763,7 @@ fn writefs() -> Result<()> {
                         let exported = ctx
                             .export(v)
                             .map_err(|e| Fail::new(format!("failed to encode file: {e}")))?;
-                        let mut sink = output::Sink::new(None, None, false, false)?;
+                        let mut sink = output::Sink::new(None, None, false, false, "export")?;
                         sink.format = format;
                         buf.extend(
                             sink.encode(&[(String::new(), exported)]).map_err(|e| {
