@@ -1007,9 +1007,12 @@ impl Runtime {
             return Some((v, Arc::new(err)));
         }
         self.eng.finalize(v);
-        let (origin, mut err) = self.eng.fault(v)?;
-        self.eng.render_error(&mut err);
-        Some((origin, err))
+        if let Some((origin, mut err)) = self.eng.fault(v) {
+            self.eng.render_error(&mut err);
+            return Some((origin, err));
+        }
+        let w = self.eng.store.deref(v);
+        self.eng.check_finalized_size(w).err().map(|err| (v, err))
     }
 
     /// `v` as CUE prints it in messages (`"a"`, `int`, `{a: 1}`).

@@ -217,11 +217,14 @@ impl Context {
         {
             self.check_kind(selected, Kind::STRUCT)?;
         }
+        let fields = self.fields(selected);
+        self.check_running()
+            .map_err(crate::flow::TaskError::from_error)?;
         let mut entries = Vec::new();
         if patterns {
             entries.extend(self.pattern_fields(v).into_iter().map(FieldEntry::Pattern));
         }
-        for mut field in self.fields(selected) {
+        for mut field in fields {
             if (field.is_definition() && (!definitions || concrete))
                 || (field.is_hidden() && !hidden)
                 || (field.optional && !optional)

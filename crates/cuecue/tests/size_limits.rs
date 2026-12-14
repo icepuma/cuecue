@@ -332,3 +332,69 @@ fn tighter_limits_recheck_intermediates_in_cached_imports() -> Result<(), Box<dy
     assert_eq!(ctx.export_json(second.value()), Err(expected));
     Ok(())
 }
+
+#[test]
+fn cached_and_thawed_reads_use_the_current_limits() -> Result<(), Error> {
+    use cuecue::{FieldOption, Kind};
+    let limits = SizeLimits {
+        max_string_bytes: 3,
+        max_list_len: 1,
+        max_struct_fields: 1,
+        ..SizeLimits::default()
+    };
+    for (input, reason) in [
+        (r#""four""#, "string byte limit exceeded"),
+        ("'four'", "string byte limit exceeded"),
+        ("[1,2]", "list length limit exceeded"),
+        ("a:1,b:2", "struct field limit exceeded"),
+    ] {
+        let mut source = Context::new();
+        let original = source.compile_str("input.cue", input)?;
+        let json = source.export_json(original)?;
+        let frozen = source.freeze(original);
+        let mut worker = source.fresh();
+        worker.set_size_limits(limits);
+        let copy = frozen.thaw(&mut worker);
+        source.set_size_limits(limits);
+        for (ctx, value) in [(&mut source, original), (&mut worker, copy)] {
+            let err = match frozen.kind() {
+                Kind::STRING => ctx.value_string(value).expect_err(input),
+                Kind::BYTES => ctx.value_bytes(value).expect_err(input),
+                Kind::LIST => ctx.value_list(value).expect_err(input),
+                _ => {
+                    assert_eq!(frozen.kind(), Kind::STRUCT);
+                    ctx.fields_with(value, &[FieldOption::All])
+                        .expect_err(input)
+                }
+            };
+            assert!(ctx.task_error(&err).to_string().contains(reason), "{input}");
+            assert_eq!(ctx.stop_reason(), Some(reason));
+            ctx.set_size_limits(SizeLimits::default());
+            assert_eq!(ctx.stop_reason(), Some(reason));
+            assert_eq!(ctx.kind(value), frozen.kind());
+            assert!(ctx.export_json(value).is_err());
+            let mut fresh = ctx.fresh();
+            let recovered = frozen.thaw(&mut fresh);
+            assert_eq!(fresh.export_json(recovered)?, json);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn cached_literal_checks_selected_default_at_each_read() -> Result<(), Error> {
+    let mut ctx = Context::new();
+    let value = ctx.compile_str("input.cue", r#"*"four" | "ok""#)?;
+    assert!(ctx.literal(value).is_some());
+    for bytes in [4, 3] {
+        ctx.set_size_limits(SizeLimits {
+            max_string_bytes: bytes,
+            ..SizeLimits::default()
+        });
+        assert_eq!(ctx.literal(value).is_some(), bytes == 4);
+    }
+    assert_eq!(ctx.stop_reason(), Some("string byte limit exceeded"));
+    ctx.set_size_limits(SizeLimits::default());
+    assert!(ctx.literal(value).is_none());
+    Ok(())
+}

@@ -174,9 +174,19 @@ impl Runtime {
         self.eng.store.deref(v)
     }
 
+    // Expansion can return a cached or thawed node evaluated under other limits.
+    // Check just the requested node before copying its contents to the host.
+    fn checked_read(&mut self, v: VertexId) -> Option<VertexId> {
+        let w = self.resolved(v);
+        self.eng.check_finalized_size(w).ok()?;
+        Some(w)
+    }
+
     /// The regular members of a struct in export order, or list elements in index order.
     pub fn walk_members(&mut self, v: VertexId) -> (VertexId, Vec<VertexId>) {
-        let w = self.resolved(v);
+        let Some(w) = self.checked_read(v) else {
+            return (v, Vec::new());
+        };
         let x = self.eng.store.v(w);
         // Go's List iterator takes the dereferenced list as its parent.
         // Struct iteration retains the reference that led to the struct.
@@ -200,7 +210,9 @@ impl Runtime {
     /// The fields of a struct (or elements of a list) in declaration order, including
     /// optional, required, hidden fields and definitions.
     pub fn fields(&mut self, v: VertexId) -> Vec<FieldInfo> {
-        let w = self.resolved(v);
+        let Some(w) = self.checked_read(v) else {
+            return Vec::new();
+        };
         let arcs = self.eng.field_order(w);
         let mut out = Vec::with_capacity(arcs.len());
         for a in arcs {
@@ -518,13 +530,13 @@ impl Runtime {
 
     /// The concrete scalar value of `v`, if any (defaults applied).
     pub fn literal(&mut self, v: VertexId) -> Option<Literal> {
-        let w = self.resolved(v);
+        let w = self.checked_read(v)?;
         let val = self.eng.value_of(w);
         let val = match val {
             Value::Vertex(d) if self.eng.store.v(self.eng.store.deref(d)).is_disjunction => {
                 let d = self.eng.store.deref(d);
                 let dv = self.eng.default_vertex(d)?;
-                let dv = self.resolved(dv);
+                let dv = self.checked_read(dv)?;
                 self.eng.value_of(dv)
             }
             other => other,
