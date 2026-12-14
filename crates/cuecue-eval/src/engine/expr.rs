@@ -1776,8 +1776,7 @@ impl Engine {
         }
         let (c, origin) = if let Value::Vertex(w) = v {
             self.expand(w);
-            let w = self.store.deref(w);
-            (self.current_value(w), Some(w))
+            (self.current_value(self.store.deref(w)), Some(w))
         } else {
             (v, None)
         };
@@ -1807,7 +1806,15 @@ impl Engine {
                     }
                     MessageArg::Node(self.fmt_wrapped(w, source))
                 } else {
-                    inputs.extend(self.node_positions(w));
+                    let arg = origin.unwrap_or(w);
+                    inputs.extend(self.node_positions(arg));
+                    // A shared inline conjunction prints its target by path,
+                    // just like a shared close argument.
+                    if self.store.v(arg).shared
+                        && (self.store.v(w).is_struct || self.store.v(w).is_list)
+                    {
+                        return MessageArg::Node(self.fmt_wrapped(arg, w));
+                    }
                     if !self.store.v(w).constraints().is_empty() {
                         inputs.extend(self.value_pos(w));
                     }
@@ -1823,7 +1830,7 @@ impl Engine {
                         // NewPosf keeps a reference's conjuncts even when its
                         // value has no source of its own, as for top.
                         inputs.extend(self.node_positions(w));
-                        inputs.extend(self.value_pos(w));
+                        inputs.extend(self.value_pos(self.store.deref(w)));
                     } else if closing && let Some(w) = source {
                         inputs.extend(self.value_pos(self.store.deref(w)));
                     } else {
@@ -1871,6 +1878,9 @@ impl Engine {
             let (v, inline) = match self.prog.ir(x) {
                 Ir::Unify(..) | Ir::Disjunction { .. } | Ir::Open(_) => {
                     match self.temp_inline(x, env, self.prog.pos(x)) {
+                        // NewPosf collects both the value source and the inline
+                        // conjunct. Keep the vertex until error_argument reads it.
+                        Ok(t) if error_site.is_some() => (Value::Vertex(t), Some(t)),
                         Ok(t) => (self.value_of(t), Some(t)),
                         Err(b) => (b, None),
                     }

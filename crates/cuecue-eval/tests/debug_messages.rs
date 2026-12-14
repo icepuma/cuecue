@@ -584,3 +584,46 @@ fn export_places_a_selected_cycle_at_the_disjunction() {
         assert_eq!(rt.path_string(err.path.as_deref().unwrap()), path, "{src}");
     }
 }
+
+#[test]
+fn inline_error_arguments_keep_the_type_and_conjunct_positions() {
+    for (expr, label, positions) in [
+        ("_ & int", "int", &[0, 4][..]),
+        ("((string)) & _", "string", &[0, 2]),
+        ("_ & (null)", "null", &[0, 5]),
+        ("_ & _", "_", &[0]),
+        ("_ & int8", "int8", &[0]),
+        ("_ & 1", "1", &[]),
+        ("1 & 2", "(1 & 2)", &[0]),
+    ] {
+        let src = format!(r#"a:error("\({expr})")"#);
+        let (mut rt, root) = compile(&src);
+        let errors = rt.export_json(root).unwrap_err();
+        assert_eq!(errors.len(), 1, "{src}");
+        let err = &errors[0].err;
+        assert_eq!(err.msg, label, "{src}");
+        let mut offsets: Vec<_> = err.pos.iter().map(|pos| pos.offset as usize).collect();
+        offsets.sort_unstable();
+        let start = src.find(expr).unwrap();
+        let mut expected = vec![src.find("error(").unwrap()];
+        expected.extend(positions.iter().map(|n| start + n));
+        assert_eq!(offsets, expected, "{src}");
+    }
+}
+
+#[test]
+fn shared_inline_error_arguments_keep_the_reference() {
+    for (value, want) in [
+        ("{x:1}", "~(i)"),
+        ("[1]", "~(i)"),
+        ("[]", "value at path 'i'"),
+        ("{}", "value at path 'i'"),
+    ] {
+        let src = format!(
+            r#"i:{value}
+j:i
+a:error("\(j & _)")"#
+        );
+        message(&src, want, Some("j & _"));
+    }
+}
