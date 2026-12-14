@@ -57,10 +57,11 @@ impl Runtime {
         Self::from_engine(Engine::new(Arc::new(registry)))
     }
 
-    /// Start with empty arenas, the same builtins and fresh evaluation budgets.
+    /// Start with empty arenas, the host's builtins and fresh evaluation budgets.
+    /// Builtins imported with transferred values belong to the old arena.
     #[must_use]
     pub fn fresh(&self) -> Self {
-        let mut engine = Engine::new(Arc::clone(&self.eng.registry));
+        let mut engine = Engine::new(Arc::clone(&self.eng.host_registry));
         engine.limits = self.eng.limits;
         engine.size_limits = self.eng.size_limits;
         engine.sort_fields = self.eng.sort_fields;

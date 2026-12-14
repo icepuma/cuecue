@@ -59,3 +59,37 @@ fn frozen_callback_arguments_retain_their_sources() -> Result<(), Error> {
     );
     Ok(())
 }
+
+#[test]
+fn scalar_arguments_keep_their_own_positions_across_a_transfer() -> Result<(), Error> {
+    let mut registry = cuecue::registry();
+    registry.register(Package::new("host").dyn_func(
+        "Check",
+        &[Kind::INT, Kind::INT],
+        Kind::INT,
+        Mode::Concrete,
+        Arc::new(|call| {
+            Context::in_call(call, |ctx, args| {
+                let mut worker = Context::new();
+                let mut values = Vec::new();
+                for (&arg, text) in args.iter().zip(["41", "42"]) {
+                    assert_eq!(ctx.source(arg).expect("argument source").text(), text);
+                    values.push(ctx.freeze(arg).thaw(&mut worker));
+                }
+                let conflict = worker.unify(&values);
+                let error = worker
+                    .export_json(conflict)
+                    .expect_err("different integers");
+                assert_eq!(
+                    error.diagnostics[0].positions,
+                    ["./input.cue:2:15", "./input.cue:2:19"]
+                );
+            });
+            Ok(Val::int(42))
+        }),
+    ));
+    let mut ctx = Context::with_registry(registry);
+    let value = ctx.compile_str("input.cue", "import \"host\"\nx: host.Check(41, 42)")?;
+    assert_eq!(ctx.export_json(value)?, r#"{"x":42}"#);
+    Ok(())
+}

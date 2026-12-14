@@ -1,6 +1,7 @@
 //! CUE v0.18.0 cross-context operations from `cue/concurrent_test.go`
 //! and the nested `NewList` case from `cue/context_test.go`.
 use cuecue::{CompileOptions, Context, Error, Selector};
+use std::sync::Arc;
 
 #[test]
 fn unify_retains_defaults_after_source_is_dropped() -> Result<(), Error> {
@@ -44,6 +45,22 @@ fn fill_path_preserves_shared_parents() -> Result<(), Error> {
     let filled = dst.fill_path(base, &[Selector::Field("a")], values[1])?;
     let filled = dst.fill_path(filled, &[Selector::Field("b")], values[2])?;
     assert_eq!(dst.export_json(filled)?, r#"{"a":42,"b":"hello"}"#);
+    Ok(())
+}
+
+#[test]
+fn a_stopped_import_does_not_link_the_error_to_itself() -> Result<(), Error> {
+    let mut src = Context::new();
+    let root = src.compile_str("src.cue", "a: {v: 1}, b: a")?;
+    let field = src.lookup(root, "b.v").expect("shared field");
+    assert_eq!(src.path_string(field), "b.v");
+    let mut dst = Context::new();
+    dst.cancel_token().cancel();
+    let imported = dst.import_values(&src, &[root, field]);
+    assert_eq!(dst.stop_reason(), Some("evaluation cancelled"));
+    assert_eq!(imported[0], imported[1]);
+    assert_eq!(dst.parent(imported[1]), None);
+    assert_eq!(dst.path(imported[1]), []);
     Ok(())
 }
 
@@ -146,27 +163,50 @@ fn scope_requires_an_imported_value() {
     let _ = Context::new().compile_str_with("local.cue", "b:a", options);
 }
 
-#[test]
-fn imported_host_functions_do_not_replace_local_packages() -> Result<(), Error> {
+fn host_context(offset: Arc<i64>) -> Context {
     use cuecue::{
         Kind,
         builtin::{Mode, Package, Val},
     };
-    use std::sync::Arc;
-    fn context(offset: i64) -> Context {
-        let mut registry = cuecue::registry();
-        registry.register(Package::new("host").dyn_func(
-            "Add",
-            &[Kind::INT],
-            Kind::INT,
-            Mode::Concrete,
-            Arc::new(move |c| Ok(Val::int(c.int(0)? + offset))),
-        ));
-        Context::with_registry(registry)
-    }
-    let mut src = context(10);
+    let mut registry = cuecue::registry();
+    registry.register(Package::new("host").dyn_func(
+        "Add",
+        &[Kind::INT],
+        Kind::INT,
+        Mode::Concrete,
+        Arc::new(move |c| Ok(Val::int(c.int(0)? + *offset))),
+    ));
+    Context::with_registry(registry)
+}
+
+#[test]
+fn fresh_releases_imported_callbacks_and_keeps_host_callbacks() -> Result<(), Error> {
+    let offset = Arc::new(10);
+    let imported = Arc::downgrade(&offset);
+    let mut src = host_context(offset);
     let schema = src.compile_str("src.cue", "import \"host\"\nx:int, y:host.Add(x)")?;
-    let mut dst = context(20);
+    let frozen = src.freeze(schema);
+    drop(src);
+    let mut worker = host_context(Arc::new(20));
+    let local = frozen.thaw(&mut worker);
+    drop(frozen);
+    assert!(imported.upgrade().is_some());
+    let data = worker.compile_str("data.cue", "x:1")?;
+    let result = worker.unify(&[local, data]);
+    assert_eq!(worker.export_json(result)?, r#"{"x":1,"y":11}"#);
+
+    worker = worker.fresh();
+    assert!(imported.upgrade().is_none());
+    let result = worker.compile_str("local.cue", "import \"host\"\nz:host.Add(1)")?;
+    assert_eq!(worker.export_json(result)?, r#"{"z":21}"#);
+    Ok(())
+}
+
+#[test]
+fn imported_host_functions_do_not_replace_local_packages() -> Result<(), Error> {
+    let mut src = host_context(Arc::new(10));
+    let schema = src.compile_str("src.cue", "import \"host\"\nx:int, y:host.Add(x)")?;
+    let mut dst = host_context(Arc::new(20));
     let schema = dst.import_value(&src, schema);
     drop(src);
     let data = dst.compile_str("dst.cue", "import \"host\"\nx:1, z:host.Add(x)")?;

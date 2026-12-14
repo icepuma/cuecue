@@ -17,6 +17,8 @@ use std::collections::HashMap;
 #[derive(Debug, Default)]
 pub struct Imported {
     pub roots: Vec<VertexId>,
+    /// The common error vertex if a host limit or cancellation stopped the batch.
+    pub error: Option<VertexId>,
     /// Original file numbers in destination order, starting at `first_file`.
     pub files: Vec<u32>,
     /// Source and destination package identities.
@@ -111,6 +113,7 @@ impl Runtime {
         }
         Imported {
             roots,
+            error: t.dst.import_error,
             files: t.files,
             packages: t.packages,
         }

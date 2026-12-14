@@ -665,7 +665,8 @@ impl Call<'_> {
             .args
             .clone()
             .into_iter()
-            .map(|a| self.eng.value_vertex(a))
+            .enumerate()
+            .map(|(i, a)| self.argument_vertex(i, a))
             .collect();
         self.lend_runtime(|rt| f(rt, &args))
     }
@@ -785,7 +786,14 @@ impl Call<'_> {
             .checked_sub(usize::from(self.in_validator()))
             .and_then(|index| self.exprs.get(index))
             .map(|&expr| self.eng.eval_operand(expr, self.env));
-        let v = match self.args.get(i).cloned().or(source).unwrap_or(Value::Top) {
+        let value = self.args.get(i).cloned().or(source).unwrap_or(Value::Top);
+        let v = self.argument_vertex(i, value);
+        self.eng.finalize_schema(v);
+        Val(Value::Vertex(v))
+    }
+
+    fn argument_vertex(&mut self, i: usize, value: Value) -> VertexId {
+        match value {
             Value::Vertex(v) => v,
             value => {
                 // value.Make wraps a scalar in a root conjunct. Encode finalizes
@@ -796,9 +804,7 @@ impl Call<'_> {
                 self.eng.stat_detached(v);
                 v
             }
-        };
-        self.eng.finalize_schema(v);
-        Val(Value::Vertex(v))
+        }
     }
 
     /// The kind of a value (`Kind::TOP` if not yet known).

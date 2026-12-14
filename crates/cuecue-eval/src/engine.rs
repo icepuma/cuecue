@@ -139,6 +139,8 @@ pub struct Engine {
     tracking: Option<Box<reads::Tracking>>,
     pub(crate) prog: Program,
     pub(crate) int: Interner,
+    /// The host registry before transferred graphs add private packages and functions.
+    pub(crate) host_registry: Arc<Registry>,
     pub(crate) registry: Arc<Registry>,
     pub(crate) pkgs: Vec<PkgEntry>,
     pub(crate) store: Store,
@@ -273,6 +275,7 @@ impl Engine {
             tracking: None,
             prog: Program::default(),
             int: Interner::default(),
+            host_registry: Arc::clone(&registry),
             registry,
             pkgs: Vec::new(),
             store: Store::default(),

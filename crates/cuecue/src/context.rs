@@ -1454,6 +1454,11 @@ impl Context {
                 .into_iter()
                 .map(|file| source.sources().files[file as usize].clone()),
         );
+        // A stopped batch has no parent links. Rebuilding them would make
+        // the error its own parent at each selector through an alias.
+        if let Some(error) = imported.error {
+            return vec![self.id.value(error); values.len()];
+        }
         let mut start = 0;
         ends.into_iter()
             .map(|end| {
