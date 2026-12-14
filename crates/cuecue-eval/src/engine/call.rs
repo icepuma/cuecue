@@ -514,7 +514,7 @@ impl Engine {
         // replaces the error (Go's `CallCtxt.invalidArgType`): the last one is reported.
         let mut non_concrete = None;
         // A validator is checked without a call (`validateWithBuiltin`): no call position.
-        let call_pos = (!pos.is_none()).then_some(pos);
+        let call_pos = validation.is_none().then_some(pos);
         for (i, v) in vals.into_iter().enumerate() {
             // or keeps a non-concrete list, but still checks the list parameter.
             if func.raw && self.registry.lookup("", "or") != Some(f) {
@@ -589,6 +589,29 @@ impl Engine {
         }
     }
 
+    /// Go's `Builtin.call` checks the parameter kind before invoking the
+    /// builtin. This diagnostic is independent of the validator result.
+    pub(crate) fn argument_kind_error(
+        &mut self,
+        func: &Func,
+        i: usize,
+        value: &Value,
+        form: ArgumentForm,
+        kind: Kind,
+    ) -> Option<Bottom> {
+        if kind.overlaps(param_kind(func, i)) {
+            return None;
+        }
+        let shown = self.fmt_argument(value, form);
+        Some(Bottom::eval(format!(
+            "cannot use {shown} (type {}) as {} in argument {} to {}",
+            kind.name(),
+            func.params[i].name(),
+            i + 1,
+            func.name
+        )))
+    }
+
     /// Argument `i` of a call to `func`, checked as Go checks it before the call: its kind
     /// must fit the parameter's and a scalar must be concrete. A list or struct is passed as
     /// is; the builtin judges its contents (`json.Marshal` reports what is incomplete).
@@ -635,13 +658,7 @@ impl Engine {
         {
             self.freeze_fields(self.store.deref(w), super::fields::FieldRead::Reference(at));
         }
-        // A string is accepted where bytes are (Go declares those `bytes | string`).
-        let pk = match func.params[i] {
-            Kind::BYTES => Kind::BYTES | Kind::STRING,
-            pk => pk,
-        };
-        if !k.overlaps(pk) {
-            let s = self.fmt_argument(&c, form);
+        if let Some(err) = self.argument_kind_error(func, i, &c, form, k) {
             // Go's `addErrf(code, Pos(a), …, a, …)`: at the argument's value, if it has a
             // position, then at where the argument is written (`appendNodePositions`).
             let at = if arg.is_some() {
@@ -649,14 +666,7 @@ impl Engine {
             } else {
                 self.arg_pos(v, arg).first().copied().unwrap_or(Pos::NONE)
             };
-            let mut b = Bottom::eval(format!(
-                "cannot use {s} (type {}) as {} in argument {} to {}",
-                k.name(),
-                func.params[i].name(),
-                i + 1,
-                func.name
-            ))
-            .at(at);
+            let mut b = err.at(at);
             if form == ArgumentForm::Value {
                 b = b.primary_if_placed();
                 if let Value::Vertex(w) = &c {
@@ -671,6 +681,7 @@ impl Engine {
         if func.raw {
             return Ok(c);
         }
+        let pk = param_kind(func, i);
         // A list parameter is read by the builtin itself (Go's `getList`, `cue.Value.List`),
         // which reports a value that is not a list yet.
         if !func.value_args
@@ -690,11 +701,9 @@ impl Engine {
             // (`mkErr`), wrapped by `finishCall` at the call. An argument to a parameter of
             // choices was unified with them in a new vertex first (`applyParamTypes`), which
             // has no position.
-            let mut b = Bottom::incomplete(format!(
-                "error in call to {}: non-concrete {what}",
-                func.name
-            ));
+            let mut b = Bottom::incomplete(format!("non-concrete {what}"));
             if let Some(p) = call_pos {
+                b.prepend(&format!("error in call to {}", func.name));
                 b = b.at(p);
                 if pk != Kind::TOP && k != Kind::TOP && !choices {
                     let at = self.arg_pos(&c, arg);

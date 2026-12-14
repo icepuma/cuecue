@@ -5,10 +5,11 @@ mod function;
 use std::cmp::Ordering;
 use std::collections::HashSet;
 
-use crate::inspect::{Constraint, Literal};
+use crate::ir::BoundOp;
 use crate::kind::Kind;
 use crate::runtime::Runtime;
 use crate::store::VertexId;
+use crate::value::{Value, scalar_eq};
 use crate::{Bottom, ExportError, Label};
 
 /// Options for Go CUE's `Value.Subsume`.
@@ -39,6 +40,7 @@ struct Sub {
 }
 
 enum Failure {
+    Validator(Box<Bottom>),
     List(VertexId),
     Absent(Label),
     Field(Label, VertexId),
@@ -54,43 +56,26 @@ impl Sub {
     }
 }
 
-fn same(a: &Literal, b: &Literal) -> bool {
-    match (a, b) {
-        (Literal::Null, Literal::Null) => true,
-        (Literal::Bool(x), Literal::Bool(y)) => x == y,
-        (Literal::Num(x), Literal::Num(y)) => x.compare(y) == Ordering::Equal,
-        (Literal::String(x), Literal::String(y)) => x == y,
-        (Literal::Bytes(x), Literal::Bytes(y)) => x == y,
-        _ => false,
-    }
-}
-
 /// Whether bound `b` (of the subsumed value) implies bound `a`.
-fn implies(b: &Constraint, a: &Constraint) -> bool {
-    let (Constraint::Bound { op: ao, value: av }, Constraint::Bound { op: bo, value: bv }) = (a, b)
-    else {
-        return match (a, b) {
-            (
-                Constraint::Validator { name: an, args: aa },
-                Constraint::Validator { name: bn, args: ba },
-            ) => an == bn && aa.len() == ba.len() && aa.iter().zip(ba).all(|(x, y)| same(x, y)),
-            _ => false,
-        };
+fn implies(b: &Value, a: &Value) -> bool {
+    use BoundOp::{Ge, Gt, Le, Lt, Ne};
+    let (Value::Bound(ao, av), Value::Bound(bo, bv)) = (a, b) else {
+        return false;
     };
-    if ao == bo && same(av, bv) {
+    if ao == bo && scalar_eq(av, bv) {
         return true;
     }
-    let c = match (av, bv) {
-        (Literal::Num(x), Literal::Num(y)) => y.compare(x),
-        (Literal::String(x), Literal::String(y)) => y.cmp(x),
-        (Literal::Bytes(x), Literal::Bytes(y)) => y.cmp(x),
+    let c = match (av.as_ref(), bv.as_ref()) {
+        (Value::Num(x), Value::Num(y)) => y.compare(x),
+        (Value::Str(x), Value::Str(y)) => y.cmp(x),
+        (Value::Bytes(x), Value::Bytes(y)) => y.cmp(x),
         _ => return false,
     };
     match (*ao, *bo) {
-        (">=", ">=" | ">") | (">" | "!=", ">") => c != Ordering::Less,
-        (">" | "!=", ">=") => c == Ordering::Greater,
-        ("<=", "<=" | "<") | ("<" | "!=", "<") => c != Ordering::Greater,
-        ("<" | "!=", "<=") => c == Ordering::Less,
+        (Ge, Ge | Gt) | (Gt | Ne, Gt) => c != Ordering::Less,
+        (Gt | Ne, Ge) => c == Ordering::Greater,
+        (Le, Le | Lt) | (Lt | Ne, Lt) => c != Ordering::Greater,
+        (Lt | Ne, Le) => c == Ordering::Less,
         _ => false,
     }
 }
@@ -152,6 +137,7 @@ impl Runtime {
         let mut missing = None;
         for failure in s.failures.into_iter().flatten() {
             let err = match failure {
+                Failure::Validator(err) => *err,
                 Failure::Absent(f) => Bottom::eval(format!(
                     "regular field is constraint in subsumed value: {}",
                     self.label_selector(f)
@@ -275,36 +261,93 @@ impl Runtime {
         if kb == Kind::BOTTOM {
             return true;
         }
-        if ka == Kind::LIST && kb != Kind::LIST {
-            return s.fail(Failure::List(b));
+        let wa = self.resolved(a);
+        let x = self.eng.store.v(wa);
+        if x.is_list {
+            if !self.eng.store.v(wb).is_list {
+                return s.fail(Failure::List(b));
+            }
+            return self.list_subsumes(a, b, s);
+        }
+        if x.is_struct {
+            return self.eng.store.v(wb).is_struct && self.struct_subsumes(a, b, s);
         }
         if (kb | ka) != ka {
+            // A validator on the left reports the builtin argument error
+            // before validation. Only diagnostic comparisons need its text.
+            if s.failures.is_some() {
+                let checks = x.constraints().to_vec();
+                for (check, _) in checks {
+                    if let Value::Validator(vd) = check
+                        && let Some(func) = self.eng.registry.func(vd.func).cloned()
+                        && let Some(err) = self.eng.argument_kind_error(
+                            &func,
+                            0,
+                            &Value::Vertex(wb),
+                            crate::builtin::ArgumentForm::Value,
+                            kb,
+                        )
+                    {
+                        let err = err.at_all(&self.eng.value_pos(wb)).primary_if_placed();
+                        return s.fail(Failure::Validator(Box::new(err)));
+                    }
+                }
+            }
             return false;
         }
         if ka == Kind::FUNC {
             return self.function_subsumes(a, b, s);
         }
-        let (la, lb) = (self.literal(a), self.literal(b));
-        if let Some(la) = la {
-            return lb.is_some_and(|lb| same(&la, &lb));
+        let left = self.eng.value_of(wa);
+        let right = self.eng.value_of(wb);
+        if left.is_concrete_scalar() {
+            return scalar_eq(&left, &right);
         }
-        if lb.is_some() {
-            let u = self.unify(&[a, b]);
-            return self.validate(u, false).is_empty();
-        }
-        let cb = self.constraints(b);
-        if !self
-            .constraints(a)
-            .iter()
-            .all(|c| cb.iter().any(|d| implies(d, c)))
-        {
-            return false;
-        }
-        if ka == Kind::STRUCT && kb == Kind::STRUCT {
-            return self.struct_subsumes(a, b, s);
-        }
-        if ka == Kind::LIST && kb == Kind::LIST {
-            return self.list_subsumes(a, b, s);
+        self.constraints_subsume(wa, wb, &right, s)
+    }
+
+    /// Go's `subsumer.values` invokes a validator on the right operand.
+    /// Keep the original argument values, including composite schemas.
+    fn constraints_subsume(
+        &mut self,
+        a: VertexId,
+        b: VertexId,
+        right: &Value,
+        s: &mut Sub,
+    ) -> bool {
+        let checks = self.eng.store.v(a).constraints().to_vec();
+        for (check, _) in checks {
+            match &check {
+                Value::Validator(vd) => {
+                    let mut pending = Vec::new();
+                    if let Err(err) = self.eng.run_validator(vd, right, &mut pending) {
+                        return s.fail(Failure::Validator(Box::new(
+                            err.at_all(&self.eng.value_pos(b)),
+                        )));
+                    }
+                    if let Some(err) = pending.first() {
+                        return s.fail(Failure::Validator(Box::new((**err).clone())));
+                    }
+                }
+                Value::Bound(op, limit) => {
+                    // Go's subsumer.bound compares concrete numbers, strings
+                    // and booleans. Other bounds require an implication.
+                    let holds = if matches!(right, Value::Num(_) | Value::Str(_) | Value::Bool(_)) {
+                        self.eng.bound_holds(*op, right, limit).unwrap_or(false)
+                    } else {
+                        self.eng
+                            .store
+                            .v(b)
+                            .constraints()
+                            .iter()
+                            .any(|(c, _)| implies(c, &check))
+                    };
+                    if !holds {
+                        return false;
+                    }
+                }
+                _ => {}
+            }
         }
         true
     }

@@ -57,11 +57,20 @@ impl Runtime {
         if x == y {
             return true;
         }
-        let (kx, ky) = (self.incomplete_kind(x), self.incomplete_kind(y));
-        // An int and a float may still be equal; other kinds may not.
-        if kx != ky && ((kx | Kind::NUMBER) != Kind::NUMBER || (ky | Kind::NUMBER) != Kind::NUMBER)
-        {
+        // A tie compares only the marked alternatives. Their individual
+        // comparisons check kinds without including any rejected arms.
+        let (dx, dy) = (self.alternatives(x), self.alternatives(y));
+        if dx.len() != dy.len() {
             return false;
+        }
+        if dx.is_empty() {
+            let (kx, ky) = (self.incomplete_kind(x), self.incomplete_kind(y));
+            // An int and a float may still be equal; other kinds may not.
+            if kx != ky
+                && ((kx | Kind::NUMBER) != Kind::NUMBER || (ky | Kind::NUMBER) != Kind::NUMBER)
+            {
+                return false;
+            }
         }
         let (fx, fy) = (self.fields(x), self.fields(y));
         let regular_only = seen.regular_only;
@@ -79,6 +88,12 @@ impl Runtime {
             if !fx.iter().any(|a| a.label == b.label && !a.optional) {
                 return false;
             }
+        }
+        if !dx.is_empty() {
+            return dx
+                .iter()
+                .zip(&dy)
+                .all(|(a, b)| self.equal_value(a, b, seen));
         }
         let composite = |rt: &Self, v: VertexId| {
             let s = rt.eng.store.v(v);
@@ -98,20 +113,8 @@ impl Runtime {
         }
     }
 
-    /// Go's `equalTerminal` on the base values: disjunctions (alternatives in order, only
-    /// the defaults if several are marked), then the value with its bounds and validators
-    /// (a `Conjunction`, in order).
+    /// Compare the base value and its ordered bounds and validators.
     fn equal_terminal(&mut self, x: VertexId, y: VertexId, seen: &mut Walk) -> bool {
-        let (dx, dy) = (self.alternatives(x), self.alternatives(y));
-        if dx.len() != dy.len() {
-            return false;
-        }
-        if !dx.is_empty() {
-            return dx
-                .iter()
-                .zip(&dy)
-                .all(|(a, b)| self.equal_value(a, b, seen));
-        }
         let (bx, by) = (self.eng.value_of(x), self.eng.value_of(y));
         if !self.equal_value(&bx, &by, seen) {
             return false;

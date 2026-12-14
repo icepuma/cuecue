@@ -483,3 +483,133 @@ fn deep_comparisons_reach_the_leaf_on_a_small_stack() {
         .join()
         .expect("comparison");
 }
+
+#[test]
+fn equality_compares_only_the_selected_alternatives() -> Result<(), cuecue::Error> {
+    let mut ctx = Context::new();
+    for (right, expected) in [
+        ("1 | 2", true),
+        ("*1 | *2 | bool", true),
+        ("*1 | *2 | float", true),
+        ("1 | 2 | string", false),
+        ("2 | 1", false),
+        ("1", false),
+    ] {
+        let root = ctx.compile_str("eq.cue", &format!("a: *1 | *2 | string\nb: {right}"))?;
+        let a = ctx.lookup(root, "a").expect("left");
+        let b = ctx.lookup(root, "b").expect("right");
+        assert_eq!(ctx.equals(a, b), expected, "{right}");
+        assert_eq!(ctx.equals(b, a), expected, "{right}");
+        let d = ctx.default(a).expect("tie");
+        assert_eq!(ctx.equals(d, b), expected, "{right}");
+    }
+    Ok(())
+}
+
+#[test]
+fn subsumption_runs_validators_on_the_right_operand() {
+    for raw in [false, true] {
+        let options = SubsumeOptions {
+            raw,
+            ..Default::default()
+        };
+        check(
+            options,
+            "import \"strings\"\n",
+            &[
+                ("strings.MinRunes(1)", "strings.MinRunes(1)", false),
+                ("strings.MinRunes(1)", "strings.MinRunes(2)", false),
+                ("strings.MinRunes(1)", "string", false),
+                ("strings.MinRunes(1)", "\"s\"", true),
+                ("strings.MinRunes(1)", "\"\"", false),
+            ],
+        );
+        check(
+            options,
+            "import \"list\"\n",
+            &[
+                ("[...int]", "list.MinItems(1)", false),
+                ("[...]", "list.UniqueItems", false),
+                ("list.MinItems(1)", "list.MinItems(1)", false),
+                ("list.MinItems(1)", "[int]", true),
+                ("list.MinItems(1)", "[1]", true),
+                ("list.MinItems(1)", "[]", false),
+                ("list.MinItems(1)", "[1,2,...]", true),
+                ("list.MinItems(1)", "[1,2] | [3]", true),
+                ("list.MatchN(1, int)", "list.MatchN(1, string)", false),
+                ("list.MatchN(1, int)", "list.MatchN(1, int)", false),
+                ("list.UniqueItems", "[1, 2]", true),
+                ("list.UniqueItems", "[1, 1]", false),
+                ("list.UniqueItems", "[int, int]", false),
+            ],
+        );
+        check(
+            options,
+            "",
+            &[
+                (">'a'", "'b'", false),
+                (">'a'", ">'b'", true),
+                ("!=null", "'b'", false),
+                ("!=null", "1", true),
+                ("matchN(1,[int])", "int", true),
+                ("matchN(1,[int])", "1", true),
+            ],
+        );
+    }
+}
+
+#[test]
+fn validator_equality_and_subsumption_are_distinct() -> Result<(), cuecue::Error> {
+    let mut ctx = Context::new();
+    let root = ctx.compile_str(
+        "sub.cue",
+        "import \"strings\"\na: strings.MinRunes(1)\nb: strings.MinRunes(1)\nc: 1",
+    )?;
+    let a = ctx.lookup(root, "a").expect("left");
+    let b = ctx.lookup(root, "b").expect("right");
+    assert!(ctx.equals(a, b));
+    assert!(ctx.subsumes(a, a));
+    let err = ctx.subsume(a, b).expect_err("incomplete string");
+    assert_eq!(
+        err.summary(),
+        "invalid value strings.MinRunes(1) (does not satisfy strings.MinRunes(1)): non-concrete value string (and 1 more errors)"
+    );
+    let c = ctx.lookup(root, "c").expect("integer");
+    let err = ctx.subsume(a, c).expect_err("wrong argument kind");
+    assert_eq!(
+        err.summary(),
+        "cannot use 1 (type int) as string in argument 1 to strings.MinRunes (and 1 more errors)"
+    );
+    assert_eq!(err.error.diagnostics[0].positions, ["./sub.cue:4:4"]);
+    Ok(())
+}
+
+#[test]
+fn incomplete_validator_arguments_keep_the_validation_context() -> Result<(), cuecue::Error> {
+    let mut ctx = Context::new();
+    for (expr, message, columns) in [
+        (
+            r#"strings.MinRunes(int) & "abc""#,
+            r#"invalid value "abc" (does not satisfy strings.MinRunes(int)): non-concrete value int"#,
+            vec![4, 21, 28],
+        ),
+        (
+            "strings.MinRunes(string, 1)",
+            "error in call to strings.MinRunes: non-concrete value string",
+            vec![4, 21],
+        ),
+        (
+            r#"strings.MinRunes(1) & """#,
+            r#"invalid value "" (does not satisfy strings.MinRunes(1))"#,
+            vec![4, 21, 26],
+        ),
+    ] {
+        let v = ctx.compile_str("arg.cue", &format!("import \"strings\"\na: {expr}"))?;
+        let err = ctx.export_json(v).expect_err("invalid");
+        let d = &err.diagnostics[0];
+        assert_eq!(d.msg, message);
+        let expected: Vec<_> = columns.iter().map(|n| format!("./arg.cue:2:{n}")).collect();
+        assert_eq!(d.positions, expected);
+    }
+    Ok(())
+}
