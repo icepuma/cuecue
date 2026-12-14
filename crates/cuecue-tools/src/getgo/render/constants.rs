@@ -1084,6 +1084,36 @@ impl super::Extractor<'_> {
             .flatten()
     }
 
+    // go/types.goVal only uses exactly representable floating-point values.
+    // An interface switch gives an untyped case its default type without
+    // rounding its value. A concrete floating-point switch rounds first.
+    pub(in crate::getgo) fn switch_key(
+        &self,
+        site: &crate::getgo::check::Ty<'_>,
+        target: &str,
+        dynamic: bool,
+    ) -> Option<(MapKey, String)> {
+        let (value, _) = self.optional_constant(site, site.x)?;
+        if let Constant::Str(bytes) = value {
+            let text = Constant::string_diagnostic(&bytes);
+            return Some((MapKey::String(bytes), text));
+        }
+        let Constant::Num(n) = value.clone().converted(Some(target))? else {
+            return None;
+        };
+        if n.float {
+            if dynamic
+                && let Constant::Num(original) = value
+                && !original.compare(&n).is_eq()
+            {
+                return None;
+            }
+        } else if i64::try_from(&n.n).is_err() && u64::try_from(&n.n).is_err() {
+            return None;
+        }
+        Some((MapKey::Real(n.reduced_fraction()), n.diagnostic()))
+    }
+
     /// go/types.keyVal after assignment to the map key type. The caller
     /// supplies the defaulted basic type for interface keys and checks
     /// dynamic type identity separately.

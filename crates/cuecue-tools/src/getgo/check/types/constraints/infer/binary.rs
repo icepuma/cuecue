@@ -379,8 +379,7 @@ impl Ty<'_> {
 impl Actual<'_> {
     fn assignable_for_comparison(&self, other: &Self) -> bool {
         if self.untyped == Some("nil") {
-            return other.ty.signature.is_some()
-                || other.ty.underlying_types().all(|u| assign::nilable(&u));
+            return other.ty.underlying_types().all(|u| assign::nilable(&u));
         }
         other.untyped != Some("nil") && assign::failure(&self.ty, &other.ty).is_none()
     }

@@ -3,7 +3,8 @@
 use super::{Actual, Diagnostic, Expr, Mode, Ty};
 
 pub(super) fn nilable(ty: &Ty<'_>) -> bool {
-    ty.interface()
+    ty.signature.is_some()
+        || ty.interface()
         || matches!(
             ty.x,
             Expr::Star { .. }

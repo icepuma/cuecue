@@ -1,7 +1,7 @@
 //! Clause checks from go/types/stmt.go. Defaults precede all other clause
 //! diagnostics. Case values are checked immediately before their statements.
 use super::super::{Actual, Ty, methods, values};
-use super::{BlockStmt, Body, Branches, Context, Expr, Local, Stmt, Token, assign, is_type};
+use super::{BlockStmt, Body, Branches, Context, Expr, Local, Stmt, Token, assign};
 use crate::getgo::render::MapKey;
 use std::collections::{BTreeMap, btree_map::Entry};
 
@@ -61,25 +61,7 @@ impl<'a> Body<'a> {
         let type_case = matches!(s, Stmt::TypeSwitch { .. });
         match s {
             Stmt::Switch { tag: Some(x), .. } => {
-                if let Some(arg) = Self::value(c, x) {
-                    let ty = &arg.ty;
-                    if arg.untyped == Some("nil") {
-                        c.error(x.pos(), "use of untyped nil in switch expression");
-                    } else if !assign::nilable(&ty.underlying())
-                        && ty.incomparable_cause().is_some()
-                    {
-                        c.error(
-                            x.pos(),
-                            format!(
-                                "cannot switch on {} ({} is not comparable)",
-                                arg.operand(&c.ty(x)),
-                                ty.text()
-                            ),
-                        );
-                    } else {
-                        tag = Some((arg.ty, c.file.operand_text(x)));
-                    }
-                }
+                tag = self.switch_tag(c, x).map(|ty| (ty, c.file.operand_text(x)));
             }
             Stmt::Switch { tag: None, .. } => {
                 tag = Some((
@@ -106,8 +88,7 @@ impl<'a> Body<'a> {
                     _ => return,
                 };
                 if let Expr::TypeAssert { x, .. } = rhs
-                    && self.expr(c, x)
-                    && let Some(base) = Self::value(c, x)
+                    && let Some(base) = self.control_expr(c, x)
                 {
                     if base.ty.bound().is_some() {
                         c.error(
@@ -142,10 +123,10 @@ impl<'a> Body<'a> {
             for x in list {
                 if type_case {
                     typ = self.case_type(c, x, guard.as_ref(), &mut seen);
-                } else if self.expr(c, x)
+                } else if let Some(arg) = self.control_expr(c, x)
                     && let Some((ty, name)) = &tag
                 {
-                    self.case_value(c, x, ty, name, &mut seen);
+                    Self::case_value(c, arg, ty, name, &mut seen);
                 }
             }
             let start = self.locals.len();
@@ -226,36 +207,64 @@ impl<'a> Body<'a> {
         (!nil).then_some(x)
     }
 
+    // go/types assigns the switch expression to an implicit variable.
+    // If it fails, still check each case expression on its own.
+    fn switch_tag(&mut self, c: &mut Context<'a>, x: &'a Expr) -> Option<Ty<'a>> {
+        let arg = self.control_expr(c, x)?;
+        if arg.untyped == Some("nil") {
+            c.error(x.pos(), "use of untyped nil in switch expression");
+            return None;
+        }
+        let site = c.ty(x);
+        match assign::check_value(&site, &arg, &arg.ty, || "switch expression".into()) {
+            Ok(errors) => c.report(errors),
+            Err((pos, msg)) => {
+                c.error(pos, msg);
+                return None;
+            }
+        }
+        if !assign::nilable(&arg.ty.underlying()) && arg.ty.incomparable_cause().is_some() {
+            c.error(
+                x.pos(),
+                format!(
+                    "cannot switch on {} ({} is not comparable)",
+                    arg.operand(&site),
+                    arg.ty.text()
+                ),
+            );
+            return None;
+        }
+        Some(arg.ty)
+    }
+
     fn case_value(
-        &self,
         c: &mut Context<'a>,
-        x: &'a Expr,
+        mut arg: Actual<'a>,
         tag: &Ty<'a>,
         name: &str,
         seen: &mut Cases,
     ) {
-        if self.local(x).is_none() && is_type(c.e, c.pkg, c.file, &c.bounds, x) {
-            c.error(
-                x.pos(),
-                format!("{} (type) is not an expression", c.file.operand_text(x)),
-            );
-            return;
-        }
-        let Some(mut arg) = Self::value(c, x) else {
-            return;
-        };
+        let x = arg.x;
         let site = c.ty(x);
         let base = tag.underlying();
         if arg.untyped == Some("nil") && assign::nilable(&base) {
             return;
         }
-        if arg.untyped.is_some() && !base.interface() {
-            if let Some((pos, msg)) = arg.conversion_error(&site, tag) {
+        let dynamic = arg.untyped.is_some() && base.interface() && base.set().methods.is_empty();
+        if arg.untyped.is_some() {
+            let target = if dynamic { &arg.ty } else { tag };
+            if let Some((pos, msg)) = arg.conversion_error(&site, target) {
                 c.error(pos, msg);
-                return;
+                // For an empty interface, conversion to the interface succeeded.
+                // Defaulting may report overflow while the case still has a value.
+                if !dynamic {
+                    return;
+                }
             }
-            c.report(site.update_expr_type(x, tag));
-            arg.ty = tag.clone();
+            c.report(site.update_expr_type(x, target));
+            if !dynamic {
+                arg.ty.clone_from(tag);
+            }
         }
         let ty = &arg.ty;
         let cause = if assign::failure(ty, tag).is_some() && assign::failure(tag, ty).is_some() {
@@ -281,7 +290,7 @@ impl<'a> Body<'a> {
         if matches!(n.name.as_str(), "bool" | "complex64" | "complex128") {
             return;
         }
-        let Some((id, text)) = c.e.map_key(&site, &n.name) else {
+        let Some((id, text)) = c.e.switch_key(&site, &n.name, dynamic) else {
             return;
         };
         match seen.entry((ty.key(), Some(id))) {

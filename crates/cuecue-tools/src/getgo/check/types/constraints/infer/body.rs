@@ -376,7 +376,9 @@ impl<'a> Body<'a> {
                 true
             });
         }
-        valid && !checks.invalid.contains(&std::ptr::from_ref(x))
+        valid
+            && !checks.invalid.contains(&std::ptr::from_ref(x))
+            && !checks.invalid.contains(&std::ptr::from_ref(x.unparen()))
     }
 
     fn expression_statement(&mut self, c: &mut Context<'a>, x: &'a Expr, keyword: Option<&str>) {
@@ -442,9 +444,19 @@ impl<'a> Body<'a> {
         }
     }
 
+    // Control expressions have no assignment target that could supply
+    // missing type arguments for a generic function.
+    fn control_expr(&mut self, c: &mut Context<'a>, x: &'a Expr) -> Option<Actual<'a>> {
+        let mut arg = self.single_expr(c, x)?;
+        if let Err((pos, msg)) = arg.instantiate_without_target(c.file) {
+            c.error(pos, msg);
+            return None;
+        }
+        Some(arg)
+    }
+
     fn condition(&mut self, c: &mut Context<'a>, x: &'a Expr, kind: &str) {
-        if self.expr(c, x)
-            && let Some(v) = Self::value(c, x)
+        if let Some(v) = self.control_expr(c, x)
             && !v.ty.all_basic(|s| s == "bool")
         {
             c.error(
@@ -667,9 +679,6 @@ impl<'a> Body<'a> {
             Stmt::Switch { init, body, .. } | Stmt::TypeSwitch { init, body, .. } => {
                 if let Some(i) = init {
                     self.stmt(c, i, nested);
-                }
-                if let Stmt::Switch { tag: Some(tag), .. } = s {
-                    self.expr(c, tag);
                 }
                 self.switch(c, s, body, scope);
             }
