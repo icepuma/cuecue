@@ -968,6 +968,15 @@ impl<'a> Writer<'a> {
     }
 }
 
+#[derive(Eq, Ord, PartialEq, PartialOrd)]
+pub(in crate::getgo) enum MapKey {
+    Bool(bool),
+    String(Vec<u8>),
+    Real((IBig, IBig)),
+    LargeInteger((*const Expr, usize)),
+    Complex((IBig, IBig), (IBig, IBig)),
+}
+
 impl super::Extractor<'_> {
     // Runtime expressions are legal in variable initializers. An invalid
     // constant still has to report its original diagnostic.
@@ -992,16 +1001,7 @@ impl super::Extractor<'_> {
         file: &crate::getgo::File,
         x: &Expr,
         target: &str,
-    ) -> Option<(impl Ord + use<>, String)> {
-        #[derive(Eq, Ord, PartialEq, PartialOrd)]
-        enum Key {
-            Bool(bool),
-            String(Vec<u8>),
-            Real((IBig, IBig)),
-            LargeInteger((*const Expr, usize)),
-            Complex((IBig, IBig), (IBig, IBig)),
-        }
-
+    ) -> Option<(MapKey, String)> {
         let mut writer = Writer::empty_for(self, pkg);
         writer.require_constant = false;
         let mut origin = None;
@@ -1018,16 +1018,16 @@ impl super::Extractor<'_> {
         let real_key = |n: &Number| {
             let (num, den) = n.reduced_fraction();
             if den == IBig::ONE && i64::try_from(&num).is_err() && u64::try_from(&num).is_err() {
-                Key::LargeInteger(origin.unwrap_or((std::ptr::from_ref(x), iota)))
+                MapKey::LargeInteger(origin.unwrap_or((std::ptr::from_ref(x), iota)))
             } else {
-                Key::Real((num, den))
+                MapKey::Real((num, den))
             }
         };
         match value.converted(Some(target))? {
-            Constant::Bool(b) if target == "bool" => Some((Key::Bool(b), b.to_string())),
+            Constant::Bool(b) if target == "bool" => Some((MapKey::Bool(b), b.to_string())),
             Constant::Str(bytes) if target == "string" => {
                 let text = Constant::string_diagnostic(&bytes);
-                Some((Key::String(bytes), text))
+                Some((MapKey::String(bytes), text))
             }
             Constant::Num(n) if super::numeric(target) => {
                 if !matches!(target, "float32" | "float64") {
@@ -1043,7 +1043,7 @@ impl super::Extractor<'_> {
                 let key = if im.n == IBig::ZERO {
                     real_key(&re)
                 } else {
-                    Key::Complex(re.reduced_fraction(), im.reduced_fraction())
+                    MapKey::Complex(re.reduced_fraction(), im.reduced_fraction())
                 };
                 Some((key, text))
             }

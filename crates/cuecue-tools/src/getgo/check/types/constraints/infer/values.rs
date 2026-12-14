@@ -411,7 +411,12 @@ impl<'a> Ty<'a> {
                 ..
             } => Actual {
                 mode: Mode::CommaOk,
-                ..typed(self.at(x).single(seen)?.received_type(self).ok()?)
+                ..typed(
+                    self.at(x)
+                        .single(seen)?
+                        .channel_element(self, crate::go::ast::RECV)
+                        .ok()?,
+                )
             },
             Expr::Index { x, .. } | Expr::IndexList { x, .. } | Expr::Slice { x, .. } => {
                 let base = self.at(x).single(seen)?;

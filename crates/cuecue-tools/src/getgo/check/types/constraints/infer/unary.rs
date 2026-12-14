@@ -23,7 +23,12 @@ impl<'a> Actual<'a> {
         Ok(base.expect("underlying types always includes at least one type"))
     }
 
-    pub(super) fn received_type(&self, site: &Ty<'_>) -> Result<Ty<'a>, String> {
+    pub(super) fn channel_element(&self, site: &Ty<'_>, direction: u8) -> Result<Ty<'a>, String> {
+        let action = if direction == crate::go::ast::SEND {
+            "send to"
+        } else {
+            "receive from"
+        };
         let generic = self.ty.bound().is_some();
         let channel = self
             .ty
@@ -32,8 +37,12 @@ impl<'a> Actual<'a> {
                     return Err("no specific channel type".into());
                 };
                 let cause = match u.x {
-                    Expr::ChanType { dir, .. } if *dir == crate::go::ast::SEND => {
-                        "send-only channel"
+                    Expr::ChanType { dir, .. } if *dir & direction == 0 => {
+                        if direction == crate::go::ast::SEND {
+                            "receive-only channel"
+                        } else {
+                            "send-only channel"
+                        }
                     }
                     Expr::ChanType { .. } => return Ok(()),
                     _ => "non-channel",
@@ -44,9 +53,9 @@ impl<'a> Actual<'a> {
             .map_err(|cause| {
                 let operand = self.operand(site);
                 if generic {
-                    format!("cannot receive from {operand}: {cause}")
+                    format!("cannot {action} {operand}: {cause}")
                 } else {
-                    format!("cannot receive from {cause} {operand}")
+                    format!("cannot {action} {cause} {operand}")
                 }
             })?;
         let Expr::ChanType { value, .. } = channel.x else {
@@ -86,7 +95,7 @@ impl Context<'_> {
                 let elem = if op == Token::Mul {
                     arg.pointer_base(&site)
                 } else {
-                    arg.received_type(&site)
+                    arg.channel_element(&site, crate::go::ast::RECV)
                 };
                 let Err(reason) = elem else { return true };
                 reason

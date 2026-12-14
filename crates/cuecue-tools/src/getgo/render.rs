@@ -4,7 +4,7 @@ use super::{
     BTreeMap, BTreeSet, Decl, Expr, Extractor, FieldList, File, Package, Spec, def, exported,
     quote, tags, token,
 };
-pub(super) use constants::{Bound, ConstantError};
+pub(super) use constants::{Bound, ConstantError, MapKey};
 use cuecue_format::{FormatOptions, Node, RelPos};
 use std::fmt::Write as _;
 

@@ -1,6 +1,8 @@
 //! Statements that survive the `purgeFuncBodies` pass inside `[...]T` literals.
 //! Go filters missing returns even for these bodies (isPurgedBodyError).
-use super::{Actual, BTreeSet, Context, Expr, FuncType, Token, arity, assign};
+mod clauses;
+mod range;
+use super::{Actual, BTreeSet, Context, Expr, FuncType, Mode, Token, arity, assign, binary};
 use crate::getgo::check::{
     components, package_names,
     types::{Checker, Checks, constraints::Check, is_type, labels},
@@ -12,7 +14,7 @@ struct Local<'a> {
     typ: Option<&'a Expr>,
     init: Option<&'a Expr>,
     used: bool,
-    constant: bool,
+    kind: Token,
 }
 
 #[derive(Default, Clone, Copy)]
@@ -21,6 +23,7 @@ struct Branches {
     breaks: bool,
     fallthrough: bool,
     final_case: bool,
+    type_case: bool,
     start: usize,
 }
 
@@ -54,7 +57,7 @@ impl<'a> Body<'a> {
                         typ: field.typ.as_ref(),
                         init: None,
                         used: true,
-                        constant: false,
+                        kind: Token::Var,
                     });
                 }
             }
@@ -94,7 +97,11 @@ impl<'a> Body<'a> {
     }
 
     fn list(&mut self, c: &mut Context<'a>, list: &'a [Stmt], scope: Branches) {
-        let start = self.locals.len();
+        self.list_from(c, list, scope, self.locals.len());
+    }
+
+    fn list_from(&mut self, c: &mut Context<'a>, list: &'a [Stmt], scope: Branches, start: usize) {
+        let first = self.locals.len();
         self.next_scope += 1;
         let parent = std::mem::replace(&mut self.scope, self.next_scope);
         for (i, s) in list.iter().enumerate() {
@@ -109,7 +116,7 @@ impl<'a> Body<'a> {
                 },
             );
         }
-        self.leave(start);
+        self.leave(first);
         self.scope = parent;
     }
 
@@ -133,7 +140,7 @@ impl<'a> Body<'a> {
                 super::super::Binding {
                     typ: local.typ,
                     init: local.init,
-                    constant: local.constant,
+                    constant: local.kind == Token::Const,
                 },
             );
         }
@@ -187,7 +194,21 @@ impl<'a> Body<'a> {
             inherited: None,
         };
         if usage == "type" {
-            checker.var_type(x);
+            if let Some(local) = self.local(x) {
+                if local.kind != Token::Type {
+                    let kind = if local.kind == Token::Const {
+                        "constant"
+                    } else {
+                        "local variable"
+                    };
+                    checker.error(
+                        x.unparen().pos(),
+                        format!("{} ({kind}) is not a type", local.id.name),
+                    );
+                }
+            } else {
+                checker.type_argument(x);
+            }
         } else {
             checker.initializer_usage(x, usage);
         }
@@ -218,7 +239,7 @@ impl<'a> Body<'a> {
         valid && !checks.invalid.contains(&std::ptr::from_ref(x))
     }
 
-    fn expression_statement(&mut self, c: &mut Context<'a>, x: &'a Expr) {
+    fn expression_statement(&mut self, c: &mut Context<'a>, x: &'a Expr, keyword: Option<&str>) {
         if !self.operand(c, x, "statement") {
             return;
         }
@@ -268,7 +289,7 @@ impl<'a> Body<'a> {
         if let Some(arg) = Self::value(c, x) {
             let site = c.ty(x);
             let text = if let Some(local) = self.local(x)
-                && local.constant
+                && local.kind == Token::Const
                 && let Some(init) = local.init
                 && let Some((text, _)) = c.e.argument_constant(&site, init, None)
             {
@@ -276,7 +297,17 @@ impl<'a> Body<'a> {
             } else {
                 arg.operand(&site)
             };
-            c.error(x.pos(), format!("{text} is not used"));
+            let msg = if let Some(keyword) = keyword {
+                if matches!(x.unparen(),Expr::Call{fun,..} if is_type(c.e,c.pkg,c.file,&c.bounds,fun))
+                {
+                    format!("{keyword} requires function call, not conversion {text}")
+                } else {
+                    format!("{keyword} discards result of {text}")
+                }
+            } else {
+                format!("{text} is not used")
+            };
+            c.error(x.pos(), msg);
         }
     }
 
@@ -344,6 +375,7 @@ impl<'a> Body<'a> {
         let nested = Branches {
             fallthrough: false,
             final_case: false,
+            type_case: false,
             start,
             ..scope
         };
@@ -366,6 +398,9 @@ impl<'a> Body<'a> {
                 Token::Continue if !scope.loops => {
                     c.error(s.pos(), "continue not in for statement");
                 }
+                Token::Fallthrough if scope.type_case => {
+                    c.error(s.pos(), "cannot fallthrough in type switch");
+                }
                 Token::Fallthrough if scope.final_case => {
                     c.error(s.pos(), "cannot fallthrough final case in switch");
                 }
@@ -375,7 +410,7 @@ impl<'a> Body<'a> {
                 _ => {}
             },
             Stmt::Bad { .. } | Stmt::Empty { .. } | Stmt::Branch { .. } => {}
-            Stmt::Expr(x) => self.expression_statement(c, x),
+            Stmt::Expr(x) => self.expression_statement(c, x, None),
             Stmt::Block(b) => self.list(c, &b.list, nested),
             Stmt::Decl(d) => {
                 if let Decl::Gen { tok, specs, .. } = d.as_ref() {
@@ -418,7 +453,7 @@ impl<'a> Body<'a> {
                                         typ: typ.as_ref(),
                                         init: values.get(i),
                                         used: *tok == Token::Const,
-                                        constant: *tok == Token::Const,
+                                        kind: *tok,
                                     });
                                 }
                             }
@@ -427,7 +462,7 @@ impl<'a> Body<'a> {
                                 typ: Some(typ),
                                 init: None,
                                 used: true,
-                                constant: false,
+                                kind: Token::Type,
                             }),
                             Spec::Import { .. } => {}
                         }
@@ -462,7 +497,7 @@ impl<'a> Body<'a> {
                         if id.name == "_" {
                             continue;
                         }
-                        self.bind(c, x, false);
+                        self.bind(c, x, !matches!(tok, Token::Assign | Token::Define));
                         if *tok == Token::Define
                             && !self.locals[scope.start..]
                                 .iter()
@@ -473,7 +508,7 @@ impl<'a> Body<'a> {
                                 typ: None,
                                 init: rhs.get(i),
                                 used: false,
-                                constant: false,
+                                kind: Token::Var,
                             });
                         } else if self.local(x).is_none() {
                             self.expr(c, x);
@@ -498,16 +533,44 @@ impl<'a> Body<'a> {
                 return;
             }
             Stmt::Return { ret, results } => self.returns(c, *ret, results),
-            Stmt::IncDec { x, .. } => {
-                self.expr(c, x);
+            Stmt::IncDec { x, tok, .. } => {
+                if self.expr(c, x)
+                    && let Some(v) = Self::value(c, x)
+                {
+                    let text = c.file.operand_text(x);
+                    if !v.ty.all_basic(binary::number) {
+                        c.error(
+                            x.pos(),
+                            format!(
+                                "invalid operation: {text}{} (non-numeric type {})",
+                                tok.as_str(),
+                                v.type_name()
+                            ),
+                        );
+                    } else if !matches!(v.mode, Mode::Variable | Mode::MapIndex) {
+                        c.error(x.pos(),format!("cannot assign to {text} (neither addressable nor a map index expression)"));
+                    }
+                }
             }
-            Stmt::Send { chan, value, .. } => {
-                self.expr(c, chan);
-                self.expr(c, value);
+            Stmt::Send { chan, value, arrow } => {
+                let channel_ok = self.expr(c, chan);
+                if self.expr(c, value)
+                    && channel_ok
+                    && let Some(ch) = Self::value(c, chan)
+                    && let Some(arg) = Self::value(c, value)
+                {
+                    let site = c.ty(chan);
+                    match ch.channel_element(&site, ast::SEND) {
+                        Err(msg) => c.error(*arrow, format!("invalid operation: {msg}")),
+                        Ok(ty) => match assign::check_value(&site, &arg, &ty, || "send".into()) {
+                            Ok(errors) => c.report(errors),
+                            Err((pos, msg)) => c.error(pos, msg),
+                        },
+                    }
+                }
             }
-            Stmt::Defer { call, .. } | Stmt::Go { call, .. } => {
-                self.expr(c, call);
-            }
+            Stmt::Defer { call, .. } => self.expression_statement(c, call, Some("defer")),
+            Stmt::Go { call, .. } => self.expression_statement(c, call, Some("go")),
             Stmt::If {
                 init,
                 cond,
@@ -539,80 +602,53 @@ impl<'a> Body<'a> {
                 }
                 if let Some(p) = post {
                     self.stmt(c, p, nested);
+                    if let Stmt::Assign {
+                        tok: Token::Define,
+                        lhs,
+                        ..
+                    } = p.as_ref()
+                    {
+                        c.error(p.pos(), "cannot declare in post statement");
+                        for x in lhs {
+                            self.bind(c, x, true);
+                        }
+                    }
                 }
                 self.list(c, &body.list, cycle);
             }
-            Stmt::Range {
-                key,
-                value,
-                tok,
-                x,
-                body,
-                ..
-            } => {
-                self.expr(c, x);
-                for name in key.iter().chain(value) {
-                    if *tok == Token::Define
-                        && let Expr::Ident(id) = name.as_ref()
-                    {
-                        self.locals.push(Local {
-                            id,
-                            typ: None,
-                            init: None,
-                            used: false,
-                            constant: false,
-                        });
-                    } else if !matches!(name.as_ref(),Expr::Ident(n) if n.name=="_") {
-                        self.expr(c, name);
-                    }
-                }
+            Stmt::Range { body, .. } => {
+                self.range(c, s);
                 self.list(c, &body.list, cycle);
             }
             Stmt::Switch { init, body, .. } | Stmt::TypeSwitch { init, body, .. } => {
                 if let Some(i) = init {
                     self.stmt(c, i, nested);
                 }
-                match s {
-                    Stmt::Switch { tag: Some(tag), .. } => {
-                        self.expr(c, tag);
-                    }
-                    Stmt::TypeSwitch { assign, .. } => self.stmt(c, assign, nested),
-                    _ => {}
+                if let Stmt::Switch { tag: Some(tag), .. } = s {
+                    self.expr(c, tag);
                 }
-                for (i, clause) in body.list.iter().enumerate() {
-                    self.stmt(
-                        c,
-                        clause,
-                        Branches {
-                            breaks: true,
-                            final_case: matches!(s, Stmt::Switch { .. })
-                                && i + 1 == body.list.len(),
-                            fallthrough: matches!(s, Stmt::Switch { .. })
-                                && i + 1 < body.list.len(),
-                            ..scope
-                        },
-                    );
-                }
+                self.switch(c, s, body, scope);
             }
-            Stmt::CaseClause { list, body, .. } => {
-                for x in list {
-                    self.expr(c, x);
-                }
-                self.list(c, body, scope);
+            Stmt::CaseClause { body, .. } => self.list(c, body, scope),
+            Stmt::Select { body, .. } => {
+                Self::clauses(c, body);
+                self.list(
+                    c,
+                    &body.list,
+                    Branches {
+                        breaks: true,
+                        ..nested
+                    },
+                );
             }
-            Stmt::Select { body, .. } => self.list(
-                c,
-                &body.list,
-                Branches {
-                    breaks: true,
-                    ..nested
-                },
-            ),
             Stmt::CommClause { comm, body, .. } => {
                 if let Some(s) = comm {
+                    if !Self::valid_comm(c, s) {
+                        return;
+                    }
                     self.stmt(c, s, nested);
                 }
-                self.list(c, body, nested);
+                self.list_from(c, body, nested, start);
             }
         }
         self.leave(start);

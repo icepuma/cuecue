@@ -1,4 +1,7 @@
 &[
+    ("var V=[...]any{func(){for range 1<<90{}}}", false),
+    ("var V=[...]any{func(){for i:=range 5{print(i)}}}", false),
+    ("var V=[...]any{func(){for range func(y func(int)bool){} {}}}", false),
     ("var V=clear([]int{})", false),
     ("var V=clear(1)", false),
     ("var V=clear(nil)", false),

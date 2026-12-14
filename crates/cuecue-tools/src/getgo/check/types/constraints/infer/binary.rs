@@ -333,7 +333,7 @@ impl Ty<'_> {
         }
     }
 
-    fn incomparable_cause(&self) -> Option<String> {
+    pub(super) fn incomparable_cause(&self) -> Option<String> {
         if self.comparable(false, &mut BTreeSet::new()) {
             return None;
         }

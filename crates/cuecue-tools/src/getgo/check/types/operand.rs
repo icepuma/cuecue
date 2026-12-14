@@ -333,7 +333,7 @@ impl<'a> Checker<'a, '_> {
 
     // go/types.builtin uses varType, so a name in this position is
     // resolved as a type and does not create an initializer dependency.
-    fn make_type(&mut self, typ: &'a Expr) -> Option<usize> {
+    pub(super) fn type_argument(&mut self, typ: &'a Expr) -> Option<()> {
         let t = typ.unparen();
         let before = self.errors.len();
         match t {
@@ -370,6 +370,11 @@ impl<'a> Checker<'a, '_> {
                 return None;
             }
         }
+        Some(())
+    }
+
+    fn make_type(&mut self, typ: &'a Expr) -> Option<usize> {
+        self.type_argument(typ)?;
         match self.make_arity(typ) {
             Ok(min) => Some(min),
             Err(reason) => {
