@@ -262,8 +262,11 @@ impl<'a> Checker<'a, '_> {
             );
             return;
         };
+        let before = self.errors.len();
         if let Some(min) = self.make_type(typ) {
             if (min..=min + 1).contains(&args.len()) {
+                // Invalid component types do not prevent size checks.
+                self.defer_operand_errors(typ, before);
                 self.make_sizes(sizes);
                 return;
             }

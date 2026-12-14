@@ -629,6 +629,9 @@ impl<'a> Checker<'a, '_> {
                 }
                 let before = self.errors.len();
                 self.named(t);
+                if before != self.errors.len() {
+                    self.checks.invalid.insert(std::ptr::from_ref(t));
+                }
                 if matches!(t, Expr::Index { .. } | Expr::IndexList { .. }) {
                     self.checks
                         .applications

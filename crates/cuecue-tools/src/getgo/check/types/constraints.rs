@@ -660,7 +660,27 @@ impl<'a> Ty<'a> {
     }
 
     fn invalid_type(&self) -> bool {
-        self.invalid(false)
+        if self.invalid(false) {
+            return true;
+        }
+        // A container with an invalid component still supports len or
+        // indexing, but cannot provide a type for an operator diagnostic.
+        let Some(invalid) = self.invalid.filter(|set| !set.is_empty()) else {
+            return false;
+        };
+        let mut found = false;
+        crate::go::ast::inspect_exprs(self.x, &mut |x| {
+            found |= invalid.contains(&std::ptr::from_ref(x));
+            !found
+                && matches!(
+                    x,
+                    Expr::ArrayType { .. }
+                        | Expr::MapType { .. }
+                        | Expr::ChanType { .. }
+                        | Expr::Paren { .. }
+                )
+        });
+        found
     }
 
     fn invalid(&self, underlying: bool) -> bool {
@@ -1317,6 +1337,15 @@ impl<'a> Context<'a> {
             // elements is invalid. The element checks still matter to len.
             if let Expr::CompositeLit { typ, .. } = v {
                 found |= typ.as_ref().is_some_and(|t| self.has_invalid_operand(t));
+                return false;
+            }
+            // After checking the type and arity, go/types keeps make's
+            // result type even when a length or capacity is invalid.
+            if let Expr::Call { fun, .. } = v
+                && self.pkg.builtin(fun) == Some("make")
+                && !self.bounds.contains_key("make")
+                && self.ty(fun).binding(fun.unparen()).is_none()
+            {
                 return false;
             }
             // The result type of a subscript survives errors in its indices.
