@@ -287,6 +287,16 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       when a guard reports a child error. Check ordered bounds after a
       struct conflict. All 9,000 generated comparisons of `eval`, `def`
       and `export` matched after fixes for 441 differences.
+- [x] Preserve source spelling for invalid selector operands, including
+      values transferred to another context. Compare 138 selector inputs.
+      Check 199 slices in both `eval -i` and `export`. At `263505e8`, a mutual
+      reference reported the selected field instead of the whole selector.
+      All five mutual reference tests passed at `bb76e478`.
+- [x] Track when a comprehension can supply fields or a value separately.
+      Preserve list items before a failed condition. Keep shared references
+      and the source of incomplete values in interpolated error messages.
+      All 2,685 diagnostic comparisons and 9,000 generated comparisons
+      matched Go CUE at `bb76e478`.
 - [x] Read exact decimal values and byte streams from a host. Apply the
       current limits to cached values and values transferred between contexts.
 - [x] Preserve each source position in grouped loader errors. See
@@ -702,6 +712,9 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 - [x] Preserve parentheses in call diagnostics, including calls with
       multiple results. Check constant operations before assigning the
       arguments. Compare 23 parenthesized calls and 388 constant cases.
+- [x] Keep the selected type alias in `min` and `max`. Compare constants
+      after rounding to the common operand type. Preserve the source of
+      promoted arguments in numeric built-ins. Compare 517 cases with Go.
 - [x] Compare 324 cases for named types, aliases and channel assignments.
       Check 276 layout cases for generic structs, embedded fields, method
       values, zero-size fields and pointer indirection.
@@ -865,6 +878,12 @@ At `f625a4b7`, `e8060a65`, `3d0e724f` and `d6e6f2fe`, Rust completed
 all 2,363 inputs within ten seconds each.
 Exit status and both output streams matched for 2,359 inputs. The same
 four Go timeouts as at `4fd12779` still count as failures.
+
+At `bb76e478`, 2,358 of 2,363 inputs matched within ten seconds. Go
+timed out on the same four inputs. Rust timed out on `4531.large`. All
+five count as failures. A separate run of `4531.large` produced identical
+exit status, 2,257,823 output bytes and no errors. Rust took 9.04 seconds
+and Go took 2.61 seconds.
 
 ### Remaining work
 
