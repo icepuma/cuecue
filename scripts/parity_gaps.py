@@ -20,6 +20,8 @@ def cases():
     for src in ["A", "B", "T"]:
         for dst in ["bool", "int"]:
             yield "G2", f"type T [1]T;type A=T;type B A;var a {src};var X {dst}=a"
+    yield "G5", "type T T;var X T=1"
+    yield "G5", "type T T;var a T;var X=a+1"
     for value in [
         "int", "null", "_", ">=2", "len", "int8", "number & >0", "matchN(1,[int])",
         "*1|2", "{a:1}", "[1]", "or([1,2])", "and([int])", "1", "string", "true",

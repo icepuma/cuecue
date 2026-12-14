@@ -317,6 +317,9 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       All 866 comparisons matched, including the 82 former differences.
 - [x] Check failed imports and frozen edits for retained source files.
       Repeated host checks keep the first failure after a limit change.
+- [x] At `79cf0f39`, all 1,164 workspace tests and 15 documentation
+      tests passed with no skips. All 8,317 Go declarations matched.
+      All 202 [regression comparisons](PARITY-GAPS.md) passed.
 - [x] Read exact decimal values and byte streams from a host. Apply the
       current limits to cached values and values transferred between contexts.
 - [x] Preserve each source position in grouped loader errors. See
@@ -912,6 +915,10 @@ count as failures.
 
 At `7560fb25`, the same four inputs timed out in Go. Rust finished
 all 2,363 inputs. The other 2,359 matched status and both output streams.
+
+At `79cf0f39`, 3,095 of 3,156 inputs matched in the expanded run.
+[Section F1](PARITY-GAPS.md#f1-fuzz-failures-at-79cf0f39) lists the
+55 diagnostic differences and six resource limits.
 
 ### Remaining work
 

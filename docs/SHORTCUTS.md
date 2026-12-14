@@ -58,7 +58,11 @@ index exceeds the identifier table. Rust keeps the reference in that case.
 
 See [the parity checklist](PARITY-GAPS.md) for the active evaluator,
 Go extraction and diagnostic failures. The replay script covers the
-cases marked E1, E2, G1, G2 and D1.
+cases marked E1, E2, G1, G2, G5 and D1.
+
+- Go timed out on `type T (T);var X T=1` during the Go assignment checks.
+  A second run stopped Go at 500 MiB on this input and the double
+  parenthesis variant. Both remain open under R5.
 
 - With a trailing `@` in the main module path, both tools reject
   `cue export .`. Go panics for a subdirectory. Rust reports an error.
