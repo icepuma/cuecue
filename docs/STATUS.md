@@ -765,6 +765,11 @@ standard output and standard error for both additional timeouts. Issue
 4531 large produced 2,257,823 bytes (Rust 13.65 s, Go 3.71 s). Issue 4540
 medium produced 12,895 bytes (Rust 0.02 s, Go 11.12 s).
 
+At `93b07451`, Rust completed all 2,363 inputs within the ten-second
+limit per input. Exit status, stdout and stderr matched for 2,359 inputs.
+Go timed out on `4603`, `4603-helm`, `4603-list` and
+`4540-inline-union.large`. The four timeouts still count as failures.
+
 ### Remaining work
 
 - [x] Preserve scalar callback source positions through freeze and thaw.
