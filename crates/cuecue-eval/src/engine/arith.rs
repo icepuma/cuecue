@@ -296,6 +296,14 @@ impl Engine {
                     Err(b) => Value::Bottom(b),
                 };
             }
+            (BinOp::Add, Value::Vertex(x), Value::Vertex(y))
+                if self.store.v(self.store.deref(*x)).is_list
+                    && self.store.v(self.store.deref(*y)).is_list =>
+            {
+                return Value::bottom(Bottom::eval(
+                    "Addition of lists is superseded by list.Concat; see https://cuelang.org/e/v0.11-list-arithmetic",
+                ));
+            }
             (BinOp::Mul, Value::Num(n), Value::Vertex(w))
             | (BinOp::Mul, Value::Vertex(w), Value::Num(n))
                 if n.is_int() && self.store.v(self.store.deref(*w)).is_list =>

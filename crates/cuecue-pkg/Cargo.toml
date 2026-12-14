@@ -10,6 +10,7 @@ repository.workspace = true
 [dependencies]
 cuecue-encoding = { path = "../cuecue-encoding" }
 cuecue-eval = { path = "../cuecue-eval" }
+cuecue-load = { path = "../cuecue-load" }
 cuecue-num = { path = "../cuecue-num" }
 cuecue-stdlib = { path = "../cuecue-stdlib" }
 dashu-int = { workspace = true }

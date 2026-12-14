@@ -116,6 +116,8 @@ pub struct Data<'a> {
     comments: Vec<(NodeId, Comment)>,
     /// YAML tags (`@yaml(,tag=...)`) of encoded values, sorted by node.
     tags: Vec<(NodeId, String)>,
+    /// Original CUE quote style for string literals, sorted by node.
+    multiline: Vec<(NodeId, bool)>,
 }
 
 impl<'a> Data<'a> {
@@ -212,6 +214,13 @@ impl<'d, 'a> NodeRef<'d, 'a> {
         ts.get(i)
             .filter(|(n, _)| *n == self.id)
             .map(|(_, t)| t.as_str())
+    }
+
+    /// Whether a source string used triple quotes. Computed strings have no style.
+    pub fn multiline(self) -> Option<bool> {
+        let styles = &self.data.multiline;
+        let i = styles.binary_search_by_key(&self.id.0, |(n, _)| n.0).ok()?;
+        Some(styles[i].1)
     }
 
     /// The text of a string key or value; `None` for other kinds.
@@ -317,7 +326,13 @@ impl<'a> Builder<'a> {
         self.data.tags.push((node, tag.into()));
     }
 
+    /// Record the quote style of a CUE string literal.
+    pub fn multiline(&mut self, node: NodeId, multiline: bool) {
+        self.data.multiline.push((node, multiline));
+    }
+
     pub fn finish(mut self) -> Data<'a> {
+        self.data.multiline.sort_unstable_by_key(|(n, _)| n.0);
         self.data.comments.sort_by_key(|(n, _)| n.0);
         // Stable, then the last tag of a node first.
         self.data.tags.reverse();

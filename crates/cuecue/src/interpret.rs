@@ -263,6 +263,7 @@ impl Context {
         };
         let mut files = Vec::new();
         for (doc, interpretation) in docs {
+            let mut floats = Vec::new();
             let (text, map, head) = if let Some(interpretation) = interpretation {
                 let schema = Schema {
                     interpretation,
@@ -279,6 +280,7 @@ impl Context {
             } else {
                 let mut t = crate::data::Text::default();
                 t.node(doc, &src, kind == FileKind::Json);
+                floats = t.floats;
                 (t.text, t.map, Vec::new())
             };
             self.remap_file(&df.path, &text, &src, map);
@@ -286,11 +288,12 @@ impl Context {
                 self.interpreted
                     .insert((df.path.clone(), text.clone()), (i, head));
             }
-            files.push(File::parse(
-                df.path.clone(),
-                text,
-                inst.language_version.clone(),
-            ));
+            let mut file = File::parse(df.path.clone(), text, inst.language_version.clone());
+            Arc::get_mut(&mut file.parsed)
+                .expect("just parsed")
+                .ast
+                .mark_float_literals(&floats);
+            files.push(file);
         }
         Ok(files)
     }
@@ -344,7 +347,7 @@ impl Context {
         let t = crate::data::Text {
             text,
             map,
-            imports: Vec::new(),
+            ..Default::default()
         };
         Ok(Some(if placed {
             to_expr(&t, language_version)

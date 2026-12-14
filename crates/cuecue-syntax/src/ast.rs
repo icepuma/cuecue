@@ -469,6 +469,21 @@ impl Ast {
         &self.symbols[sym.0 as usize]
     }
 
+    /// Restore the float literals a data decoder supplied in generated source.
+    /// A CUE lexer otherwise reads non-finite numbers as identifiers, possibly
+    /// with a unary sign. The compiler must check the original literal spelling.
+    /// Supply the exact expression spans in increasing source order.
+    pub fn mark_float_literals(&mut self, spans: &[Span]) {
+        if spans.is_empty() {
+            return;
+        }
+        for expr in &mut self.exprs {
+            if spans.binary_search(&expr.span).is_ok() {
+                expr.kind = ExprKind::Float;
+            }
+        }
+    }
+
     /// Names used as expressions. Excludes comments, literal text and selector labels.
     pub fn identifier_expressions(&self) -> impl Iterator<Item = &str> {
         self.exprs.iter().filter_map(|e| match e.kind {

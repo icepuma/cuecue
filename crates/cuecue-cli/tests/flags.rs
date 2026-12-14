@@ -1,25 +1,114 @@
-//! Compare argument parsing and the order of flag errors with Go CUE.
-use std::io::{self, Write as _};
-use std::process::{Command, Output, Stdio};
+//! Compare argument parsing, flag errors and standard input diagnostics with Go CUE.
+#[path = "support/stdin.rs"]
+mod stdin;
+use std::io;
+use std::process::Output;
+use stdin::run_with_experiment;
 
 const RUST: &str = env!("CARGO_BIN_EXE_cuecue");
 
 fn run(bin: &str, args: &[&str]) -> io::Result<Output> {
-    let mut child = Command::new(bin)
-        .args(args)
-        .env("CUE_REGISTRY", "none")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
-    // Help and flag errors can close stdin before the write.
-    if let Some(mut stdin) = child.stdin.take()
-        && let Err(e) = stdin.write_all(b"a: 1\n")
-        && e.kind() != io::ErrorKind::BrokenPipe
-    {
-        return Err(e);
+    run_with_input(bin, args, "a: 1\n")
+}
+
+fn run_with_input(bin: &str, args: &[&str], input: &str) -> io::Result<Output> {
+    run_with_experiment(bin, args, input, "")
+}
+
+#[test]
+fn stdin_decode_errors_use_dash_as_filename() -> io::Result<()> {
+    for command in ["export", "eval", "def"] {
+        for (format, input) in [
+            ("yaml:", "v: [1,2"),
+            ("yaml:", "v: *foo"),
+            ("yaml:", "v: 1\n---\nx: [1,2"),
+            ("json:", r#"{"v":1,}"#),
+            ("toml:", "v = [1"),
+        ] {
+            let args = [command, format, "-"];
+            let go = run_with_input("cue", &args, input)?;
+            assert!(!go.status.success(), "{args:?} {input:?}");
+            let rust = run_with_input(RUST, &args, input)?;
+            assert_eq!(rust, go, "{args:?} {input:?}");
+        }
     }
-    child.wait_with_output()
+    Ok(())
+}
+
+#[test]
+fn preview_yaml_streams_and_errors() -> io::Result<()> {
+    for input in [
+        "x: {a:1, b:2, nested:{url:http://foo:1/path?x=3, time:12:34:56}}",
+        "x: {a:[hi:you], q:a:b, z: b: c}",
+        "x: [a:b,c:d]",
+        "x: {http://foo: 1}",
+        "x: 1\n---\ny: {a:1}",
+        "x: >\n  a\n\n  b",
+        "x: >-\n  a\n  é",
+        "x: >+\n  a\n  b\n",
+        "x: >\n  a\n  bc",
+        "x: |+\n",
+        "x: |-\n  hello   \n",
+        "%YAML 1.2\n---\nv: 1",
+        "%YAML 1.4\n---\nv: 1",
+        "[foo]bar",
+        "{[.]}",
+        "a: 1\nb 2\nc: 3",
+        ": 1",
+        "a: &ä 1\nb: *ä",
+        "a: &x hi\nv: !!str *x",
+        "a: *",
+        "a: &",
+        "a: *a,b",
+        "%TAG !%79! tag:yaml.org,2002:\n---\nv: !%79!int '1'",
+        "%FOO bar\n---\na: 1",
+        "%FOO bar",
+        "a: ,hi",
+        "x: }hi",
+        "]",
+        "[1]: x",
+        "{a:\t1,\tb: 2}",
+        "a: [",
+        "v:\n- [A,",
+        "a\0b",
+        "[a: [1, ][",
+        "a: [1,",
+        "a: [1,2}",
+        "a: [\n  1,\n  2\n",
+        "a: {",
+        "a: {a:1",
+        "a: {a: [1,2",
+        "a: {a:",
+        "a: {a: b,",
+        "a: 1\n---\nv: *foo",
+        "a: 1\n---\nv: [1",
+        "v: &a 1\n---\nw: *a\n",
+        "x: 1\n---\n",
+        "---\n---\nx: 1",
+        "x: |+\n\ny: 1\n",
+        "x: >+\n\n\ny: 1\n",
+        "a: 1\n   b: 2",
+        "x: foo: bar",
+        "v: {a: 1\n  b: 2}",
+        "v: [1\n  foo: 2]",
+        "x: [1,,2]",
+        "a: [1,2\nb: 3",
+        "a: [1,2\n  b: 3]",
+        "a: [1,2\n    b: 3]",
+        "a: [1,2\nb]",
+        "a: {a:1\n  b:2}",
+        "a: {a:1\n      b: 2}",
+        "x: 'abc",
+        "a: \"xyz",
+    ] {
+        for experiment in ["yamlgoccy", "yamlgoccy=false"] {
+            let args = ["export", "yaml:", "-"];
+            let go = run_with_experiment("cue", &args, input, experiment)?;
+            let rust = run_with_experiment(RUST, &args, input, experiment)?;
+            assert_eq!(rust, go, "{experiment} {input:?}");
+        }
+    }
+    Ok(())
 }
 
 #[test]
@@ -92,5 +181,78 @@ fn version_ignores_extra_arguments() -> io::Result<()> {
             .to_owned()
     };
     assert_eq!(language(&rust), language(&go));
+    Ok(())
+}
+
+#[test]
+fn non_finite_data_numbers_keep_their_literal_kind_and_position() -> io::Result<()> {
+    for (args, input) in [
+        (["export", "yaml:", "-"].as_slice(), "a: .nan"),
+        (&["export", "yaml:", "-"], "a: [.Inf, +.INF, -.inf, .NaN]"),
+        (&["export", "yaml:", "-"], "a:\n  b: .nan\nc: -.inf"),
+        (&["export", "yaml:", "-"], "a: .nan\n---\nb: .inf"),
+        (
+            &["export", "--list", "yaml:", "-"],
+            "a: -.inf\n---\nb: .nan",
+        ),
+        (&["export", "-l", "nested", "yaml:", "-"], "a: .inf"),
+        (
+            &["export", "toml:", "-"],
+            "a = [inf, +inf, -inf, nan, +nan, -nan]",
+        ),
+    ] {
+        for experiment in ["yamlgoccy", "yamlgoccy=false"] {
+            let go = run_with_experiment("cue", args, input, experiment)?;
+            assert!(!go.status.success(), "{args:?} {input:?}");
+            let rust = run_with_experiment(RUST, args, input, experiment)?;
+            assert_eq!(rust, go, "{experiment} {args:?} {input:?}");
+        }
+    }
+    for (format, input) in [
+        ("yaml:", r#"a: [".inf", ".nan", "-.inf"]"#),
+        ("cue:", "NaN: 1\nInf: 2\na: [NaN, +Inf, -Inf]"),
+    ] {
+        let args = ["export", format, "-"];
+        let go = run_with_input("cue", &args, input)?;
+        assert!(go.status.success(), "{input}: {go:?}");
+        assert_eq!(run_with_input(RUST, &args, input)?, go, "{input}");
+    }
+    Ok(())
+}
+
+#[test]
+fn non_finite_data_numbers_in_builtins_report_each_decoded_position() -> io::Result<()> {
+    for (package, call) in [
+        ("yaml", r#"Unmarshal("a: [-.inf, .nan]\nb: +.Inf")"#),
+        ("yaml", r#"UnmarshalStream("a: .inf\n---\nb: -.inf")"#),
+        ("yaml", r#"Validate("a: .inf\n---\nb: -.inf", {})"#),
+        ("yaml", r#"ValidatePartial("a: .nan", {})"#),
+        ("toml", r#"Unmarshal("a = [inf, nan, -inf]")"#),
+    ] {
+        let input = format!("import \"encoding/{package}\"\nx: {package}.{call}");
+        let args = ["export", "-"];
+        for experiment in ["yamlgoccy", "yamlgoccy=false"] {
+            let go = run_with_experiment("cue", &args, &input, experiment)?;
+            assert!(!go.status.success(), "{input}");
+            let rust = run_with_experiment(RUST, &args, &input, experiment)?;
+            assert_eq!(rust, go, "{experiment} {input}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn list_arithmetic_diagnostics() -> io::Result<()> {
+    for input in [
+        "a: [1]\ne: a + a",
+        "e: [1] + [2]",
+        "e: [1] * 2",
+        "e: [1] + 2",
+    ] {
+        let args = ["export", "-"];
+        let go = run_with_input("cue", &args, input)?;
+        assert!(!go.status.success());
+        assert_eq!(run_with_input(RUST, &args, input)?, go, "{input}");
+    }
     Ok(())
 }

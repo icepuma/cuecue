@@ -2,6 +2,7 @@
 //! file so errors point into it. JSON is valid CUE and is compiled as written.
 
 use cuecue_encoding::{Kind, NodeRef};
+use cuecue_syntax::Span;
 
 /// The source offset of text that has no position in its data file.
 pub(crate) const NOPOS: u32 = u32::MAX;
@@ -13,6 +14,8 @@ pub(crate) const NOPOS: u32 = u32::MAX;
 pub(crate) struct Text {
     pub text: String,
     pub map: Vec<(u32, u32)>,
+    /// Decoded numeric literals whose spelling is not a CUE number token.
+    pub floats: Vec<Span>,
     /// Import specs the text needs (a converted schema placed as an expression), declared at
     /// the top of the file it is compiled in: Go's `astutil.Sanitize` adds them.
     pub imports: Vec<String>,
@@ -34,6 +37,8 @@ impl Text {
     pub(crate) fn append(&mut self, t: &Text) {
         let o = self.off();
         self.map.extend(t.map.iter().map(|&(g, s)| (g + o, s)));
+        self.floats
+            .extend(t.floats.iter().map(|s| Span::new(o + s.start, o + s.end)));
         self.text.push_str(&t.text);
         for i in &t.imports {
             if !self.imports.contains(i) {
@@ -92,11 +97,27 @@ impl Text {
             Kind::Bool(b) => t.push_str(if *b { "true" } else { "false" }),
             Kind::Int(s) => t.push_str(s),
             Kind::Float(s) => {
-                // A float written like an integer (YAML `!!float 1`) keeps its type.
-                if !s.contains(['.', 'e', 'E']) && !s.starts_with(['+', '-', 'N', 'I']) {
-                    t.push_str("number & ");
+                if matches!(
+                    s.trim_start_matches(['+', '-']),
+                    "NaN" | "Inf" | "nan" | "inf"
+                ) {
+                    // YAML MakeNum puts a minus in a separate unary expression
+                    // at the same position. TOML keeps both signs in the literal.
+                    let start = if s == "-Inf" {
+                        self.map.push((o + 1, n.span().start));
+                        o + 1
+                    } else {
+                        o
+                    };
+                    t.push_str(s);
+                    self.floats.push(Span::new(start, self.off()));
+                } else {
+                    // A float written like an integer (YAML `!!float 1`) keeps its type.
+                    if !s.contains(['.', 'e', 'E']) && !s.starts_with(['+', '-']) {
+                        t.push_str("number & ");
+                    }
+                    t.push_str(s);
                 }
-                t.push_str(s);
             }
             Kind::String(s) => quote(t, s),
             Kind::DateTime(s, kind) => {

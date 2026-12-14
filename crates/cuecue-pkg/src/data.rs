@@ -2,9 +2,9 @@
 //! packages (`Marshal` builds a tree from a value, `Unmarshal` a value from a tree).
 
 use cuecue_encoding::{Builder, Data, DateTimeKind, FileId, Kind as D, NodeId, NodeRef, Span};
-use cuecue_eval::Kind;
 use cuecue_eval::builtin::{Call, CallError, Lit, Val};
-use cuecue_num::parse_literal;
+use cuecue_eval::{Kind, Pos};
+use cuecue_num::compile_literal;
 
 /// A one-document tree of a concrete value.
 pub(crate) fn to_data(c: &mut Call<'_>, v: &Val) -> Result<Data<'static>, CallError> {
@@ -85,14 +85,38 @@ pub(crate) fn from_data(c: &mut Call<'_>, n: NodeRef<'_, '_>, file: u32) -> Resu
     Ok(c.lit_value(l))
 }
 
+/// Compile all elements before returning errors, as for a CUE list or struct literal.
+pub(crate) fn collect_literals<T>(
+    items: impl Iterator<Item = Result<T, CallError>>,
+) -> Result<Vec<T>, CallError> {
+    let mut error: Option<CallError> = None;
+    let mut values = Vec::with_capacity(items.size_hint().0);
+    for item in items {
+        match item {
+            Ok(value) => values.push(value),
+            Err(e) => match &mut error {
+                Some(first) => first.children.push(e),
+                None => error = Some(e),
+            },
+        }
+    }
+    error.map_or(Ok(values), Err)
+}
+
 pub(crate) fn lit(c: &mut Call<'_>, n: NodeRef<'_, '_>, file: u32) -> Result<Lit, CallError> {
     let at = n.span().start;
     let v = match n.kind() {
         D::Null | D::Empty => Val::null(),
         D::Bool(b) => Val::bool(*b),
-        D::Int(t) | D::Float(t) => Val::num(
-            parse_literal(t).map_err(|e| CallError::new(format!("invalid number {t}: {e}")))?,
-        ),
+        D::Int(t) | D::Float(t) => {
+            // YAML represents -Inf as a unary minus applied to an Inf literal.
+            // Signed TOML numbers retain the sign in the literal.
+            let text = if t == "-Inf" { "Inf" } else { t.as_ref() };
+            Val::num(
+                compile_literal(text)
+                    .map_err(|e| CallError::new(e).at(Pos { file, offset: at }))?,
+            )
+        }
         D::String(s) => Val::string(s),
         D::Bytes(b) => Val::bytes(b),
         D::DateTime(s, k) => {
@@ -109,18 +133,14 @@ pub(crate) fn lit(c: &mut Call<'_>, n: NodeRef<'_, '_>, file: u32) -> Result<Lit
             return c.lit_and_call(s, ("time", "Format"), &[layout], file, at);
         }
         D::List(_) => {
-            let items = n
-                .items()
-                .map(|e| lit(c, e, file))
-                .collect::<Result<Vec<_>, _>>()?;
+            let items = collect_literals(n.items().map(|e| lit(c, e, file)))?;
             return Ok(c.lit_list(&items, file, at));
         }
         D::Map(_) => {
-            let mut fields = Vec::new();
-            for (k, v) in n.entries() {
+            let fields = collect_literals(n.entries().map(|(k, v)| {
                 let key = k.as_str().unwrap_or_default().to_owned();
-                fields.push((key, k.span().start, lit(c, v, file)?));
-            }
+                Ok((key, k.span().start, lit(c, v, file)?))
+            }))?;
             return Ok(c.lit_struct(&fields, file, at));
         }
         _ => return Err(CallError::new("unsupported data")),

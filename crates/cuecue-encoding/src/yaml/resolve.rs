@@ -46,13 +46,79 @@ pub(crate) fn resolve(s: &str) -> &'static str {
     STR
 }
 
+/// The preview lexer's token type. Keys use this type directly. Plain string
+/// values get a second pass through CUE's arbitrary-precision number rules.
+pub(super) fn goccy_token(s: &str) -> &'static str {
+    match s {
+        "true" | "True" | "TRUE" | "false" | "False" | "FALSE" => return BOOL,
+        "" | "~" | "null" | "Null" | "NULL" => return NULL,
+        ".nan" | ".NaN" | ".NAN" | ".inf" | ".Inf" | ".INF" | "-.inf" | "-.Inf" | "-.INF" => {
+            return FLOAT;
+        }
+        _ if !s.starts_with(|c: char| c.is_ascii_digit() || "+-.".contains(c)) => return STR,
+        _ => {}
+    }
+    // token.ToNumber removes a plus, then a minus, in order.
+    let digits = s.strip_prefix('+').unwrap_or(s);
+    let digits = digits.strip_prefix('-').unwrap_or(digits);
+    let plain;
+    let digits = if digits.contains('_') {
+        plain = digits.replace('_', "");
+        plain.as_str()
+    } else {
+        digits
+    };
+    let negative = s.starts_with('-');
+    let (radix, digits) = match digits.get(..2) {
+        Some("0x") => (16, &digits[2..]),
+        Some("0b") => (2, &digits[2..]),
+        Some("0o") => (8, &digits[2..]),
+        _ if digits.contains('.') => {
+            return if (!negative || !digits.starts_with(['+', '-'])) && parses_finite(digits) {
+                FLOAT
+            } else {
+                STR
+            };
+        }
+        Some(_) if digits.starts_with('0') => (8, digits),
+        _ => (10, digits),
+    };
+    if !digits.starts_with('+')
+        && u64::from_str_radix(digits, radix).is_ok_and(|v| !negative || v <= 1 << 63)
+    {
+        INT
+    } else {
+        STR
+    }
+}
+
+/// CUE's preview scalarString: include unbounded integers and exponents,
+/// but keep broken octals and uppercase base prefixes as strings.
+pub(super) fn goccy_string(s: &str) -> &'static str {
+    if matches!(s, "+.inf" | "+.Inf" | "+.INF") {
+        return FLOAT;
+    }
+    if !s.starts_with(|c: char| c.is_ascii_digit() || "+-.".contains(c)) {
+        return STR;
+    }
+    let plain = s.replace('_', "");
+    let unsigned = plain.strip_prefix(['+', '-']).unwrap_or(&plain);
+    if !matches!(unsigned.get(..2), Some("0X" | "0O" | "0B")) && is_plain_int(unsigned) {
+        INT
+    } else if plain.contains(['.', 'e', 'E']) && is_yaml_style_float(&plain) {
+        FLOAT
+    } else {
+        STR
+    }
+}
+
 /// Go's `strconv.ParseFloat` succeeds (no range error).
 fn parses_finite(s: &str) -> bool {
     s.parse::<f64>().is_ok_and(f64::is_finite)
 }
 
 /// `^[-+]?(\.[0-9]+|[0-9]+(\.[0-9]*)?)([eE][-+]?[0-9]+)?$`
-fn is_yaml_style_float(s: &str) -> bool {
+pub fn is_yaml_style_float(s: &str) -> bool {
     let b = s.as_bytes();
     let mut i = usize::from(matches!(b.first(), Some(b'+' | b'-')));
     let digits = |i: &mut usize| {
@@ -124,10 +190,10 @@ pub(crate) fn is_big_int(s: &str) -> bool {
         return false;
     }
     let s: String = s.chars().filter(|&c| c != '_').collect();
-    let mut s = s.as_str();
-    if s.starts_with(['+', '-']) {
-        s = &s[1..];
-    }
+    is_plain_int(s.strip_prefix(['+', '-']).unwrap_or(&s))
+}
+
+fn is_plain_int(mut s: &str) -> bool {
     let mut digits = "0123456789";
     if s.len() > 1 && s.starts_with('0') {
         match s.as_bytes()[1] {
@@ -165,112 +231,11 @@ pub(crate) fn yaml11_octal_to_cue(v: &str) -> Option<String> {
     }
 }
 
-/// CUE's `literal.ParseNum`: `Ok(is_float)` or the error message.
-#[allow(clippy::too_many_lines)] // a direct port
-pub(crate) fn parse_num(s: &str) -> Result<bool, String> {
-    let b = s.as_bytes();
-    let q = crate::json::scanner::go_quote(s);
-    let mut i = 0;
-    if b.is_empty() {
-        return Err(format!("invalid number {q}"));
-    }
-    if matches!(b[0], b'-' | b'+') {
-        i += 1;
-    }
-    let ch = |i: usize| b.get(i).copied().unwrap_or(0);
-    if b.contains(&0) {
-        return Err("illegal character NUL".into());
-    }
-    // Scans digits of `base` with `_` separators; returns (has_digit, ok).
-    let mantissa = |i: &mut usize, base: u32| -> (bool, bool) {
-        let mut has = false;
-        let mut last = 0u8;
-        let mut ok = true;
-        while let Some(c) = b.get(*i).copied() {
-            let valid = c == b'_' || char::from(c).to_digit(16).is_some_and(|d| d < base);
-            if !valid {
-                break;
-            }
-            if last == b'_' && c == b'_' {
-                ok = false;
-            }
-            has |= c != b'_';
-            last = c;
-            *i += 1;
-        }
-        (has, ok && last != b'_')
-    };
-    let mut is_float = false;
-    let sep_err = || "illegal '_' in number".to_string();
-    if ch(i) == b'.' {
-        i += 1;
-        is_float = true;
-        let (has, ok) = mantissa(&mut i, 10);
-        if !has {
-            return Err(format!("illegal fraction {q}"));
-        }
-        if !ok {
-            return Err(sep_err());
-        }
-    } else if ch(i) == b'0' && matches!(ch(i + 1), b'x' | b'X' | b'b' | b'o') {
-        let (base, name) = match ch(i + 1) {
-            b'b' => (2, "binary"),
-            b'o' => (8, "octal"),
-            _ => (16, "hexadecimal"),
-        };
-        i += 2;
-        let (has, ok) = mantissa(&mut i, base);
-        if !has {
-            return Err(format!("illegal {name} number {q}"));
-        }
-        if !ok {
-            return Err(sep_err());
-        }
-        return if i == b.len() {
-            Ok(false)
-        } else {
-            Err(format!("illegal number {q}"))
-        };
-    } else {
-        let lead_zero = ch(i) == b'0';
-        let (has, ok) = mantissa(&mut i, 10);
-        if !has {
-            return Err(format!("illegal number start {q}"));
-        }
-        if !ok {
-            return Err(sep_err());
-        }
-        if ch(i) == b'.' {
-            is_float = true;
-            i += 1;
-            if !mantissa(&mut i, 10).1 {
-                return Err(sep_err());
-            }
-        } else if lead_zero
-            && i > 1 + usize::from(matches!(b[0], b'-' | b'+'))
-            && !matches!(ch(i), b'e' | b'E')
-        {
-            return Err(format!("illegal integer number {q}"));
-        }
-    }
-    if matches!(ch(i), b'e' | b'E') {
-        is_float = true;
-        i += 1;
-        if matches!(ch(i), b'-' | b'+') {
-            i += 1;
-        }
-        let (has, ok) = mantissa(&mut i, 10);
-        if !has {
-            return Err(format!("illegal exponent {q}"));
-        }
-        if !ok {
-            return Err(sep_err());
-        }
-    }
-    if i < b.len() {
-        return Err(format!("illegal number {q}"));
-    }
-    Ok(is_float)
+/// Check the literal type before decimal conversion, as YAML's `IntExpr` and `FloatExpr` do.
+pub(super) fn parse_num(s: &str) -> Result<bool, String> {
+    cuecue_num::scan_literal(s)
+        .map(|literal| literal.is_float())
+        .map_err(|err| err.to_string())
 }
 
 #[cfg(test)]

@@ -147,6 +147,7 @@ enum Ctx {
     SimpleKey,
     ComplexKey,
     Value,
+    ExplicitValue,
 }
 
 struct Emitter {
@@ -328,6 +329,129 @@ struct Scalar<'s> {
     style: Style,
 }
 
+/// Render a CUE tag for the preview YAML codec. Invalid tags have no rendering.
+pub fn goccy_tag(tag: &str) -> Option<String> {
+    use std::fmt::Write as _;
+    let (prefix, body) = if let Some(s) = tag.strip_prefix("!!") {
+        ("!!", (!s.is_empty()).then_some(s)?)
+    } else if let Some(s) = tag.strip_prefix('!').filter(|s| !s.starts_with('<')) {
+        ("!", s)
+    } else {
+        let uri = match tag.strip_prefix("!<") {
+            Some(s) => s.strip_suffix('>')?,
+            None => tag,
+        };
+        // Verbatim tags require a URI scheme or a named local tag.
+        if let Some(local) = uri.strip_prefix('!') {
+            if local.is_empty() {
+                return None;
+            }
+        } else {
+            let (scheme, _) = uri.split_once(':')?;
+            if !scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+                || !scheme
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || b"+-.".contains(&c))
+            {
+                return None;
+            }
+        }
+        match uri.strip_prefix("tag:yaml.org,2002:") {
+            Some(s) if !s.is_empty() => ("!!", s),
+            _ => ("!<", uri),
+        }
+    };
+    let mut out = prefix.to_owned();
+    for (i, c) in body.bytes().enumerate() {
+        if c.is_ascii_alphanumeric()
+            || b"#;/?:@&=+$_.~*'()-".contains(&c)
+            || (prefix == "!<" && b",![]".contains(&c))
+            || (c == b'%'
+                && body
+                    .as_bytes()
+                    .get(i + 1..i + 3)
+                    .is_some_and(|pair| pair.iter().all(u8::is_ascii_hexdigit)))
+        {
+            out.push(char::from(c));
+        } else {
+            let _ = write!(out, "%{c:02X}");
+        }
+    }
+    if prefix == "!<" {
+        out.push('>');
+    }
+    Some(out)
+}
+
+fn yaml_unprintable(c: char) -> bool {
+    (c.is_control() && !matches!(c, '\n' | '\t'))
+        || matches!(
+            c,
+            '\u{2028}' | '\u{2029}' | '\u{feff}' | '\u{fffe}' | '\u{ffff}'
+        )
+}
+
+// The goccy lexer removes trailing spaces before it recognizes a scalar.
+// If that changes the text, only a typed token can trigger double quotes.
+// The decoder's extra number rules apply only to unchanged plain strings.
+fn goccy_non_string(s: &str) -> bool {
+    if !s.starts_with(|c: char| c.is_ascii_digit() || "+-.~tTfFnN".contains(c)) {
+        return false;
+    }
+    let token = s.trim_end_matches(' ');
+    if super::resolve::goccy_token(token) != STR {
+        return true;
+    }
+    if token != s {
+        return false;
+    }
+    // go-yaml additionally accepts signs after 0b and 0o.
+    let plain = s.replace('_', "");
+    super::resolve::goccy_string(s) != STR
+        || plain
+            .strip_prefix("0b")
+            .is_some_and(|v| i64::from_str_radix(v, 2).is_ok())
+        || plain
+            .strip_prefix("0o")
+            .is_some_and(|v| i64::from_str_radix(v, 8).is_ok())
+}
+
+// CUE's goccy.quoteScalar. Quote indicators with single quotes, except
+// values that need escapes or can be read as non-strings by other codecs.
+fn goccy_quote(s: &str) -> std::borrow::Cow<'_, str> {
+    if s != "<<"
+        && (s.contains(['\n', '\t'])
+            || s.contains(yaml_unprintable)
+            || s.starts_with("---")
+            || s.starts_with("...")
+            || is_yaml11_non_string(s)
+            || resolve(s) != STR
+            || goccy_non_string(s))
+    {
+        return super::go_quote(s).into();
+    }
+    if matches!(s, "?" | "<<" | "-")
+        || s.starts_with("? ")
+        || s.starts_with(|c: char| "*&[{}],!|>%'\"@ `:".contains(c))
+        || s.ends_with([':', ' '])
+        || s.contains(['#', '\\'])
+        || s.contains(": ")
+        || s.contains("- ")
+    {
+        return format!("'{}'", s.replace('\'', "''")).into();
+    }
+    s.into()
+}
+
+fn block_safe(s: &str) -> bool {
+    let first = s.trim_start_matches('\n');
+    !first.is_empty()
+        && !first.starts_with([' ', '\t'])
+        && !s.ends_with(' ')
+        && !s.contains(" \n")
+        && !s.contains(yaml_unprintable)
+}
+
 /// go-yaml's tag output: `tag:yaml.org,2002:x` as `!!x`, local tags as written, other URIs
 /// verbatim.
 fn tag_text(tag: &str) -> String {
@@ -388,7 +512,7 @@ impl Emitter {
             }
             Style::Single => self.single_quoted(s.value),
             Style::Double => self.double_quoted(s.value),
-            Style::Literal => self.literal(s.value),
+            Style::Literal => self.literal(s.value, true),
         }
         self.pop_indent();
     }
@@ -495,9 +619,9 @@ impl Emitter {
         self.indention = false;
     }
 
-    fn literal(&mut self, value: &str) {
+    fn literal(&mut self, value: &str, indicate_indent: bool) {
         self.write_indicator("|", true, false, false);
-        if value.starts_with(' ') || value.starts_with(is_break) {
+        if indicate_indent && (value.starts_with(' ') || value.starts_with(is_break)) {
             self.write_indicator("2", false, false, false);
         }
         let mut rev = value.chars().rev();
@@ -542,13 +666,13 @@ fn to_scalar<'s>(node: NodeRef<'s, '_>) -> Option<Scalar<'s>> {
         Kind::Bool(true) => plain("true"),
         Kind::Bool(false) => plain("false"),
         Kind::Int(s) | Kind::Float(s) => plain(s),
-        Kind::String(s) | Kind::DateTime(s, _) => string_scalar(s),
+        Kind::String(s) | Kind::DateTime(s, _) => string_scalar(s, node.multiline() == Some(true)),
         Kind::Bytes(_) | Kind::List(_) | Kind::Map(_) => return None,
     })
 }
 
-fn string_scalar(s: &str) -> Scalar<'_> {
-    let style = if s.contains('\n') {
+fn string_scalar(s: &str, literal: bool) -> Scalar<'_> {
+    let style = if literal || s.contains('\n') {
         Style::Literal
     } else if is_yaml11_non_string(s) || resolve(s) != STR {
         Style::Double
@@ -570,6 +694,7 @@ enum Frame<'d, 'a> {
 /// Encodes one document as `cue export --out yaml` does, ending in a newline.
 /// `indent_sequences` is `cue`'s default; off, sequences under keys start at the key's column.
 pub(crate) fn encode(node: NodeRef<'_, '_>, indent_sequences: bool) -> String {
+    let goccy = super::goccy();
     let mut e = Emitter {
         out: String::new(),
         column: 0,
@@ -580,7 +705,7 @@ pub(crate) fn encode(node: NodeRef<'_, '_>, indent_sequences: bool) -> String {
         compact_seq: !indent_sequences,
     };
     let mut stack: Vec<Frame<'_, '_>> = Vec::new();
-    e.node(node, Ctx::Root, &mut stack);
+    e.node(node, Ctx::Root, &mut stack, goccy);
     while let Some(top) = stack.last_mut() {
         match top {
             Frame::Seq(n, i) => {
@@ -592,7 +717,7 @@ pub(crate) fn encode(node: NodeRef<'_, '_>, indent_sequences: bool) -> String {
                 *i += 1;
                 e.write_indent();
                 e.write_indicator("-", true, false, true);
-                e.node(item, Ctx::SeqItem, &mut stack);
+                e.node(item, Ctx::SeqItem, &mut stack, goccy);
             }
             Frame::Map(map, i) => {
                 let Some((key_node, value)) = map.entries().nth(*i) else {
@@ -602,6 +727,25 @@ pub(crate) fn encode(node: NodeRef<'_, '_>, indent_sequences: bool) -> String {
                 };
                 *i += 1;
                 e.write_indent();
+                if goccy {
+                    let key = goccy_quote(key_node.as_str().unwrap_or_default());
+                    let explicit = key.len() > 1024 && key.chars().count() > 1024;
+                    if explicit {
+                        e.write_indicator("?", true, false, true);
+                    }
+                    e.write_indicator(&key, true, false, false);
+                    if explicit {
+                        e.write_indent();
+                    }
+                    e.write_indicator(":", false, false, false);
+                    let ctx = if explicit {
+                        Ctx::ExplicitValue
+                    } else {
+                        Ctx::Value
+                    };
+                    e.node(value, ctx, &mut stack, goccy);
+                    continue;
+                }
                 let key = to_scalar(key_node).unwrap_or(Scalar {
                     value: "",
                     tag: "",
@@ -617,7 +761,7 @@ pub(crate) fn encode(node: NodeRef<'_, '_>, indent_sequences: bool) -> String {
                     e.write_indent();
                     e.write_indicator(":", true, false, true);
                 }
-                e.node(value, Ctx::Value, &mut stack);
+                e.node(value, Ctx::Value, &mut stack, goccy);
             }
         }
     }
@@ -627,8 +771,34 @@ pub(crate) fn encode(node: NodeRef<'_, '_>, indent_sequences: bool) -> String {
 
 impl Emitter {
     /// Emits a scalar or empty collection, or opens a block collection on `stack`.
-    fn node<'d, 'a>(&mut self, node: NodeRef<'d, 'a>, ctx: Ctx, stack: &mut Vec<Frame<'d, 'a>>) {
-        let user_tag = node.tag();
+    fn node<'d, 'a>(
+        &mut self,
+        node: NodeRef<'d, 'a>,
+        ctx: Ctx,
+        stack: &mut Vec<Frame<'d, 'a>>,
+        goccy: bool,
+    ) {
+        let mut user_tag = node.tag();
+        if goccy {
+            if let Some(tag) = user_tag.take().and_then(goccy_tag) {
+                self.write_tag(&tag);
+            } else if matches!(node.kind(), Kind::Bytes(_)) {
+                self.write_tag("!!binary");
+            }
+            if let Some(s) = node.as_str() {
+                if ctx != Ctx::ExplicitValue
+                    && node.multiline().unwrap_or_else(|| s.contains('\n'))
+                    && block_safe(s)
+                {
+                    self.increase_indent(ctx, true, false);
+                    self.literal(s, false);
+                    self.pop_indent();
+                } else {
+                    self.write_indicator(&goccy_quote(s), true, false, false);
+                }
+                return;
+            }
+        }
         // A collection's own tag is implied; any other is written before it.
         if let (Some(t), Kind::List(_) | Kind::Map(_)) = (user_tag, node.kind()) {
             let short = tag_text(t);
@@ -652,7 +822,7 @@ impl Emitter {
                 self.write_indicator(close, false, false, false);
             }
             Kind::List(_) => {
-                let mapping = matches!(ctx, Ctx::Value | Ctx::SimpleKey | Ctx::ComplexKey);
+                let mapping = matches!(ctx, Ctx::Value | Ctx::ExplicitValue);
                 let compact = mapping && (self.column == 0 || !self.indention) && self.compact_seq;
                 self.increase_indent(ctx, false, compact);
                 stack.push(Frame::Seq(node, 0));
@@ -664,6 +834,15 @@ impl Emitter {
             Kind::Bytes(b) => {
                 let mut value = String::new();
                 crate::base64::encode_into(b, &mut value);
+                if goccy {
+                    self.write_indicator(
+                        if value.is_empty() { "\"\"" } else { &value },
+                        true,
+                        false,
+                        false,
+                    );
+                    return;
+                }
                 let literal = std::str::from_utf8(b).is_ok_and(|s| s.contains('\n'));
                 let style = if literal {
                     Style::Literal

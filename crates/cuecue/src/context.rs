@@ -17,6 +17,7 @@ use cuecue_load::{FileSystem, ImportFingerprints, Instance, Loader};
 use cuecue_syntax::SourceMap;
 
 use crate::error::{Diagnostic, Error};
+use cuecue_pkg::encoding::yaml::YamlMetadata;
 
 /// The identity of one evaluation context. It stays valid when the context moves.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -585,12 +586,20 @@ impl Context {
             return Ok(vec![self.compile_text(file, &all, scope)?]);
         }
         let mut out = Vec::new();
+        let mut diagnostics = Vec::new();
         for (ls, fi, t) in docs {
             let mut all = crate::data::Text::default();
             crate::data::place(&mut all, &ls, &t);
-            out.push(self.compile_text(fi, &all, scope)?);
+            match self.compile_text(fi, &all, scope) {
+                Ok(value) => out.push(value),
+                Err(err) => diagnostics.extend(err.diagnostics),
+            }
         }
-        Ok(out)
+        if diagnostics.is_empty() {
+            Ok(out)
+        } else {
+            Err(Error { diagnostics })
+        }
     }
 
     /// The placement labels ([`DataOptions::path`]) of every document of the instance's data
@@ -748,7 +757,7 @@ impl Context {
         let t = crate::data::Text {
             text,
             map: vec![(0, crate::data::NOPOS)],
-            imports: Vec::new(),
+            ..Default::default()
         };
         if opts.path.is_empty() {
             return Ok(Some((Some(Vec::new()), t)));
@@ -764,8 +773,8 @@ impl Context {
     /// The error of decoding data file `path` (file `fi`).
     pub(crate) fn decode_error(&self, path: &str, fi: usize, e: &cuecue_encoding::Error) -> Error {
         let name = match &self.os_root {
-            Some(r) => format!("{r}/{}", path.trim_start_matches("./")),
-            None => path.to_owned(),
+            Some(r) if path != "-" => format!("{r}/{}", path.trim_start_matches("./")),
+            _ => path.to_owned(),
         };
         let mut d = Diagnostic {
             path: String::new(),
@@ -1006,6 +1015,7 @@ impl Context {
             all.append(&crate::data::Text {
                 text: t.text.clone(),
                 map: t.map.clone(),
+                floats: t.floats.clone(),
                 imports: Vec::new(),
             });
             return self.compile_text(real, &all, scope);
@@ -1020,7 +1030,9 @@ impl Context {
             map: f.map.clone(),
             remap: t.map.clone(),
         });
-        self.compile_file(fi, &t.text, SourceMode::Data(scope))
+        let mut parsed = Self::parse_source(fi, &t.text);
+        parsed.ast.mark_float_literals(&t.floats);
+        self.build_parsed_file(fi, &t.text, parsed, SourceMode::Data(scope))
     }
 
     /// Compiles in-memory CUE source as its own anonymous package, such as CUE converted
@@ -1097,13 +1109,16 @@ impl Context {
         text: &str,
         mode: SourceMode<'_>,
     ) -> Result<Value, Error> {
+        self.build_parsed_file(fi, text, Self::parse_source(fi, text), mode)
+    }
+
+    fn parse_source(fi: usize, text: &str) -> cuecue_syntax::ParseResult {
         let file = u32::try_from(fi).unwrap_or(u32::MAX);
-        let parsed = cuecue_syntax::parse_file_with(
+        cuecue_syntax::parse_file_with(
             text,
             cuecue_syntax::FileId(file),
             &cuecue_syntax::ParseOptions::default().with_node_comments(),
-        );
-        self.build_parsed_file(fi, text, parsed, mode)
+        )
     }
 
     /// Build a parsed CUE file without parsing its source again. Supply the
@@ -1605,98 +1620,32 @@ impl Context {
         v: Value,
         e: &Exported,
     ) -> Result<Vec<(Vec<usize>, String)>, Error> {
-        let mut out = Vec::new();
-        let mut path = Vec::new();
-        if let Some(t) = self.yaml_tags_at(v, e, &mut path, &mut out)? {
-            out.push((Vec::new(), t));
-        }
-        Ok(out)
+        Ok(self
+            .yaml_metadata(v, e)?
+            .into_iter()
+            .filter_map(|(path, meta)| Some((path, meta.tag?)))
+            .collect())
     }
 
-    /// Go's YAML encoder: the tags below `v`, encoded first, then the tag of `v`'s
-    /// declaration attributes, which the caller replaces with a field tag.
-    fn yaml_tags_at(
+    /// Tags and literal spellings indexed by child paths into the exported document.
+    /// The YAML encoders preserve literal text in list elements.
+    pub fn yaml_metadata(
         &mut self,
         v: Value,
         e: &Exported,
-        path: &mut Vec<usize>,
-        out: &mut Vec<(Vec<usize>, String)>,
-    ) -> Result<Option<String>, Error> {
-        // Nested values recurse here, on a grown stack as Go's goroutine stacks grow.
-        cuecue_eval::grow_stack(|| self.yaml_tags_at_inner(v, e, path, out))
-    }
-
-    fn yaml_tags_at_inner(
-        &mut self,
-        v: Value,
-        e: &Exported,
-        path: &mut Vec<usize>,
-        out: &mut Vec<(Vec<usize>, String)>,
-    ) -> Result<Option<String>, Error> {
-        let children: Vec<(&str, &Exported)> = match e {
-            Exported::Struct(fs) => fs.iter().map(|(k, x)| (k.as_str(), x)).collect(),
-            Exported::List(xs) => xs.iter().map(|x| ("", x)).collect(),
-            _ => Vec::new(),
-        };
-        if !children.is_empty() {
-            let fields = self.fields(v);
-            let list = matches!(e, Exported::List(_));
-            let mut regular = fields
-                .iter()
-                .filter(|f| !f.is_hidden() && !f.is_definition() && !f.optional);
-            for (i, (name, x)) in children.into_iter().enumerate() {
-                let f = if list {
-                    regular.next()
-                } else {
-                    fields.iter().find(|f| {
-                        f.name == name && !f.is_hidden() && !f.is_definition() && !f.optional
-                    })
-                };
-                let Some(f) = f else { continue };
-                path.push(i);
-                let decl = self.yaml_tags_at(f.value, x, path, out)?;
-                let attrs = if list {
-                    Vec::new()
-                } else {
-                    self.rt.field_attributes(f.value.vertex(self.id))
-                };
-                if let Some(t) = self.yaml_tag(&attrs)?.or(decl) {
-                    out.push((path.clone(), t));
-                }
-                path.pop();
-            }
-        }
-        let attrs = self.rt.decl_attributes(v.vertex(self.id));
-        self.yaml_tag(&attrs)
-    }
-
-    /// Go's `extractYAMLTag`: the tag of the `@yaml(,tag="...")` attributes among `attrs`.
-    fn yaml_tag(&self, attrs: &[(cuecue_eval::Attr, Pos)]) -> Result<Option<String>, Error> {
-        let mut tag: Option<String> = None;
-        for (a, pos) in attrs.iter().filter(|(a, _)| a.name == "yaml") {
-            let parsed = cuecue_load::parse_attr(&a.body);
-            let val = parsed.lookup(1, "tag").map_err(Error::msg)?;
-            let Some(val) = val.filter(|v| !v.is_empty()) else {
-                continue;
-            };
-            match &tag {
-                Some(t) if t != val => {
-                    let q = cuecue_encoding::json::go_quote;
-                    return Err(Error {
-                        diagnostics: vec![Diagnostic {
-                            path: String::new(),
-                            msg: format!("yaml: conflicting tags {} and {}", q(t), q(val)),
-                            positions: self.positions(&[*pos]),
-                            help: None,
-                            incomplete: false,
-                            primary: true,
-                        }],
-                    });
-                }
-                _ => tag = Some(val.to_owned()),
-            }
-        }
-        Ok(tag)
+    ) -> Result<Vec<(Vec<usize>, YamlMetadata)>, Error> {
+        cuecue_pkg::encoding::yaml::yaml_metadata(&mut self.rt, v.vertex(self.id), e, None).map_err(
+            |err| Error {
+                diagnostics: vec![Diagnostic {
+                    path: String::new(),
+                    msg: err.msg,
+                    positions: self.positions(&err.pos),
+                    help: None,
+                    incomplete: false,
+                    primary: true,
+                }],
+            },
+        )
     }
 
     /// `v` in protocol buffers text format (Go's `textproto.Encoder`), placed at `labels`
@@ -1988,12 +1937,13 @@ impl Context {
             for inj in &f.injections {
                 let (fi, text) = self.injected_text(f, inj)?;
                 let fi = u32::try_from(fi).unwrap_or(u32::MAX);
-                let p = cuecue_syntax::parse_file(&text, cuecue_syntax::FileId(fi));
+                let mut p = cuecue_syntax::parse_file(&text.text, cuecue_syntax::FileId(fi));
+                p.ast.mark_float_literals(&text.floats);
                 if let Some(d) = p.diagnostics.first() {
                     return Err(Error::msg(format!("injected value: {}", d.message)));
                 }
                 let file = base + u32::try_from(i).unwrap_or(0);
-                parsed.push((file, inj.at, inj.decl, fi, p, text));
+                parsed.push((file, inj.at, inj.decl, fi, p, text.text));
             }
         }
         Ok(parsed)
@@ -2005,14 +1955,20 @@ impl Context {
         &mut self,
         f: &cuecue_load::File,
         inj: &cuecue_load::Injection,
-    ) -> Result<(usize, String), Error> {
+    ) -> Result<(usize, crate::data::Text), Error> {
         use cuecue_load::{Content, FileKind, Injected};
         let (labels, file) = match &inj.value {
             Injected::Data { labels, file } => (labels, file),
             // A `-t` value: Go's injected literals have no position.
             Injected::Cue(s) => {
                 let fi = self.add_file(self.display(&f.path), s, vec![(0, crate::data::NOPOS)]);
-                return Ok((fi, s.clone()));
+                return Ok((
+                    fi,
+                    crate::data::Text {
+                        text: s.clone(),
+                        ..Default::default()
+                    },
+                ));
             }
             _ => return Err(Error::msg("unsupported injected value")),
         };
@@ -2089,8 +2045,8 @@ impl Context {
         // `cue` shows embedded files without `./`.
         let display = self.display(&file.path);
         let display = display.strip_prefix("./").unwrap_or(&display).to_owned();
-        let fi = self.add_file(display, shown, t.map);
-        Ok((fi, t.text))
+        let fi = self.add_file(display, shown, std::mem::take(&mut t.map));
+        Ok((fi, t))
     }
 }
 

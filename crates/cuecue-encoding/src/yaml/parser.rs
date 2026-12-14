@@ -105,6 +105,10 @@ impl<'a> Parser<'a> {
         }
     }
 
+    pub(super) fn goccy(&self) -> bool {
+        self.s.goccy()
+    }
+
     /// Peeks and moves out the next token (see [`Scanner::take_peeked`]).
     fn take(&mut self) -> R<Token<'a>> {
         self.peek()?;
@@ -113,7 +117,11 @@ impl<'a> Parser<'a> {
 
     fn err<T>(&mut self, context: Option<Mark>, problem: &str, mark: Mark) -> R<T> {
         let e = YamlError {
-            kind: ErrorKind::Parser,
+            kind: if self.s.goccy() {
+                ErrorKind::Goccy
+            } else {
+                ErrorKind::Parser
+            },
             context_mark: context,
             problem: problem.into(),
             problem_mark: mark,
@@ -215,8 +223,12 @@ impl<'a> Parser<'a> {
                 t = self.peek()?.clone();
             }
         }
-        let is_directive =
-            |t: &Tok<'_>| matches!(t, Tok::VersionDirective(..) | Tok::TagDirective(..));
+        let is_directive = |t: &Tok<'_>| {
+            matches!(
+                t,
+                Tok::ReservedDirective | Tok::VersionDirective(..) | Tok::TagDirective(..)
+            )
+        };
         if implicit
             && !is_directive(&t.tok)
             && t.tok != Tok::DocumentStart
@@ -253,13 +265,25 @@ impl<'a> Parser<'a> {
             })
         } else if t.tok != Tok::StreamEnd {
             let start = t.start;
+            let directive = is_directive(&t.tok);
             self.process_directives()?;
             let t = self.peek()?.clone();
             if t.tok != Tok::DocumentStart {
+                if self.goccy() {
+                    if directive {
+                        return self.err(
+                            None,
+                            "unexpected directive value. document not started",
+                            start,
+                        );
+                    }
+                    return self.err(None, "value is not allowed in this context", t.start);
+                }
                 return self.err(None, "did not find expected <document start>", t.start);
             }
             self.states.push(State::DocumentEnd);
             self.state = State::DocumentContent;
+            self.marks.push(t.start);
             self.s.skip_token();
             Ok(Event {
                 ev: Ev::DocumentStart,
@@ -279,16 +303,19 @@ impl<'a> Parser<'a> {
 
     fn document_content(&mut self) -> R<Event<'a>> {
         let t = self.peek()?.clone();
+        let separator = self.marks.pop().expect("explicit document separator");
         if matches!(
             t.tok,
-            Tok::VersionDirective(..)
+            Tok::ReservedDirective
+                | Tok::VersionDirective(..)
                 | Tok::TagDirective(..)
                 | Tok::DocumentStart
                 | Tok::DocumentEnd
                 | Tok::StreamEnd
         ) {
             self.pop_state();
-            return Ok(empty_scalar(t.start));
+            // goccy locates an empty document at its opening separator.
+            return Ok(empty_scalar(if self.goccy() { separator } else { t.start }));
         }
         self.node(true, false)
     }
@@ -301,7 +328,11 @@ impl<'a> Parser<'a> {
             self.s.skip_token();
         }
         self.tag_directives.clear();
-        self.state = State::DocumentStart;
+        self.state = if self.goccy() && t.tok == Tok::DocumentEnd {
+            State::ImplicitDocumentStart
+        } else {
+            State::DocumentStart
+        };
         self.set_event_comments();
         if self.comments.foot.is_empty() {
             self.comments.foot = std::mem::take(&mut self.comments.head);
@@ -375,6 +406,17 @@ impl<'a> Parser<'a> {
                     }
                 }
             }
+        }
+        if self.goccy()
+            && matches!(t.tok, Tok::Alias(_))
+            && let Some(tag) = &tag
+        {
+            let tag = super::resolve::short_tag(tag);
+            return self.err(
+                None,
+                &format!("cannot unmarshal tag {tag:?} on alias node"),
+                tag_mark,
+            );
         }
         if indentless_sequence && t.tok == Tok::BlockEntry {
             self.state = State::IndentlessSequenceEntry;
@@ -602,6 +644,18 @@ impl<'a> Parser<'a> {
             });
         }
         let ctx = self.marks.pop();
+        if self.goccy() {
+            let message = if t.tok == Tok::Value {
+                if t.start.index == 0 {
+                    "unexpected key name"
+                } else {
+                    "found an invalid key for this map"
+                }
+            } else {
+                "value is not allowed in this context"
+            };
+            return self.err(ctx, message, t.start);
+        }
         self.err(ctx, "did not find expected key", t.start)
     }
 
@@ -622,24 +676,60 @@ impl<'a> Parser<'a> {
         Ok(empty_scalar(t.start))
     }
 
-    fn flow_sequence_entry(&mut self, first: bool) -> R<Event<'a>> {
+    // Consume the opening delimiter or the comma before the next flow entry.
+    fn flow_entry(&mut self, first: bool, end: &Tok<'a>) -> R<Token<'a>> {
         if first {
             let m = self.peek()?.start;
             self.marks.push(m);
             self.s.skip_token();
         }
         let mut t = self.peek()?.clone();
+        let sequence = *end == Tok::FlowSequenceEnd;
+        let comma = !first && t.tok == Tok::FlowEntry;
+        if comma {
+            self.s.skip_token();
+            t = self.peek()?.clone();
+        }
+        if t.tok == *end {
+            return Ok(t);
+        }
+        if self.s.goccy()
+            && matches!(
+                t.tok,
+                Tok::StreamEnd | Tok::FlowMappingEnd | Tok::FlowSequenceEnd
+            )
+        {
+            let start = self.marks.last().copied().unwrap_or(t.start);
+            let msg = if sequence {
+                "sequence end token ']' not found"
+            } else if comma {
+                "could not find flow map content"
+            } else {
+                "could not find flow mapping end token '}'"
+            };
+            return self.err(None, msg, start);
+        }
+        if self.s.goccy() && t.tok == Tok::FlowEntry {
+            return self.err(None, "unexpected scalar value type", t.start);
+        }
+        if !first && !comma {
+            let ctx = self.marks.pop();
+            let msg = match (self.s.goccy(), sequence) {
+                (true, true) => "',' or ']' must be specified",
+                (true, false) => "',' or '}' must be specified",
+                (false, true) => "did not find expected ',' or ']'",
+                (false, false) => "did not find expected ',' or '}'",
+            };
+            return self.err(ctx, msg, t.start);
+        }
+        Ok(t)
+    }
+
+    fn flow_sequence_entry(&mut self, first: bool) -> R<Event<'a>> {
+        let t = self.flow_entry(first, &Tok::FlowSequenceEnd)?;
         if t.tok != Tok::FlowSequenceEnd {
-            if !first {
-                if t.tok == Tok::FlowEntry {
-                    self.s.skip_token();
-                    t = self.peek()?.clone();
-                } else {
-                    let ctx = self.marks.pop();
-                    return self.err(ctx, "did not find expected ',' or ']'", t.start);
-                }
-            }
             if t.tok == Tok::Key {
+                self.marks.push(t.start);
                 self.state = State::FlowSequenceEntryMappingKey;
                 self.s.skip_token();
                 return Ok(Event {
@@ -651,10 +741,9 @@ impl<'a> Parser<'a> {
                     start: t.start,
                     end: t.end,
                 });
-            } else if t.tok != Tok::FlowSequenceEnd {
-                self.states.push(State::FlowSequenceEntry);
-                return self.node(false, false);
             }
+            self.states.push(State::FlowSequenceEntry);
+            return self.node(false, false);
         }
         self.pop_state();
         self.marks.pop();
@@ -680,11 +769,16 @@ impl<'a> Parser<'a> {
     }
 
     fn flow_sequence_entry_mapping_value(&mut self) -> R<Event<'a>> {
+        let key = self.marks.pop().expect("flow sequence key");
         let mut t = self.peek()?.clone();
         if t.tok == Tok::Value {
             self.s.skip_token();
             t = self.peek()?.clone();
-            if !matches!(t.tok, Tok::FlowEntry | Tok::FlowSequenceEnd) {
+            // A dedented value starts the next node. Leave it for the
+            // sequence parser to check the required comma.
+            if !(matches!(t.tok, Tok::FlowEntry | Tok::FlowSequenceEnd)
+                || self.goccy() && t.start.column < key.column)
+            {
                 self.states.push(State::FlowSequenceEntryMappingEnd);
                 return self.node(false, false);
             }
@@ -704,22 +798,8 @@ impl<'a> Parser<'a> {
     }
 
     fn flow_mapping_key(&mut self, first: bool) -> R<Event<'a>> {
-        if first {
-            let m = self.peek()?.start;
-            self.marks.push(m);
-            self.s.skip_token();
-        }
-        let mut t = self.peek()?.clone();
+        let t = self.flow_entry(first, &Tok::FlowMappingEnd)?;
         if t.tok != Tok::FlowMappingEnd {
-            if !first {
-                if t.tok == Tok::FlowEntry {
-                    self.s.skip_token();
-                    t = self.peek()?.clone();
-                } else {
-                    let ctx = self.marks.pop();
-                    return self.err(ctx, "did not find expected ',' or '}'", t.start);
-                }
-            }
             if t.tok == Tok::Key {
                 self.s.skip_token();
                 let t = self.peek()?.clone();
@@ -729,10 +809,12 @@ impl<'a> Parser<'a> {
                 }
                 self.state = State::FlowMappingValue;
                 return Ok(empty_scalar(t.start));
-            } else if t.tok != Tok::FlowMappingEnd {
-                self.states.push(State::FlowMappingEmptyValue);
-                return self.node(false, false);
             }
+            if self.goccy() && matches!(t.tok, Tok::FlowMappingStart | Tok::FlowSequenceStart) {
+                return self.err(None, "could not find flow map content", t.start);
+            }
+            self.states.push(State::FlowMappingEmptyValue);
+            return self.node(false, false);
         }
         self.pop_state();
         self.marks.pop();
@@ -752,8 +834,12 @@ impl<'a> Parser<'a> {
             return Ok(empty_scalar(t.start));
         }
         if t.tok == Tok::Value {
+            let colon = t.start;
             self.s.skip_token();
             t = self.peek()?.clone();
+            if self.s.goccy() && t.tok == Tok::StreamEnd {
+                return self.err(None, "could not find map value", colon);
+            }
             if !matches!(t.tok, Tok::FlowEntry | Tok::FlowMappingEnd) {
                 self.states.push(State::FlowMappingKey);
                 return self.node(false, false);
@@ -768,11 +854,26 @@ impl<'a> Parser<'a> {
         loop {
             let t = self.peek()?.clone();
             match t.tok {
+                Tok::ReservedDirective => {}
                 Tok::VersionDirective(major, minor) => {
-                    if version_seen {
+                    if self.goccy() {
+                        if major != 1 || minor > 3 {
+                            return self.err(
+                                None,
+                                &format!("unknown YAML version \"{major}.{minor}\""),
+                                t.start,
+                            );
+                        }
+                        if version_seen {
+                            return self.err(
+                                None,
+                                "YAML version has already been specified",
+                                t.start,
+                            );
+                        }
+                    } else if version_seen {
                         return self.err(None, "found duplicate %YAML directive", t.start);
-                    }
-                    if major != 1 || minor != 1 {
+                    } else if major != 1 || minor != 1 {
                         return self.err(None, "found incompatible YAML document", t.start);
                     }
                     version_seen = true;

@@ -70,5 +70,5 @@ pub use condition::{Condition, NumError};
 pub use context::{Context, MAX_EXPONENT, MIN_EXPONENT, Rounding};
 pub use decimal::{Decimal, Form};
 pub use int::Int;
-pub use literal::{NumLit, parse_literal, scan_literal};
+pub use literal::{NumLit, compile_literal, parse_literal, scan_literal};
 pub use num::{Num, NumKind};

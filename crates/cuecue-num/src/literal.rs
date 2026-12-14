@@ -18,6 +18,18 @@ pub fn parse_literal(src: &str) -> Result<Num, NumError> {
     scan_literal(src)?.decimal()
 }
 
+/// Convert a number as the CUE compiler does for source and decoded data.
+///
+/// # Errors
+///
+/// Reports a syntax error separately from a decimal conversion error.
+pub fn compile_literal(src: &str) -> Result<Num, String> {
+    scan_literal(src)
+        .map_err(|e| format!("parse error: {e}"))?
+        .decimal()
+        .map_err(|e| format!("error converting number to decimal: {e}"))
+}
+
 /// A scanned number literal, not yet converted: Go's `NumInfo` after `ParseNum`.
 #[derive(Debug)]
 pub struct NumLit<'a> {
@@ -62,6 +74,13 @@ pub fn scan_literal(src: &str) -> Result<NumLit<'_>, NumError> {
 }
 
 impl NumLit<'_> {
+    /// Whether CUE classifies this literal as a float, before decimal conversion.
+    /// A multiplier such as `1.5K` gives an integer.
+    #[must_use]
+    pub fn is_float(&self) -> bool {
+        self.info.is_float
+    }
+
     /// Converts the literal to a number: Go's `NumInfo.Decimal`.
     pub fn decimal(&self) -> Result<Num, NumError> {
         self.info

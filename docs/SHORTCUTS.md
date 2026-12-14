@@ -59,3 +59,9 @@ allocations) are not correctness shortcuts and stay until a benchmark says other
   the same 15 tasks as the equivalent named definition in Go.
 - Some debug formats for a CUE node, such as `%#v`, include process addresses
   in Go. These addresses change between runs. Rust does not print them.
+
+- The optional `CUE_EXPERIMENT=yamlgoccy` codec still differs on some
+  directives, aliases, indentation and error positions. Some calls to
+  `yaml.Marshal` lose the spelling of numeric literals after decoding
+  or selecting a disjunction. The default YAML corpus and the preview
+  checks are separate.

@@ -1,10 +1,13 @@
 //! `encoding/yaml`, over the `cuecue-encoding` YAML codec.
 
+mod export;
+pub use export::{YamlMetadata, exported_data, yaml_metadata};
+
 use cuecue_encoding::{FileId, yaml};
 use cuecue_eval::Kind;
 use cuecue_eval::builtin::{Call, CallError, Package, Val};
 
-use crate::data::{from_data, to_data};
+use crate::data::{collect_literals, from_data};
 use crate::encoding::json::text;
 
 fn decode_err(e: &cuecue_encoding::Error, file: &str) -> CallError {
@@ -38,25 +41,41 @@ fn terminal(mut e: CallError) -> CallError {
     e
 }
 
+/// Encode a document with the same syntax, field order and tags as CLI export.
+fn marshal(c: &mut Call<'_>, v: &Val, literal: Option<String>) -> Result<String, CallError> {
+    c.check_final(v)?;
+    c.with_value_runtime(v, |rt, id| {
+        let value = rt.engine().export_yaml_data(id).map_err(|errors| {
+            let mut errors = errors.into_iter().map(|e| CallError::from_bottom(&e.err));
+            let mut first = errors.next().expect("export failed with an error");
+            first.children.extend(errors);
+            first
+        })?;
+        let metadata = yaml_metadata(rt, id, &value, literal)?;
+        let data = exported_data(&value, &metadata, Some(yaml::goccy()));
+        let root = data.root().expect("one exported document");
+        Ok(yaml::encode(root, true))
+    })
+}
+
 pub fn package() -> Package {
     let bs = Kind::BYTES;
     let sb = bs | Kind::STRING;
     Package::new("encoding/yaml")
         .func("Marshal", &[Kind::TOP], Kind::STRING, |c| {
-            let v = c.arg(0);
-            c.check_final(&v)?;
-            let d = to_data(c, &v)?;
-            let root = d.root().ok_or_else(|| CallError::new("no value"))?;
-            Ok(Val::string(yaml::encode(root, true)))
+            let literal = c.arg_literal_text(0).map(str::to_owned);
+            let value = c.arg(0);
+            marshal(c, &value, literal).map(Val::string)
         })
         .func("MarshalStream", &[Kind::TOP], Kind::STRING, |c| {
-            let mut docs = Vec::new();
-            for v in c.list(0)? {
-                c.check_final(&v)?;
-                docs.push(to_data(c, &v)?);
+            let mut out = String::new();
+            for (i, v) in c.list(0)?.iter().enumerate() {
+                if i > 0 {
+                    out.push_str("---\n");
+                }
+                out.push_str(&marshal(c, v, None)?);
             }
-            let roots = docs.iter().filter_map(cuecue_encoding::Data::root);
-            Ok(Val::string(yaml::encode_stream(roots)))
+            Ok(Val::string(out))
         })
         .func("Unmarshal", &[bs], Kind::TOP, |c| {
             let src = text(c, 0)?;
@@ -71,10 +90,7 @@ pub fn package() -> Package {
             let src = text(c, 0)?;
             let d = yaml::decode_stream(&src, FileId(0)).map_err(|e| decode_err(&e, ""))?;
             let file = c.source_file("", &src);
-            let docs = d
-                .documents()
-                .map(|n| from_data(c, n, file))
-                .collect::<Result<Vec<_>, _>>()?;
+            let docs = collect_literals(d.documents().map(|n| from_data(c, n, file)))?;
             Ok(c.make_list(docs))
         })
         .raw_validator("Validate", &[sb, Kind::TOP], |c| {

@@ -104,7 +104,7 @@ fn export_as(a: &EvalArgs, per_value: bool) -> Result<()> {
         };
         kept.push(v);
         let mut tags = if sink.format == Format::Yaml {
-            l.ctx.yaml_tags(v, &e)?
+            l.ctx.yaml_metadata(v, &e)?
         } else {
             Vec::new()
         };
@@ -115,7 +115,7 @@ fn export_as(a: &EvalArgs, per_value: bool) -> Result<()> {
             }
         }
         docs.push((label, e));
-        sink.yaml_tags.push(tags);
+        sink.yaml_metadata.push(tags);
     }
     if sink.format == Format::Cue {
         let mut popts = cuecue::PrintOptions::default();
@@ -145,14 +145,16 @@ fn export_as(a: &EvalArgs, per_value: bool) -> Result<()> {
     if EvalArgs::on(a.list) && !has_data(&a.args) {
         let all = docs.into_iter().map(|(_, e)| e).collect();
         docs = vec![(String::new(), cuecue::Exported::List(all))];
-        let tags = std::mem::take(&mut sink.yaml_tags).into_iter().enumerate();
+        let tags = std::mem::take(&mut sink.yaml_metadata)
+            .into_iter()
+            .enumerate();
         let tags = tags.flat_map(|(i, ts)| {
             ts.into_iter().map(move |(mut p, t)| {
                 p.insert(0, i);
                 (p, t)
             })
         });
-        sink.yaml_tags = vec![tags.collect()];
+        sink.yaml_metadata = vec![tags.collect()];
     }
     let text = sink.encode_with(&docs, &mut |i, p| l.ctx.position(*kept.get(i)?, p))?;
     if hard.is_some() {

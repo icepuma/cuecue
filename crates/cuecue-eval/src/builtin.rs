@@ -513,7 +513,7 @@ impl CallError {
     /// An error value as a builtin error, with its positions and the errors folded into it.
     /// Like any error of a builtin, it is reported in a call as `error in call to F: ...`
     /// (Go wraps every error a builtin returns).
-    pub(crate) fn from_bottom(b: &Bottom) -> CallError {
+    pub fn from_bottom(b: &Bottom) -> CallError {
         Self::from_bottom_in(b, None)
     }
 
@@ -666,9 +666,23 @@ impl Call<'_> {
             .into_iter()
             .map(|a| self.eng.value_vertex(a))
             .collect();
+        self.lend_runtime(|rt| f(rt, &args))
+    }
+
+    /// Inspect one value, such as a document from a stream, in the call's runtime.
+    pub fn with_value_runtime<R>(
+        &mut self,
+        v: &Val,
+        f: impl FnOnce(&mut crate::Runtime, VertexId) -> R,
+    ) -> R {
+        let id = self.eng.value_vertex(v.0.clone());
+        self.lend_runtime(|rt| f(rt, id))
+    }
+
+    fn lend_runtime<R>(&mut self, f: impl FnOnce(&mut crate::Runtime) -> R) -> R {
         let lent = Engine::new(Arc::clone(&self.eng.registry));
         let mut rt = crate::Runtime::from_engine(std::mem::replace(self.eng, lent));
-        let r = f(&mut rt, &args);
+        let r = f(&mut rt);
         *self.eng = rt.into_engine();
         r
     }
@@ -1355,6 +1369,65 @@ impl Call<'_> {
             self.eng.store.vm(*w).extra().wrapped = Some(*source);
         }
         Val(result)
+    }
+
+    /// The scalar literal that supplied the argument, if it has a source
+    /// spelling. Unlike a field in a struct, a scalar argument is passed
+    /// directly, so references and unary plus retain the operand's source.
+    pub fn arg_literal_text(&mut self, i: usize) -> Option<&str> {
+        use crate::ir::{Ir, UnOp};
+
+        let value = self.args.get(i)?;
+        if !matches!(value, Value::Num(_) | Value::Str(_)) {
+            return None;
+        }
+        let mut pending = vec![(*self.exprs.get(i)?, self.env)];
+        let mut seen = crate::hash::FxSet::default();
+        while let Some((e, env)) = pending.pop() {
+            match (self.eng.prog.ir(e), value) {
+                (Ir::Num(a), Value::Num(b)) if a.compare(b).is_eq() => {
+                    return self.eng.prog.lit_text(e);
+                }
+                (Ir::Str(a), Value::Str(b)) if a == b => return self.eng.prog.lit_text(e),
+                (Ir::Unary { op: UnOp::Pos, x }, _) => pending.push((*x, env)),
+                (Ir::Unify(a, b), _) => {
+                    pending.push((*b, env));
+                    pending.push((*a, env));
+                }
+                (Ir::Disjunction { elems, .. }, _) => {
+                    pending.extend(
+                        elems
+                            .iter()
+                            .rev()
+                            .filter(|(_, marked)| *marked)
+                            .map(|(e, _)| (*e, env)),
+                    );
+                }
+                (
+                    Ir::FieldRef { .. }
+                    | Ir::Selector { .. }
+                    | Ir::LetRef { .. }
+                    | Ir::Index { .. }
+                    | Ir::ValueRef { .. },
+                    _,
+                ) => {
+                    let Ok(Some(v)) = self.eng.resolve(e, env) else {
+                        continue;
+                    };
+                    let v = self.eng.store.deref(v);
+                    if !seen.insert(v) {
+                        continue;
+                    }
+                    let node = self.eng.store.v(v);
+                    pending.extend(node.conjuncts.iter().rev().filter_map(|c| match c.expr {
+                        ConjExpr::Expr(x) => Some((x, c.env)),
+                        ConjExpr::Value(..) => None,
+                    }));
+                }
+                _ => {}
+            }
+        }
+        None
     }
 
     /// Argument `i` if it is written as a struct or list literal. Closing builtins close the

@@ -2,7 +2,7 @@
 
 use std::io::Write as _;
 
-use cuecue_encoding::{Builder, FileId, Kind, NodeId, NodeRef, Span, json, toml, yaml};
+use cuecue_encoding::{FileId, Kind, NodeRef, json, toml, yaml};
 
 use crate::{Fail, Result, cuetext};
 
@@ -66,9 +66,9 @@ pub(crate) struct Sink {
     pub package: Option<String>,
     /// The form qualifier of `-o form:file` (`data`, `graph`, `dag`, `schema`).
     pub form: Option<&'static str>,
-    /// Per document of [`Sink::encode`]: YAML tags by child-index path
-    /// ([`cuecue::Context::yaml_tags`]).
-    pub yaml_tags: Vec<Vec<(Vec<usize>, String)>>,
+    /// Per document of [`Sink::encode`]: YAML tags and source literals by child-index path
+    /// ([`cuecue::Context::yaml_metadata`]).
+    pub yaml_metadata: Vec<Vec<(Vec<usize>, cuecue::YamlMetadata)>>,
 }
 
 /// Splits `fmt+opt[=bool]+...` into the format and its boolean options.
@@ -154,7 +154,7 @@ impl Sink {
             indent_seq,
             package: None,
             form,
-            yaml_tags: Vec::new(),
+            yaml_metadata: Vec::new(),
         })
     }
 
@@ -199,11 +199,9 @@ impl Sink {
                 json::compact(j.as_bytes()).map_err(|e| Fail::new(e.message))?;
                 json::decode(&j, FileId(0)).map_err(|e| Fail::new(e.to_string()))?
             } else {
-                let mut b = Builder::new(FileId(0));
-                let tags = self.yaml_tags.get(i).map_or(&[][..], Vec::as_slice);
-                let root = build(&mut b, e, &mut Vec::new(), tags);
-                b.document(root);
-                b.finish()
+                let metadata = self.yaml_metadata.get(i).map_or(&[][..], Vec::as_slice);
+                let preview = (self.format == Format::Yaml).then(yaml::goccy);
+                cuecue::exported_data(e, metadata, preview)
             };
             let Some(root) = data.root() else { continue };
             if i > 0 && self.format == Format::Yaml {
@@ -363,65 +361,6 @@ fn compact(n: NodeRef<'_, '_>) -> String {
     }
 }
 
-/// An exported value as an encoder tree, with the YAML `tags` of nodes by child-index path.
-fn build<'a>(
-    b: &mut Builder<'a>,
-    e: &'a cuecue::Exported,
-    path: &mut Vec<usize>,
-    tags: &[(Vec<usize>, String)],
-) -> NodeId {
-    // Nested values recurse here, on a grown stack as Go's goroutine stacks grow.
-    stacker::maybe_grow(256 * 1024, 4 * 1024 * 1024, || {
-        build_inner(b, e, path, tags)
-    })
-}
-
-fn build_inner<'a>(
-    b: &mut Builder<'a>,
-    e: &'a cuecue::Exported,
-    path: &mut Vec<usize>,
-    tags: &[(Vec<usize>, String)],
-) -> NodeId {
-    use cuecue::Exported as E;
-    let sp = Span::new(0, 0);
-    let id = match e {
-        E::Null => b.scalar(Kind::Null, sp),
-        E::Bool(x) => b.scalar(Kind::Bool(*x), sp),
-        E::Num(n) => {
-            let t = n.to_json();
-            match n.kind() {
-                cuecue::NumKind::Int => b.scalar(Kind::Int(t.into()), sp),
-                cuecue::NumKind::Float => b.scalar(Kind::Float(t.into()), sp),
-            }
-        }
-        E::String(s) => b.string(s.as_str(), sp),
-        E::Bytes(x) => b.scalar(Kind::Bytes(x.as_slice().into()), sp),
-        E::List(xs) => {
-            let mut ids = Vec::with_capacity(xs.len());
-            for (i, x) in xs.iter().enumerate() {
-                path.push(i);
-                ids.push(build(b, x, path, tags));
-                path.pop();
-            }
-            b.list(&ids, sp)
-        }
-        E::Struct(fs) => {
-            let mut ids = Vec::with_capacity(fs.len() * 2);
-            for (i, (k, v)) in fs.iter().enumerate() {
-                ids.push(b.string(k.as_str(), sp));
-                path.push(i);
-                ids.push(build(b, v, path, tags));
-                path.pop();
-            }
-            b.map(&ids, sp)
-        }
-    };
-    if let Some((_, t)) = tags.iter().find(|(p, _)| p == path) {
-        b.tag(id, t.as_str());
-    }
-    id
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -436,10 +375,7 @@ mod tests {
             for _ in 0..12_000 {
                 e = cuecue::Exported::Struct(vec![("a".into(), e)]);
             }
-            let mut b = Builder::new(FileId(0));
-            let root = build(&mut b, &e, &mut Vec::new(), &[]);
-            b.document(root);
-            let data = b.finish();
+            let data = cuecue::exported_data(&e, &[], None);
             let root = data.root().expect("root");
             assert!(yaml::encode(root, false).ends_with("a: null\n"));
             assert!(toml::encode(root).is_ok());

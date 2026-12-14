@@ -454,6 +454,7 @@ dependencies = [
  "cuecue-conformance",
  "cuecue-encoding",
  "cuecue-eval",
+ "cuecue-load",
  "cuecue-num",
  "cuecue-schema",
  "cuecue-stdlib",

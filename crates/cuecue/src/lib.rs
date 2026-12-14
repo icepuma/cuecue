@@ -73,6 +73,7 @@ pub use cuecue_load::{
     LoadError, Loader, MemFs, ModuleResolver, OsFs, ParseCache, ResolvedPackage, SchemaTags,
 };
 pub use cuecue_pkg::builtin_source;
+pub use cuecue_pkg::encoding::yaml::{YamlMetadata, exported_data};
 #[cfg(feature = "registry")]
 pub use cuecue_registry::{Error as RegistryError, Imports, MainModule, ModFile, ModuleCache};
 pub use cuecue_syntax as syntax;

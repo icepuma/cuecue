@@ -38,6 +38,7 @@ pub(crate) enum ScalarStyle {
 pub(crate) enum Tok<'a> {
     StreamStart,
     StreamEnd,
+    ReservedDirective,
     VersionDirective(u8, u8),
     TagDirective(String, String),
     DocumentStart,
@@ -80,11 +81,15 @@ pub(crate) enum ErrorKind {
     Reader,
     Scanner,
     Parser,
+    Goccy,
 }
 
 impl YamlError {
     /// go-yaml's `parser.fail`: the line reported (0 for none), with its off-by-one quirks.
     pub(crate) fn line(&self) -> usize {
+        if self.kind == ErrorKind::Goccy {
+            return self.problem_mark.line + 1;
+        }
         let bump = usize::from(self.kind == ErrorKind::Scanner);
         match self.context_mark {
             Some(m) if m.line != 0 => m.line + bump,
@@ -125,6 +130,10 @@ pub(crate) struct Scanner<'a> {
     simple_keys: Vec<SimpleKey>,
     simple_keys_by_tok: FxHashMap<usize, usize>,
     flow_level: usize,
+    /// Only the preview codec distinguishes flow map depth from sequence depth.
+    goccy_flow_maps: Option<usize>,
+    /// goccy ends a plain continuation on return to the last delimiter column.
+    last_delimiter: Option<usize>,
     /// Start of the 512-byte read chunk holding the first character go-yaml's reader rejects.
     bad_chunk: Option<usize>,
     pub(crate) error: Option<YamlError>,
@@ -156,6 +165,7 @@ fn is_alpha(c: u8) -> bool {
 
 impl<'a> Scanner<'a> {
     pub(crate) fn new(src: &'a str) -> Self {
+        let goccy = super::goccy();
         let mut b = Vec::with_capacity(src.len() + 8);
         b.extend_from_slice(src.as_bytes());
         b.extend_from_slice(&[0; 8]);
@@ -176,14 +186,20 @@ impl<'a> Scanner<'a> {
             simple_keys: Vec::new(),
             simple_keys_by_tok: FxHashMap::default(),
             flow_level: 0,
+            goccy_flow_maps: goccy.then_some(0),
+            last_delimiter: None,
             bad_chunk: src
                 .char_indices()
-                .find(|&(_, c)| !allowed(c))
+                .find(|&(_, c)| !goccy && !allowed(c))
                 .map(|(i, _)| i / 512 * 512),
             error: None,
             comments: Vec::new(),
             comments_head: 0,
         }
+    }
+
+    pub(super) fn goccy(&self) -> bool {
+        self.goccy_flow_maps.is_some()
     }
 
     // --- character classes at offset `k` from the current position ---
@@ -192,7 +208,7 @@ impl<'a> Scanner<'a> {
         self.b.get(self.pos + k).copied().unwrap_or(0)
     }
     fn is_z(&self, k: usize) -> bool {
-        self.at(k) == 0
+        self.pos + k >= self.src.len() || (!self.goccy() && self.at(k) == 0)
     }
     fn is_blank(&self, k: usize) -> bool {
         matches!(self.at(k), b' ' | b'\t')
@@ -285,10 +301,18 @@ impl<'a> Scanner<'a> {
 
     fn err<T>(&mut self, context: Option<Mark>, problem: &str) -> R<T> {
         let e = YamlError {
-            kind: ErrorKind::Scanner,
+            kind: if self.goccy() {
+                ErrorKind::Goccy
+            } else {
+                ErrorKind::Scanner
+            },
             context_mark: context,
             problem: problem.into(),
-            problem_mark: self.mark,
+            problem_mark: if self.goccy() {
+                context.unwrap_or(self.mark)
+            } else {
+                self.mark
+            },
         };
         self.error = Some(e.clone());
         Err(e)
@@ -383,14 +407,28 @@ impl<'a> Scanner<'a> {
         Ok(())
     }
 
+    fn missing_colon<T>(&mut self, mark: Mark) -> R<T> {
+        let message = if self.goccy() {
+            "non-map value is specified"
+        } else {
+            "could not find expected ':'"
+        };
+        self.err(Some(mark), message)
+    }
+
     fn simple_key_is_valid(&mut self, i: usize) -> R<bool> {
         let k = self.simple_keys[i];
         if !k.possible {
             return Ok(false);
         }
-        if k.mark.line < self.mark.line || k.mark.index + 1024 < self.mark.index {
+        if self.goccy() && self.flow_level > 0 {
+            // A flow key can span lines, but no colon can follow the stream end.
+            return Ok(!self.is_z(0));
+        }
+        if k.mark.line < self.mark.line || (!self.goccy() && k.mark.index + 1024 < self.mark.index)
+        {
             if k.required {
-                return self.err(Some(k.mark), "could not find expected ':'");
+                return self.missing_colon(k.mark);
             }
             self.simple_keys[i].possible = false;
             return Ok(false);
@@ -455,6 +493,10 @@ impl<'a> Scanner<'a> {
     fn fetch_token(&mut self, c: u8) -> R<()> {
         let flow = self.flow_level > 0;
         match c {
+            b',' | b'}' if !flow && self.goccy() => self.fetch_plain_scalar(),
+            b']' if !flow && self.goccy() => {
+                self.err(None, "could not find '[' character corresponding to ']'")
+            }
             b'[' => self.fetch_flow_collection_start(Tok::FlowSequenceStart),
             b'{' => self.fetch_flow_collection_start(Tok::FlowMappingStart),
             b']' => self.fetch_flow_collection_end(Tok::FlowSequenceEnd),
@@ -532,7 +574,7 @@ impl<'a> Scanner<'a> {
         let k = self.simple_keys[i];
         if k.possible {
             if k.required {
-                return self.err(Some(k.mark), "could not find expected ':'");
+                return self.missing_colon(k.mark);
             }
             self.simple_keys[i].possible = false;
             self.simple_keys_by_tok.remove(&k.token_number);
@@ -672,6 +714,11 @@ impl<'a> Scanner<'a> {
     fn fetch_flow_collection_start(&mut self, tok: Tok<'a>) -> R<()> {
         self.save_simple_key()?;
         self.increase_flow_level()?;
+        if tok == Tok::FlowMappingStart
+            && let Some(n) = &mut self.goccy_flow_maps
+        {
+            *n += 1;
+        }
         self.simple_key_allowed = true;
         self.simple(tok);
         Ok(())
@@ -680,6 +727,11 @@ impl<'a> Scanner<'a> {
     fn fetch_flow_collection_end(&mut self, tok: Tok<'a>) -> R<()> {
         self.remove_simple_key()?;
         self.decrease_flow_level();
+        if tok == Tok::FlowMappingEnd
+            && let Some(n) = &mut self.goccy_flow_maps
+        {
+            *n = n.saturating_sub(1);
+        }
         self.simple_key_allowed = false;
         self.simple(tok);
         Ok(())
@@ -699,6 +751,7 @@ impl<'a> Scanner<'a> {
         }
         self.remove_simple_key()?;
         self.simple_key_allowed = true;
+        self.last_delimiter = Some(self.mark.column);
         self.simple(Tok::BlockEntry);
         Ok(())
     }
@@ -719,9 +772,31 @@ impl<'a> Scanner<'a> {
     }
 
     fn fetch_value(&mut self) -> R<()> {
+        if self.goccy()
+            && self.tokens.last().is_some_and(|t| {
+                matches!(
+                    t.tok,
+                    Tok::FlowEntry
+                        | Tok::FlowMappingEnd
+                        | Tok::FlowSequenceEnd
+                        | Tok::FlowMappingStart
+                        | Tok::FlowSequenceStart
+                        | Tok::BlockEntry
+                        | Tok::DocumentStart
+                        | Tok::DocumentEnd
+                        | Tok::Value
+                )
+            })
+        {
+            return self.err(None, "found an invalid key for this map");
+        }
         let i = self.simple_keys.len() - 1;
         if self.simple_key_is_valid(i)? {
             let k = self.simple_keys[i];
+            if self.goccy() && self.src[..k.mark.byte].ends_with('\t') {
+                return self.err(None, "tab character cannot use as a map key directly");
+            }
+            self.last_delimiter = Some(k.mark.column);
             self.insert(
                 k.token_number.checked_sub(self.parsed),
                 Token {
@@ -742,6 +817,14 @@ impl<'a> Scanner<'a> {
         } else {
             if self.flow_level == 0 {
                 if !self.simple_key_allowed {
+                    if self.goccy() {
+                        let value = self.tokens.last().map_or(self.mark, |t| t.start);
+                        if value.line < self.mark.line && self.last_delimiter.is_none() {
+                            return self.err(Some(value), "unexpected key name");
+                        }
+                        return self
+                            .err(Some(value), "mapping value is not allowed in this context");
+                    }
                     let m = self.mark;
                     return self.err(Some(m), "mapping values are not allowed in this context");
                 }
@@ -788,7 +871,6 @@ impl<'a> Scanner<'a> {
 
     fn fetch_plain_scalar(&mut self) -> R<()> {
         self.save_simple_key()?;
-        self.simple_key_allowed = false;
         let t = self.scan_plain_scalar()?;
         self.insert(None, t);
         Ok(())
@@ -835,7 +917,13 @@ impl<'a> Scanner<'a> {
             let (h, p) = self.scan_tag_directive_value(start)?;
             Tok::TagDirective(h, p)
         } else {
-            return self.err(Some(start), "found unknown directive name");
+            if !self.goccy() {
+                return self.err(Some(start), "found unknown directive name");
+            }
+            while !self.is_breakz(0) {
+                self.skip();
+            }
+            Tok::ReservedDirective
         };
         let end = self.mark;
         while self.is_blank(0) {
@@ -903,7 +991,26 @@ impl<'a> Scanner<'a> {
         while self.is_blank(0) {
             self.skip();
         }
-        let handle = self.scan_tag_handle(true, start)?;
+        let handle = if self.goccy() {
+            let from = self.pos;
+            while !self.is_blankz(0) {
+                self.skip();
+            }
+            let handle = &self.src[from..self.pos];
+            if !(handle == "!"
+                || (handle.starts_with('!')
+                    && handle.ends_with('!')
+                    && handle[1..handle.len() - 1].bytes().all(is_alpha)))
+            {
+                return self.err(
+                    Some(start),
+                    &format!("invalid tag directive handle {handle:?}"),
+                );
+            }
+            handle.to_owned()
+        } else {
+            self.scan_tag_handle(true, start)?
+        };
         if !self.is_blank(0) {
             return self.err(Some(start), "did not find expected whitespace");
         }
@@ -923,21 +1030,47 @@ impl<'a> Scanner<'a> {
     fn scan_anchor(&mut self, alias: bool) -> R<Token<'a>> {
         let start = self.mark;
         self.skip();
+        if self.goccy() {
+            while self.is_blank(0) {
+                self.skip();
+            }
+        }
         let from = self.pos;
-        while is_alpha(self.at(0)) {
-            self.skip();
+        if self.goccy() {
+            // goccy reads the name as a scalar. Flow punctuation only
+            // terminates names inside a flow collection.
+            while !self.is_blankz(0) {
+                if (self.flow_level > 0 && matches!(self.at(0), b',' | b']' | b'}'))
+                    || (alias && self.at(0) == b':' && self.is_blank(1) && self.pos > from)
+                {
+                    break;
+                }
+                self.skip();
+            }
+            if self.pos == from || self.src[from..self.pos].starts_with('#') {
+                let message = if alias {
+                    "undefined alias name"
+                } else {
+                    "undefined anchor name"
+                };
+                return self.err(Some(start), message);
+            }
+        } else {
+            while is_alpha(self.at(0)) {
+                self.skip();
+            }
+            let c = self.at(0);
+            if from == self.pos
+                || !(self.is_blankz(0)
+                    || matches!(c, b'?' | b':' | b',' | b']' | b'}' | b'%' | b'@' | b'`'))
+            {
+                return self.err(
+                    Some(start),
+                    "did not find expected alphabetic or numeric character",
+                );
+            }
         }
         let end = self.mark;
-        let c = self.at(0);
-        if from == self.pos
-            || !(self.is_blankz(0)
-                || matches!(c, b'?' | b':' | b',' | b']' | b'}' | b'%' | b'@' | b'`'))
-        {
-            return self.err(
-                Some(start),
-                "did not find expected alphabetic or numeric character",
-            );
-        }
         let name = Cow::Borrowed(&self.src[from..self.pos]);
         let tok = if alias {
             Tok::Alias(name)
@@ -1098,10 +1231,10 @@ impl<'a> Scanner<'a> {
         if !self.is_breakz(0) {
             return self.err(ctx, "did not find expected comment or line break");
         }
-        if self.is_break(0) {
+        let header_break = self.is_break(0);
+        if header_break {
             self.skip_line();
         }
-        let mut end = self.mark;
         let mut indent: usize = 0;
         if increment > 0 {
             indent = if self.indent >= 0 {
@@ -1110,14 +1243,43 @@ impl<'a> Scanner<'a> {
                 increment
             };
         }
+        let (s, end) = self.block_content(start, literal, indent, chomping, header_break)?;
+        let style = if literal {
+            ScalarStyle::Literal
+        } else {
+            ScalarStyle::Folded
+        };
+        Ok(Token {
+            tok: Tok::Scalar(Cow::Owned(s), style),
+            start,
+            end,
+        })
+    }
+
+    fn block_content(
+        &mut self,
+        start: Mark,
+        literal: bool,
+        mut indent: usize,
+        chomping: i8,
+        header_break: bool,
+    ) -> R<(String, Mark)> {
         let mut s = String::new();
+        let mut end = self.mark;
         let mut leading_break = String::new();
         let mut trailing_breaks = String::new();
         self.block_scalar_breaks(&mut indent, &mut trailing_breaks, start, &mut end)?;
         let mut leading_blank = false;
         while self.mark.column == indent && !self.is_z(0) {
             let trailing_blank = self.is_blank(0);
-            if !literal && !leading_blank && !trailing_blank && leading_break.starts_with('\n') {
+            // goccy consumes the last rune at EOF before its folding step.
+            let final_rune = self.goccy() && self.pos + width(self.at(0)) == self.src.len();
+            if !literal
+                && !final_rune
+                && !leading_blank
+                && !trailing_blank
+                && leading_break.starts_with('\n')
+            {
                 if trailing_breaks.is_empty() {
                     s.push(' ');
                 }
@@ -1136,22 +1298,33 @@ impl<'a> Scanner<'a> {
             self.read_line(&mut leading_break);
             self.block_scalar_breaks(&mut indent, &mut trailing_breaks, start, &mut end)?;
         }
+        if self.goccy()
+            && chomping == 1
+            && s.is_empty()
+            && self.mark.column == 0
+            && !self.is_z(0)
+            && self.src[start.byte..self.pos]
+                .lines()
+                .skip(1)
+                .all(str::is_empty)
+        {
+            return self.err(None, "could not find multi-line content");
+        }
         if chomping != -1 {
             s.push_str(&leading_break);
         }
         if chomping == 1 {
             s.push_str(&trailing_breaks);
         }
-        let style = if literal {
-            ScalarStyle::Literal
-        } else {
-            ScalarStyle::Folded
-        };
-        Ok(Token {
-            tok: Tok::Scalar(Cow::Owned(s), style),
-            start,
-            end,
-        })
+        if self.goccy() {
+            if chomping == -1 || self.is_z(0) {
+                s.truncate(s.trim_end_matches(' ').len());
+            }
+            if header_break && chomping == 1 && s.is_empty() && self.is_z(0) {
+                s.push('\n');
+            }
+        }
+        Ok((s, end))
     }
 
     fn block_scalar_breaks(
@@ -1215,6 +1388,14 @@ impl<'a> Scanner<'a> {
                 return self.err(Some(start), "found unexpected document indicator");
             }
             if self.is_z(0) {
+                if self.goccy() {
+                    let msg = if single {
+                        "could not find end character of single-quoted text"
+                    } else {
+                        "could not find end character of double-quoted text"
+                    };
+                    return self.err(Some(start), msg);
+                }
                 return self.err(Some(start), "found unexpected end of stream");
             }
             let mut leading_blanks = false;
@@ -1344,6 +1525,19 @@ impl<'a> Scanner<'a> {
         }
     }
 
+    fn plain_delimiter(&self, key: bool) -> bool {
+        let flow = self.flow_level > 0;
+        match self.at(0) {
+            b',' | b'[' | b']' | b'{' | b'}' => flow,
+            b'?' => flow && !self.goccy(),
+            // In a compact flow map, the first colon separates key and
+            // value. Later colons and URL schemes remain part of the text.
+            b':' if self.goccy_flow_maps.is_some_and(|n| n > 0) => key && self.at(1) != b'/',
+            b':' => self.is_blankz(1),
+            _ => false,
+        }
+    }
+
     fn scan_plain_scalar(&mut self) -> R<Token<'a>> {
         let mut s = String::new();
         // While the scalar is a single run of the source, it is borrowed: `run`.
@@ -1355,16 +1549,14 @@ impl<'a> Scanner<'a> {
         let indent = self.indent + 1;
         let start = self.mark;
         let mut end = self.mark;
-        let flow = self.flow_level > 0;
+        let key = self.simple_key_allowed;
+        self.simple_key_allowed = false;
         loop {
             if self.at_document_indicator() || self.at(0) == b'#' {
                 break;
             }
             while !self.is_blankz(0) {
-                let c = self.at(0);
-                if (c == b':' && self.is_blankz(1))
-                    || (flow && matches!(c, b',' | b'?' | b'[' | b']' | b'{' | b'}'))
-                {
+                if self.plain_delimiter(key) {
                     break;
                 }
                 if leading_blanks || !whitespaces.is_empty() {
@@ -1415,7 +1607,14 @@ impl<'a> Scanner<'a> {
                     leading_blanks = true;
                 }
             }
-            if self.flow_level == 0 && (self.mark.column as isize) < indent {
+            if (self.flow_level == 0 && (self.mark.column as isize) < indent)
+                || (leading_blanks
+                    && self.goccy()
+                    && self.flow_level > 0
+                    && self
+                        .last_delimiter
+                        .is_some_and(|col| self.mark.column <= col))
+            {
                 break;
             }
         }

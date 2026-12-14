@@ -21,9 +21,21 @@ use crate::data::{Builder, Data, Kind, NodeId};
 use crate::error::{Error, Location};
 use crate::fxhash::FxHashMap;
 use crate::json::scanner::go_quote;
+pub use encode::goccy_tag;
 use parser::{Ev, Event, EventComments, Parser};
+pub use resolve::is_yaml_style_float;
 use resolve::{BOOL, FLOAT, INT, MERGE, NULL, STR};
 use scanner::{ScalarStyle, YamlError};
+
+// The preview codec is a process-wide CUE experiment, including for
+// encoding/yaml builtins and data files loaded outside the CLI.
+/// Whether CUE selected the preview YAML codec for this process.
+pub fn goccy() -> bool {
+    std::env::var("CUE_EXPERIMENT").is_ok_and(|env| {
+        cuecue_syntax::version::global_experiments(&env)
+            .is_ok_and(|enabled| enabled.contains(&"yamlgoccy"))
+    })
+}
 
 /// Encodes one document exactly as `cue export --out yaml` (and CUE's `yaml.Marshal`) does,
 /// ending in a newline. Strings that YAML 1.1 readers would misread are double-quoted, strings
@@ -73,6 +85,7 @@ fn decode_docs(src: &str, file: FileId, single: bool) -> Result<Data<'_>, Error>
         doc: EventComments::default(),
     };
     let mut x = Extractor {
+        goccy: c.p.goccy(),
         b: Builder::new(file),
         file,
         alias_nodes: 0,
@@ -226,7 +239,7 @@ impl<'a> Composer<'a> {
         let Some(&target) = self.anchors.get(&name) else {
             return Err(line_error(
                 self.file,
-                0,
+                if self.p.goccy() { start.line + 1 } else { 0 },
                 span(start.byte, end.byte),
                 format!("unknown anchor '{name}' referenced"),
             ));
@@ -261,6 +274,9 @@ impl<'a> Composer<'a> {
             Ev::DocumentStart => {}
             other => return Err(self.unexpected(ev.start, &other, "DOCUMENT-START")),
         }
+        if self.p.goccy() {
+            self.anchors.clear();
+        }
         let mut stack: Vec<usize> = Vec::new();
         let root = loop {
             let ev = self.next().map_err(|mut err| {
@@ -287,6 +303,7 @@ impl<'a> Composer<'a> {
                         Some(t) if t != "!" => (Cow::Owned(resolve::short_tag(&t)), true),
                         _ if style != ScalarStyle::Plain => (Cow::Borrowed(STR), false),
                         _ if value == "<<" => (Cow::Borrowed(MERGE), false),
+                        _ if self.p.goccy() => (Cow::Borrowed(resolve::goccy_token(&value)), false),
                         _ => (Cow::Borrowed(resolve::resolve(&value)), false),
                     };
                     self.push(YKind::Scalar, tag, tagged, style, value, anchor, start, end)
@@ -405,6 +422,7 @@ impl<'a> Composer<'a> {
 
 /// Turns composed nodes into [`Data`] with CUE's rules.
 struct Extractor<'a> {
+    goccy: bool,
     b: Builder<'a>,
     file: FileId,
     alias_nodes: usize,
@@ -418,12 +436,35 @@ struct Extractor<'a> {
     last_line: Option<usize>,
 }
 
-type Field<'a> = (Cow<'a, str>, NodeId, NodeId);
+struct Field<'a> {
+    label: Cow<'a, str>,
+    key: NodeId,
+    value: NodeId,
+    /// The destination map defines this key directly, outside any merge.
+    own: bool,
+}
 
 enum Pending<'a> {
     /// The value replaces that of `fields[i]` (after a merge key).
     Replace(usize),
     New(Cow<'a, str>, NodeId),
+}
+
+impl<'a> Pending<'a> {
+    fn finish(self, fields: &mut Vec<Field<'a>>, value: NodeId, own: bool) {
+        match self {
+            Self::Replace(i) => {
+                fields[i].value = value;
+                fields[i].own = own;
+            }
+            Self::New(label, key) => fields.push(Field {
+                label,
+                key,
+                value,
+                own,
+            }),
+        }
+    }
 }
 
 /// A container being extracted, or an alias being expanded.
@@ -554,6 +595,16 @@ impl<'a> Extractor<'a> {
         }
     }
 
+    fn finish_map(&mut self, n: &YNode<'a>, fields: &[Field<'a>]) -> NodeId {
+        let mut entries = Vec::with_capacity(fields.len() * 2);
+        for field in fields {
+            entries.extend([field.key, field.value]);
+        }
+        let map = self.b.map(&entries, n.span);
+        self.node_comments(map, n);
+        map
+    }
+
     /// Runs `stack` to completion, starting by delivering `ret` to its top. A finished map
     /// frame that does not build a node hands its fields to `out`.
     fn run(
@@ -569,12 +620,15 @@ impl<'a> Extractor<'a> {
                     None => return Ok(Some(v)),
                     Some(Frame::Seq { items, .. }) => items.push(v),
                     Some(Frame::Map {
-                        fields, pending, ..
-                    }) => match pending.take() {
-                        Some(Pending::Replace(i)) => fields[i].2 = v,
-                        Some(Pending::New(label, key)) => fields.push((label, key, v)),
-                        None => {}
-                    },
+                        fields,
+                        pending,
+                        build,
+                        ..
+                    }) => {
+                        if let Some(field) = pending.take() {
+                            field.finish(fields, v, *build);
+                        }
+                    }
                     Some(&mut Frame::Alias(alias, saved)) => {
                         stack.pop();
                         self.extracting.pop();
@@ -612,14 +666,7 @@ impl<'a> Extractor<'a> {
                     let n = &nodes[*id];
                     let Some(pair) = n.children.get(*next..*next + 2) else {
                         if *build {
-                            let mut entries = Vec::with_capacity(fields.len() * 2);
-                            for (_, k, v) in fields.iter() {
-                                entries.push(*k);
-                                entries.push(*v);
-                            }
-                            let map = self.b.map(&entries, n.span);
-                            self.node_comments(map, n);
-                            ret = Some(map);
+                            ret = Some(self.finish_map(n, fields));
                         } else {
                             *out = std::mem::take(fields);
                         }
@@ -637,20 +684,22 @@ impl<'a> Extractor<'a> {
                     }
                     let label = self.label(nodes, k)?;
                     let replace = if *merge_values {
-                        fields.iter().position(|f| f.0 == label)
+                        fields.iter().position(|f| f.label == label)
                     } else {
                         None
                     };
+                    if self.goccy && !*build && replace.is_some_and(|i| fields[i].own) {
+                        continue;
+                    }
                     self.last_line = Some(kn.line);
-                    let key = replace
-                        .is_none()
-                        .then(|| self.b.string(label.clone(), kn.span));
+                    let (field, key) = if let Some(i) = replace {
+                        (Pending::Replace(i), None)
+                    } else {
+                        let key = self.b.string(label.clone(), kn.span);
+                        (Pending::New(label, key), Some(key))
+                    };
                     self.add_comments(key, &kn.line_comment, &kn.foot, false);
-                    *pending = Some(match (replace, key) {
-                        (Some(i), _) => Pending::Replace(i),
-                        (None, Some(key)) => Pending::New(label, key),
-                        (None, None) => unreachable!(),
-                    });
+                    *pending = Some(field);
                     ret = self.begin(nodes, v, &mut stack)?;
                 }
                 // Alias frames complete when their value is delivered.
@@ -672,7 +721,15 @@ impl<'a> Extractor<'a> {
         let n = &nodes[id];
         self.count(n)?;
         match n.kind {
-            YKind::Map => self.insert_map(nodes, id, fields, true),
+            YKind::Map => {
+                // A merged anchor can precede the destination in the source.
+                let saved = self.goccy.then(|| self.last_line.take());
+                self.insert_map(nodes, id, fields, true)?;
+                if let Some(line) = saved {
+                    self.last_line = line;
+                }
+                Ok(())
+            }
             YKind::Alias => {
                 self.enter(nodes, id)?;
                 self.merge(nodes, n.alias, fields)?;
@@ -696,7 +753,7 @@ impl<'a> Extractor<'a> {
         let n = &nodes[id];
         let (target, kind, number_and) = match n.kind {
             YKind::Scalar => {
-                let (kind, na) = self.scalar(n)?;
+                let (kind, na) = self.key_scalar(n)?;
                 (n, kind, na)
             }
             YKind::Alias => {
@@ -706,7 +763,7 @@ impl<'a> Extractor<'a> {
                 }
                 self.enter(nodes, id)?;
                 self.count(t)?;
-                let (kind, na) = self.scalar(t)?;
+                let (kind, na) = self.key_scalar(t)?;
                 self.extracting.pop();
                 (t, kind, na)
             }
@@ -719,15 +776,44 @@ impl<'a> Extractor<'a> {
             Kind::Null => Ok(Cow::Borrowed("null")),
             Kind::Bool(b) => Ok(Cow::Borrowed(if b { "true" } else { "false" })),
             Kind::Int(v) | Kind::Float(v) if !number_and && !v.starts_with('-') => Ok(v),
+            _ if self.goccy && number_and => Err(self.err(n, "invalid map key: !!str".into())),
+            Kind::Int(v) | Kind::Float(v) if self.goccy && !target.tagged => {
+                Err(self.err(target, format!("invalid label {v}")))
+            }
             _ => Err(self.err(n, format!("invalid label {}", target.value))),
         }
+    }
+
+    /// The preview decoder uses the token spelling for untagged numeric
+    /// keys without parsing the number as a CUE expression.
+    fn key_scalar(&self, n: &YNode<'a>) -> Result<(Kind<'a>, bool), Error> {
+        if self.goccy && !n.tagged {
+            match n.tag.as_ref() {
+                STR => return Ok((Kind::String(n.value.clone()), false)),
+                INT => {
+                    let v = resolve::yaml11_octal_to_cue(&n.value)
+                        .map_or_else(|| n.value.clone(), Cow::Owned);
+                    return Ok((Kind::Int(v), false));
+                }
+                FLOAT if n.value.contains(|c: char| c.is_ascii_digit()) => {
+                    return Ok((Kind::Float(n.value.clone()), false));
+                }
+                _ => {}
+            }
+        }
+        self.scalar(n)
     }
 
     /// CUE's `decoder.scalar`. The flag marks `!!float 1`, which CUE decodes as `number & 1`.
     fn scalar(&self, n: &YNode<'a>) -> Result<(Kind<'a>, bool), Error> {
         let mut tag: &str = &n.tag;
         let plain = !n.tagged && n.style == ScalarStyle::Plain;
-        if plain && (tag == FLOAT || tag == STR) && resolve::is_big_int(&n.value) {
+        let plain_string = self.goccy && plain && tag == STR;
+        if self.goccy {
+            if plain_string {
+                tag = resolve::goccy_string(&n.value);
+            }
+        } else if plain && (tag == FLOAT || tag == STR) && resolve::is_big_int(&n.value) {
             tag = INT;
         } else if !n.tagged && tag == FLOAT && resolve::is_any_octal_yaml11(&n.value) {
             tag = STR;
@@ -740,7 +826,14 @@ impl<'a> Extractor<'a> {
             match resolve::parse_num(&v) {
                 Ok(is_float) => Ok((v, is_float)),
                 Err(e) => {
-                    Err(self.err(n, format!("cannot decode {} as {name}: {e}", go_quote(&v))))
+                    let mut err =
+                        self.err(n, format!("cannot decode {} as {name}: {e}", go_quote(&v)));
+                    if plain_string {
+                        // scalarString returns literal errors without a position.
+                        err.location = Location::Span;
+                        err.span = None;
+                    }
+                    Err(err)
                 }
             }
         };
