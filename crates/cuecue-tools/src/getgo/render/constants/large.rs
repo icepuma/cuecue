@@ -41,7 +41,7 @@ impl Number {
         self.promote()
     }
 
-    fn promote(self) -> Option<Self> {
+    pub(super) fn promote(self) -> Option<Self> {
         if self.binary_exp.is_some() {
             return Some(self);
         }

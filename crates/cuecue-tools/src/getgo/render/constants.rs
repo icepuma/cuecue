@@ -243,34 +243,34 @@ impl Number {
         if !self.float {
             return self.show();
         }
-        if let Some(e) = self.binary_exp {
-            if (e + 512).abs() >= large::MAX_EXP {
-                let f = BigFloat {
-                    m: (&self.n).unsigned_abs(),
+        if self.n == IBig::ZERO {
+            return "0".into();
+        }
+        // go/constant.ratVal.String first rounds the fraction to a
+        // 512-bit float. Rounding its numerator and denominator separately
+        // can lose a digit or overflow even when the quotient is finite.
+        let f = self.clone().promote().expect("finite constant");
+        let e = f.binary_exp.expect("promoted constant");
+        let negative = f.n < IBig::ZERO;
+        let Some(rounded) = f.rounded(64).filter(|r| !r.m.is_zero()) else {
+            return extreme_float(
+                &BigFloat {
+                    m: f.n.unsigned_abs(),
                     e,
-                };
-                return extreme_float(&f, self.n < IBig::ZERO);
-            }
-            return self.clone().into_fraction().diagnostic();
-        }
-        let mut x = self.n.to_f64().value() / self.d.to_f64().value();
-        if self.n != IBig::ZERO && (!x.is_finite() || x == 0.0) {
-            let negative = (self.n < IBig::ZERO) != (self.d < IBig::ZERO);
-            let f = BigFloat::ratio((&self.n).unsigned_abs(), (&self.d).unsigned_abs(), 512)
-                .expect("nonzero denominator");
-            let exp = i32::try_from(f.e + 512).expect("Go float exponent");
-            x = f.m.to_f64().value() * 2f64.powi(-512) * 2f64.powi(exp);
-            if !x.is_finite() || x == 0.0 {
-                return extreme_float(&f, negative);
-            }
-            if negative {
-                x = -x;
-            }
-        }
+                },
+                negative,
+            );
+        };
+        let magnitude = cuecue_stdlib::math::ldexp(rounded.m.to_f64().value(), rounded.e);
+        let x = if negative { -magnitude } else { magnitude };
         // go/constant.floatVal.String uses six digits unless rounding
-        // would hide a fractional part.
+        // would hide a fractional part of the 512-bit value.
         let text = go_float(x, 6);
-        if !text.contains('.') && &self.n % &self.d != IBig::ZERO {
+        if !text.contains('.')
+            && e < 0
+            && f.n.trailing_zeros().expect("nonzero significand")
+                < usize::try_from(-e).expect("bounded exponent")
+        {
             go_float(x, -1)
         } else {
             text

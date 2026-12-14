@@ -337,4 +337,14 @@
     ("type T=uint8;const X=min(T(20),byte(5))", true),
     ("type T=byte;const X=min(T(20),byte(5))", true),
     ("type I=int;const X=min(I(5),int(5))", true),
+    // Float diagnostics round through Go's 512-bit value before binary64.
+    ("const X=int(1e-307)", false),
+    ("const X=int(1e-321)", false),
+    ("const X=int(-1e-321)", false),
+    ("const X=int(1e-320+1e-321)", false),
+    ("const X=int(1.0/-1e321)", false),
+    ("const X=int(3e-324)", false),
+    ("const X=int(1e-324)", false),
+    ("const X=int(0x1p-1074)", false),
+    ("const X=int(0x1p-1075)", false),
 ]
