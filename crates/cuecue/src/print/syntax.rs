@@ -95,6 +95,7 @@ impl Context {
         {
             let root = printer.bottom(Some(&msg));
             return Some(DefOutput {
+                value: v,
                 tree: printer.t,
                 root,
                 links: Vec::new(),

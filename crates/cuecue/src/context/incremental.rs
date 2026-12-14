@@ -108,6 +108,7 @@ fn changed_fields(old: &Instance, new: &Instance) -> Option<Vec<bool>> {
     let mut changes = Vec::new();
     for (old_file, new_file) in old.files.iter().zip(&new.files) {
         if old_file.path != new_file.path
+            || old_file.origin != new_file.origin
             || old_file.language_version != new_file.language_version
             || old_file.imports != new_file.imports
             || old_file.injections != new_file.injections

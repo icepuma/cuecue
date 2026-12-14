@@ -110,6 +110,7 @@ struct Printer<'a> {
 /// [`DefOutput::tree`]).
 #[derive(Debug)]
 pub struct DefOutput {
+    pub(crate) value: Value,
     pub(crate) tree: Tree<'static>,
     pub(crate) root: NodeId,
     links: Vec<(NodeId, NodeId)>,
@@ -373,6 +374,7 @@ impl Printer<'_> {
             })
             .collect();
         DefOutput {
+            value: v,
             tree: self.t,
             root,
             links,

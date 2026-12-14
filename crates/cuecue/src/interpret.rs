@@ -7,7 +7,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use cuecue_encoding::{Data, NodeId, NodeRef};
-use cuecue_load::{DataFile, File, FileKind, Instance, Interpretation, SchemaTags};
+use cuecue_load::{DataFile, File, FileKind, FileOrigin, Instance, Interpretation, SchemaTags};
 
 use crate::context::Context;
 use crate::error::Error;
@@ -246,7 +246,7 @@ impl Context {
             return Ok(Vec::new());
         };
         let name = self.display(&df.path);
-        let (src, kind) = (df.text().unwrap_or_default().to_owned(), df.kind);
+        let (src, kind) = (Arc::<str>::from(df.text().unwrap_or_default()), df.kind);
         let decoded = df.decode(cuecue_encoding::FileId(0)).map_err(|e| {
             let fi = self.add_loaded_file(&df.path, &src);
             self.decode_error(&df.path, fi, &e)
@@ -283,12 +283,12 @@ impl Context {
                 floats = t.floats;
                 (t.text, t.map, Vec::new())
             };
-            self.remap_file(&df.path, &text, &src, map);
-            if let Some(i) = interpretation {
-                self.interpreted
-                    .insert((df.path.clone(), text.clone()), (i, head));
-            }
             let mut file = File::parse(df.path.clone(), text, inst.language_version.clone());
+            file.origin = Some(Arc::new(FileOrigin {
+                source: Arc::clone(&src),
+                map,
+                schema: interpretation.map(|i| (i, head)),
+            }));
             Arc::get_mut(&mut file.parsed)
                 .expect("just parsed")
                 .ast
@@ -303,13 +303,13 @@ impl Context {
     /// `placed` document (`-l`, `--list`, `--with-context`) is the
     /// converted file as an expression, as Go's `placeOrphans` places it.
     pub(crate) fn interpret_document(
-        &mut self,
+        &self,
         df: &DataFile,
         data: &Data<'_>,
         doc: NodeRef<'_, '_>,
-        src: &str,
         inst: &Instance,
         opts: &crate::context::DataOptions,
+        heads: &mut crate::context::SchemaHeads,
     ) -> Result<Option<crate::data::Text>, Error> {
         let placed = !opts.path.is_empty() || opts.list || opts.with_context;
         let language_version = inst.language_version.as_deref();
@@ -321,7 +321,7 @@ impl Context {
             },
             Some(i) => i,
         };
-        let Some(interpreter) = self.interpreter.clone() else {
+        let Some(interpreter) = &self.interpreter else {
             if df.interpretation == Some(Interpretation::Auto) {
                 return Ok(None);
             }
@@ -333,7 +333,7 @@ impl Context {
             tags: df.tags.resolved(),
             data,
             document: doc.id(),
-            src,
+            src: df.text().unwrap_or_default(),
             name: &name,
             yaml: df.kind == FileKind::Yaml,
             package: "",
@@ -341,8 +341,7 @@ impl Context {
         };
         let (text, map, head) = (interpreter.0)(&schema).map_err(Error::msg)?.split_head();
         if data.documents().next().map(NodeRef::id) == Some(doc.id()) {
-            self.orphan_heads
-                .insert(df.path.clone(), (interpretation, head));
+            heads.insert(df.path.clone(), (interpretation, head));
         }
         let t = crate::data::Text {
             text,

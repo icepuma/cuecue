@@ -96,10 +96,10 @@ pub use cuecue_eval::{
 pub use cuecue_load::RegistryResolver;
 pub use cuecue_load::{
     AbsolutePackage, Content, DataFile, Dependencies, DirEntry, Embed, EmbedDecoder, EmbedPattern,
-    EmbedValue, ErrorKind, ErrorPos, File, FileKind, FileSystem, ImportCause, ImportFailure,
-    ImportFingerprints, Injected, Injection, Instance, Interpretation, LoadConfig, LoadError,
-    Loader, MemFs, Module, ModuleResolver, OsFs, ParseCache, ResolvedPackage, SchemaTags,
-    SkipReason, SkippedDir, TagVar,
+    EmbedValue, ErrorKind, ErrorPos, File, FileKind, FileOrigin, FileSystem, ImportCause,
+    ImportFailure, ImportFingerprints, Injected, Injection, Instance, Interpretation, LoadConfig,
+    LoadError, Loader, MemFs, Module, ModuleResolver, OsFs, ParseCache, ResolvedPackage,
+    SchemaTags, SkipReason, SkippedDir, TagVar,
 };
 pub use cuecue_pkg::builtin_source;
 pub use cuecue_pkg::encoding::yaml::{YamlMetadata, exported_data};

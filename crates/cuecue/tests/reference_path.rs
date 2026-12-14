@@ -303,7 +303,8 @@ fn shared_expression_operands_keep_the_alias_path() -> Result<(), Error> {
         let expected = if field == "y" { "base.x" } else { &path };
         assert_eq!(ctx.path_string(target), expected);
         let (_, operands) = ctx.expr(v);
-        assert!(!operands.is_empty());
+        let count = if matches!(field, "x" | "bound") { 1 } else { 2 };
+        assert_eq!(operands.len(), count, "{field}");
         for arg in &operands {
             assert_eq!(ctx.path_string(*arg), path, "{field}");
         }

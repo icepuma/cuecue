@@ -98,8 +98,12 @@ enum Syntax {
     Direct(Arc<cuecue_syntax::Ast>, Arc<str>),
 }
 
+pub(crate) type SchemaHeads = HashMap<String, (cuecue_load::Interpretation, Vec<String>)>;
+
 #[derive(Clone)]
 struct SrcFile {
+    /// File comments of the standalone schemas compiled in this build.
+    schema_heads: Option<Arc<SchemaHeads>>,
     syntax: Option<Syntax>,
     display: String,
     /// The file name positions sort by (Go's `token.Pos.Compare`): the loader's path of a
@@ -162,9 +166,6 @@ pub struct DataOptions {
     pub after_files: bool,
 }
 
-/// A generated file's source, and the map of its offsets into it.
-type Remap = (String, Vec<(u32, u32)>);
-
 /// Import aliases and version qualifiers for the same resolved package must
 /// share one hidden field namespace. Source positions also depend on the cwd.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -207,16 +208,6 @@ pub struct Context {
     os_root: Option<String>,
     /// Converts data files read as schemas ([`Context::set_interpreter`]).
     pub(crate) interpreter: Option<crate::interpret::Interpreter>,
-    /// Generated CUE files by (path, text): the source they were converted from and the
-    /// map of their offsets into it.
-    remaps: HashMap<(String, String), Remap>,
-    /// The interpretation of converted files, by path and CUE source, with the generator's
-    /// comment of the file (for their comments).
-    pub(crate) interpreted: HashMap<(String, String), (cuecue_load::Interpretation, Vec<String>)>,
-    /// Schema files read as values (no other data): the interpretation and the generator's
-    /// comment of the file of their first document, by path, for the comments `cue def`
-    /// prints.
-    pub(crate) orphan_heads: HashMap<String, (cuecue_load::Interpretation, Vec<String>)>,
 }
 
 impl std::fmt::Debug for Context {
@@ -432,9 +423,6 @@ impl Context {
             dir: String::new(),
             os_root: None,
             interpreter: None,
-            remaps: HashMap::new(),
-            interpreted: HashMap::new(),
-            orphan_heads: HashMap::new(),
         }
     }
 
@@ -647,6 +635,7 @@ impl Context {
         opts: &DataOptions,
     ) -> Result<Vec<(Option<Vec<crate::data::Label>>, usize, crate::data::Text)>, Error> {
         let mut docs: Vec<(Option<Vec<crate::data::Label>>, usize, crate::data::Text)> = Vec::new();
+        let mut heads = SchemaHeads::new();
         for df in &inst.data {
             let src = df.text().unwrap_or_default();
             let fi = self.add_loaded_file(&df.path, src);
@@ -680,8 +669,10 @@ impl Context {
                 let mut t = crate::data::Text::default();
                 if let Some(node) = &pb {
                     node.render(&mut t);
-                } else if let Some(s) = self.interpret_document(df, &data, doc, src, inst, opts)? {
-                    t = s;
+                } else if let Some(text) =
+                    self.interpret_document(df, &data, doc, inst, opts, &mut heads)?
+                {
+                    t = text;
                 } else {
                     t.append(&orig);
                     t.embedded_document = orig.embedded_document;
@@ -690,19 +681,7 @@ impl Context {
                     Some(Vec::new())
                 } else {
                     let scope = if opts.with_context {
-                        let mut c = crate::data::Text::default();
-                        c.text.push_str("data: ");
-                        c.append(&orig);
-                        c.text.push_str("\nfilename: ");
-                        let name = match &self.os_root {
-                            Some(r) if df.path != "-" && !df.path.ends_with("/-") => {
-                                format!("{r}/{}", df.path.trim_start_matches("./"))
-                            }
-                            _ => "-".to_owned(),
-                        };
-                        crate::data::quote(&mut c.text, &name);
-                        let _ = write!(c.text, "\nindex: {index}\nrecordCount: {n}\n");
-                        c
+                        self.document_context(&orig, &df.path, index, n)
                     } else {
                         let mut c = crate::data::Text::default();
                         c.append(&t);
@@ -747,7 +726,51 @@ impl Context {
                 docs.push((labels, fi, t));
             }
         }
+        // Each separate document and each combined value must retain the
+        // first document's comments from every schema of this revision.
+        if !heads.is_empty() && inst.files.is_empty() {
+            let heads = Arc::new(heads);
+            let files = &mut self.sources_mut().files;
+            for (_, file, _) in &docs {
+                files[*file].schema_heads = Some(Arc::clone(&heads));
+            }
+        }
         Ok(docs)
+    }
+
+    /// The original document and its source details for `--with-context`.
+    fn document_context(
+        &self,
+        original: &crate::data::Text,
+        path: &str,
+        index: usize,
+        count: usize,
+    ) -> crate::data::Text {
+        let mut scope = crate::data::Text::default();
+        scope.text.push_str("data: ");
+        scope.append(original);
+        scope.text.push_str("\nfilename: ");
+        let name = match &self.os_root {
+            Some(root) if path != "-" && !path.ends_with("/-") => {
+                format!("{root}/{}", path.trim_start_matches("./"))
+            }
+            _ => "-".to_owned(),
+        };
+        crate::data::quote(&mut scope.text, &name);
+        let _ = write!(scope.text, "\nindex: {index}\nrecordCount: {count}\n");
+        scope
+    }
+
+    pub(crate) fn schema_heads(&self, value: Value) -> Option<&SchemaHeads> {
+        if value.context_id() != self.id {
+            return None;
+        }
+        let pos = self.rt.position(value.vertex(self.id))?;
+        self.sources()
+            .files
+            .get(pos.file as usize)?
+            .schema_heads
+            .as_deref()
     }
 
     /// Decode textproto against its schema. The generated text has no positions.
@@ -941,13 +964,6 @@ impl Context {
         self.disjunction(v).is_none()
     }
 
-    /// Records that CUE `text` of the instance file at `path` was generated from `src`, with
-    /// `map` pairing its offsets with `src`'s, so positions in it point into `src`.
-    pub(crate) fn remap_file(&mut self, path: &str, text: &str, src: &str, map: Vec<(u32, u32)>) {
-        self.remaps
-            .insert((path.to_owned(), text.to_owned()), (src.to_owned(), map));
-    }
-
     /// A file of the runtime by index: the loader's path of a loaded file, else the name it
     /// is shown as.
     pub(crate) fn file_path(&self, file: u32) -> String {
@@ -982,6 +998,7 @@ impl Context {
     /// Registers a file the loader read from `path`; returns its index.
     pub(crate) fn add_loaded_file(&mut self, path: &str, src: &str) -> usize {
         self.push_file(SrcFile {
+            schema_heads: None,
             syntax: None,
             key: path.to_owned(),
             loaded: true,
@@ -1008,6 +1025,7 @@ impl Context {
         remap: Vec<(u32, u32)>,
     ) -> usize {
         self.push_file(SrcFile {
+            schema_heads: None,
             syntax: None,
             key: display.clone(),
             loaded: false,
@@ -1048,6 +1066,7 @@ impl Context {
         let fi = self.file_count();
         let f = &self.sources().files[real];
         self.push_file(SrcFile {
+            schema_heads: f.schema_heads.clone(),
             syntax: None,
             display: f.display.clone(),
             key: f.key.clone(),
@@ -1906,11 +1925,12 @@ impl Context {
         let base = u32::try_from(self.file_count()).unwrap_or(u32::MAX);
         for f in &inst.files {
             // Positions in converted schemas point into their source.
-            let (src, remap) = match self.remaps.get(&(f.path.clone(), f.src.clone())) {
-                Some((src, map)) => (src.as_str(), map.clone()),
+            let (src, remap) = match &f.origin {
+                Some(origin) => (origin.source.as_ref(), origin.map.clone()),
                 None => (f.src.as_str(), Vec::new()),
             };
             self.push_file(SrcFile {
+                schema_heads: None,
                 syntax: None,
                 display: self.display(&f.path),
                 key: f.path.clone(),

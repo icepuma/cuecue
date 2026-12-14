@@ -12,6 +12,18 @@ use crate::error::LoadError;
 use crate::filetype::FileKind;
 use crate::modfile::Module;
 
+/// Source information for a file generated from a schema or data document.
+/// Two revisions can generate the same CUE at different source positions.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct FileOrigin {
+    /// Original document before conversion.
+    pub source: Arc<str>,
+    /// Ordered pairs of generated CUE offsets and original source offsets.
+    pub map: Vec<(u32, u32)>,
+    /// Schema interpretation and the generator's file comments, when applicable.
+    pub schema: Option<(Interpretation, Vec<String>)>,
+}
+
 /// A parsed CUE file. Cloning is cheap: the syntax tree is shared.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
@@ -23,6 +35,8 @@ pub struct File {
     pub src: String,
     /// The parse of `src`. Replace the complete file with [`File::parse`] when editing it.
     pub parsed: Arc<ParseResult>,
+    /// Original source metadata retained across builds of a generated file.
+    pub origin: Option<Arc<FileOrigin>>,
     /// The package clause, if any.
     pub package: Option<String>,
     /// Import paths, as written.
@@ -74,6 +88,7 @@ impl File {
             path,
             src,
             parsed: Arc::new(parsed),
+            origin: None,
             package,
             imports,
             injections: Vec::new(),
@@ -556,6 +571,7 @@ impl Instance {
         for f in &self.files {
             f.path.hash(&mut h);
             f.src.hash(&mut h);
+            f.origin.hash(&mut h);
             f.parsed.diagnostics.is_empty().hash(&mut h);
             f.language_version.hash(&mut h);
             f.imports.hash(&mut h);

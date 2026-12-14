@@ -44,11 +44,7 @@ impl Context {
         package: Option<&str>,
     ) {
         if let Some(f) = out.placed {
-            for fc in inst
-                .iter()
-                .flat_map(|i| &i.files)
-                .map(|f| self.file_comments(f))
-            {
+            for fc in inst.iter().flat_map(|i| &i.files).map(Self::file_comments) {
                 for g in &fc.docs {
                     let cg = push_group(&mut out.tree, g);
                     out.tree.add_comment(f, cg);
@@ -62,23 +58,21 @@ impl Context {
         let mut files = Vec::new();
         match inst {
             Some(inst) if inst.data.is_empty() => {
-                files.extend(inst.files.iter().map(|f| self.file_comments(f)));
+                files.extend(inst.files.iter().map(Self::file_comments));
             }
             // Schemas alone are Go's orphaned values, placed into a file of the instance
             // (`placeOrphans`) that has the comments of each file's first document and the
             // `-p` package.
-            Some(inst)
-                if inst.files.is_empty()
-                    && inst
-                        .data
-                        .iter()
-                        .all(|d| self.orphan_heads.contains_key(&d.path)) =>
-            {
-                for d in &inst.data {
-                    let (i, head) = &self.orphan_heads[&d.path];
-                    let mut fc = converted_comments(*i, head, package.is_some());
-                    fc.package = package.map(str::to_owned);
-                    files.push(fc);
+            Some(inst) if inst.files.is_empty() => {
+                if let Some(heads) = self.schema_heads(out.value)
+                    && inst.data.iter().all(|d| heads.contains_key(&d.path))
+                {
+                    for d in &inst.data {
+                        let (i, head) = &heads[&d.path];
+                        let mut fc = converted_comments(*i, head, package.is_some());
+                        fc.package = package.map(str::to_owned);
+                        files.push(fc);
+                    }
                 }
             }
             _ => {}
@@ -93,7 +87,7 @@ impl Context {
     }
 
     /// Go's `internal.FileComments` of a file of the instance.
-    fn file_comments(&self, f: &cuecue_load::File) -> FileComments {
+    fn file_comments(f: &cuecue_load::File) -> FileComments {
         let opts = ParseOptions::default().with_node_comments();
         let parsed = parse_file_with(&f.src, cuecue_syntax::FileId(0), &opts);
         let ast = &parsed.ast;
@@ -119,7 +113,7 @@ impl Context {
             package: f.package.clone().filter(|p| p != "_"),
             ..FileComments::default()
         };
-        if let Some((i, head)) = self.interpreted.get(&(f.path.clone(), f.src.clone())) {
+        if let Some((i, head)) = f.origin.as_ref().and_then(|origin| origin.schema.as_ref()) {
             let mut fc = converted_comments(*i, head, out.package.is_some());
             fc.package = out.package;
             return finish(fc);

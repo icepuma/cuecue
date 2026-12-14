@@ -150,3 +150,101 @@ fn shared_documentation_keeps_distinct_groups_in_order() -> Result<(), Error> {
     assert_eq!(ctx.freeze(field).doc_groups(), ["First\nline", "Second"]);
     Ok(())
 }
+
+#[test]
+fn generated_files_retain_positions_and_comments_across_reloads() -> Result<(), Error> {
+    use cuecue::{ArgOptions, Converted, Interpreter, Loader, MemFs, PrintOptions};
+
+    let mut host = Context::new();
+    host.set_interpreter(Interpreter::new(|schema| {
+        let title = schema.src.trim();
+        let head = format!("// {title}\n");
+        let offset = schema.src.find('{').expect("schema");
+        let map = vec![(
+            u32::try_from(head.len()).expect("comment length"),
+            u32::try_from(offset).expect("source offset"),
+        )];
+        Ok(Converted::new(format!("{head}x: 1\n"), map, 1))
+    }));
+    let mut load = |src: &str| {
+        let mut fs = MemFs::new();
+        fs.insert("schema.json", src);
+        fs.insert("data.json", "{}");
+        let args = ["jsonschema:", "schema.json", "json:", "data.json"].map(String::from);
+        let mut result =
+            host.load_instances(&Loader::new(&fs, ""), &args, &ArgOptions::default())?;
+        let mut schema = result.instances.remove(0);
+        // Keep only the generated schema to apply to other data.
+        schema.data.clear();
+        Ok::<_, Error>(schema)
+    };
+    let old = load("\n{\"title\":\"old\"}")?;
+    let new = load("\n\n{\"title\":\"new\"}")?;
+    assert_eq!(old.files[0].src, new.files[0].src);
+    assert_ne!(old.fingerprint(), new.fingerprint());
+    let first = host.build_incremental(&old, None)?;
+    let next = host.build_incremental(&new, Some(&first))?;
+    assert_eq!(
+        host.position(next.value(), "x").as_deref(),
+        Some("./schema.json:3:1")
+    );
+    assert_eq!(
+        host.position(first.value(), "x").as_deref(),
+        Some("./schema.json:2:1")
+    );
+    let frozen = host.build_frozen(&old)?;
+    drop(host);
+    let mut worker = Context::new();
+    let local = frozen.thaw(&mut worker);
+    assert_eq!(
+        worker.position(local, "x").as_deref(),
+        Some("./schema.json:2:1")
+    );
+    let opts = PrintOptions::default();
+    let mut out = worker.print_linked(local, &opts);
+    let kept = worker
+        .build_instance(local)
+        .expect("retained schema")
+        .clone();
+    worker.add_file_head(&mut out, Some(&kept), None);
+    assert!(out.format(&opts).contains(r#"// {"title":"old"}"#));
+    Ok(())
+}
+
+#[test]
+fn standalone_schema_comments_belong_to_their_build() -> Result<(), Error> {
+    use cuecue::{ArgOptions, Converted, Interpreter, Loader, MemFs, PrintOptions};
+
+    let mut host = Context::new();
+    host.set_interpreter(Interpreter::new(|schema| {
+        Ok(Converted::new(
+            format!("// {}\nx: 1", schema.src),
+            vec![],
+            1,
+        ))
+    }));
+    let mut load = |title: &str| {
+        let mut fs = MemFs::new();
+        fs.insert("schema.json", format!(r#"{{"title":"{title}"}}"#));
+        let args = ["jsonschema:", "schema.json"].map(String::from);
+        host.load_instances(&Loader::new(&fs, ""), &args, &ArgOptions::default())
+    };
+    let old = load("old")?;
+    let new = load("new")?;
+    let render = |ctx: &mut Context, value, inst: &cuecue::Instance| {
+        let opts = PrintOptions::default();
+        let mut out = ctx.print_linked(value, &opts);
+        ctx.add_file_head(&mut out, Some(inst), None);
+        out.format(&opts)
+    };
+    let before = render(&mut host, old.values[0].value, &old.instances[0]);
+    let after = render(&mut host, new.values[0].value, &new.instances[0]);
+    assert!(before.contains(r#"// {"title":"old"}"#), "{before}");
+    assert!(after.contains(r#"// {"title":"new"}"#), "{after}");
+    let frozen = host.freeze(old.values[0].value);
+    drop(host);
+    let mut worker = Context::new();
+    let local = frozen.thaw(&mut worker);
+    assert_eq!(render(&mut worker, local, &old.instances[0]), before);
+    Ok(())
+}
