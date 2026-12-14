@@ -612,6 +612,15 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 - [x] Check defaults for open lists and multiple marked alternatives. Keep
       source constraints when a list contains a default expression. Check
       references separately. Preserve distinct documentation groups.
+- [x] Check dependent Go declarations after failed initializers. Include
+      forward references and multiple return values.
+- [x] Keep alias paths when inspecting expressions. Check semantic operands
+      of `and` and `or` with defaults, invalid arguments and empty lists.
+- [x] Preserve source positions and comments when two schema revisions
+      generate the same CUE. Check incremental loads, freeze and thaw.
+- [x] Restrict flags by command. Check output file names, contents and
+      standard output against Go. Resolve input and output qualifiers with
+      the same parser. Check package discovery before import filtering.
 - [ ] Complete Go type checking and constant evaluation in `get go`, including
       builtin calls and diagnostics for invalid expressions.
 - [x] Compare 57 import commands with Go CUE. Check mode selection,
