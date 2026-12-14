@@ -40,6 +40,19 @@ the host settings and starts a new cancellation token. To keep a value,
 call `ctx.freeze(value)` first. Each worker can read the shared snapshot or
 call `frozen.thaw(&mut worker)` to apply its own constraints.
 
+## Export from a Rust host
+
+Use `Context::export_with_options` with `ExportOptions::default()` for strict
+export. Set `lenient` to `true` to write incomplete leaves as `null`.
+Conflicts and host limits still stop the export. An empty `paths` slice
+selects the whole value. Otherwise, pass paths from `parse_path`. The output
+is a struct keyed by the CUE paths, in request order. Each key occurs once.
+A missing selection returns an error. Use `Context::exists` to test for it.
+
+Use `cuecue::exported_data` to build a document from the result. Pass its root
+to `cuecue::encoding::encode_yaml` or `cuecue::encoding::encode_toml`.
+Use `Module::dependency` to read the version under an exact dependency key.
+
 ## Also v1 (promoted from should-have)
 
 - Validating JSON/YAML/TOML data with source positions in the data file (`vet schema.cue data.yaml`), including multi-document YAML.

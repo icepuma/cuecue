@@ -258,8 +258,10 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 - [x] Preserve pending and evaluated arguments of `and`, `or` and `close`.
       Check their aggregate kinds before scheduling terms. Preserve the
       source of selected defaults and report reserved fields in messages.
-- [ ] Debug formats such as `%#v` on an `adt.Formatter` expose Go object
-      addresses. Rust currently formats the node text for these directives.
+- [x] Print typed node and runtime references for `%#v` on an
+      `adt.Formatter`. Check repeated arguments and transferred values.
+- [ ] Compare unsupported debug directives that expose Go field layouts.
+      See SHORTCUTS.md for the limits of these comparisons.
 - [x] Match `cue/benchmarks/issue3517`. Retry pending reads when a conflict
       resolves a cycle. Preserve child errors in failed disjunctions.
 - [x] Match `cuenv/reject/readiness-typo`. Keep nested disjunctions in evaluation
@@ -621,6 +623,29 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 - [x] Restrict flags by command. Check output file names, contents and
       standard output against Go. Resolve input and output qualifiers with
       the same parser. Check package discovery before import filtering.
+- [x] Reject invalid spreads on Go builtins. Check both the operands and
+      later uses of the invalid call. Preserve explicit variable types.
+      Compare integer conversions, overflow and rune diagnostics with Go.
+- [x] Preserve unary operators on numeric literals. Check the first literal
+      in a conjunction and resolve disjunctions before checking unary types.
+- [x] Check tied defaults, bound implication and builtin validators in
+      equality and subsumption. Preserve the argument position on failure.
+- [x] Stop cancelled and over-budget builds before allocating more source
+      references. Check arena size and source ownership after 32 retries.
+- [x] Compare binary operands separately for subtraction and regular
+      expressions. Test byte patterns and the positions of selected defaults.
+      Check 1,600 generated expressions in the CLI regression suite.
+- [x] Preserve the evaluation state of validator arguments during equality
+      checks. Carry the cycle state into inline lists in recursive schemas.
+      Compare list indices when checking for duplicate items.
+- [x] Keep known function result types after a Go argument error. Check
+      unresolved component types, generic calls and invalid sizes in `make`.
+- [x] Keep alias paths when reading list elements. Test scalar accessors,
+      declared module dependency versions and YAML and TOML output.
+- [x] Keep import positions separate from loader messages in host diagnostics.
+      Check the source of a structural cycle through an inline list argument.
+- [x] Support strict and lenient export for whole values and selected paths.
+      Report conflicts, missing selections and cancellation in both modes.
 - [ ] Complete Go type checking and constant evaluation in `get go`, including
       builtin calls and diagnostics for invalid expressions.
 - [x] Compare 57 import commands with Go CUE. Check mode selection,
@@ -765,7 +790,7 @@ standard output and standard error for both additional timeouts. Issue
 4531 large produced 2,257,823 bytes (Rust 13.65 s, Go 3.71 s). Issue 4540
 medium produced 12,895 bytes (Rust 0.02 s, Go 11.12 s).
 
-At `93b07451`, Rust completed all 2,363 inputs within the ten-second
+At `93b07451` and `d547090c`, Rust completed all 2,363 inputs within the ten-second
 limit per input. Exit status, stdout and stderr matched for 2,359 inputs.
 Go timed out on `4603`, `4603-helm`, `4603-list` and
 `4540-inline-union.large`. The four timeouts still count as failures.

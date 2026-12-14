@@ -66,5 +66,7 @@ index exceeds the identifier table. Rust keeps the reference in that case.
   the same 15 tasks as the equivalent named definition in Go.
   At `8199d847`, Go also timed out on issue 4540 medium and Rust timed out
   on issue 4531 large. Both outputs matched in separate, longer runs.
-- Some debug formats for a CUE node, such as `%#v`, include process addresses
-  in Go. These addresses change between runs. Rust does not print them.
+- Debug formats such as `%#v` include process addresses. Tests check the
+  node type, the live runtime address and repeated references in each
+  process. Invalid directives such as `%f` can expose internal Go fields.
+  Rust reports the referenced objects. Their memory layouts differ.
