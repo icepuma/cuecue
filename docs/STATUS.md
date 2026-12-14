@@ -309,6 +309,14 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       Go. The declaration suite includes 58 new regression cases.
 - [x] Check current limits when reading cached and thawed collections,
       required fields, bounds and validator arguments.
+- [x] Check evaluated alternatives before kind and default queries. Go
+      returned only null for the recursive optional field. The expression
+      still exposes both alternatives. All 6,444 valid field checks and
+      4,958 valid root checks matched. Both compilers rejected `byte`.
+- [x] Check closed alternatives in embeddings and pending list items.
+      All 866 comparisons matched, including the 82 former differences.
+- [x] Check failed imports and frozen edits for retained source files.
+      Repeated host checks keep the first failure after a limit change.
 - [x] Read exact decimal values and byte streams from a host. Apply the
       current limits to cached values and values transferred between contexts.
 - [x] Preserve each source position in grouped loader errors. See
@@ -901,6 +909,9 @@ At `bdf2c841`, 2,359 of 2,363 inputs matched within ten seconds. Rust
 finished every input, including `4531.large`. Go timed out on the three
 issue 4603 inputs and the large inline union in issue 4540. All four
 count as failures.
+
+At `7560fb25`, the same four inputs timed out in Go. Rust finished
+all 2,363 inputs. The other 2,359 matched status and both output streams.
 
 ### Remaining work
 
