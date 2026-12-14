@@ -70,11 +70,7 @@ impl<'a> Ty<'a> {
     }
 
     fn symbol(&self, expr: &'a Expr) -> Option<(&'a Package, &'a str)> {
-        if self
-            .bindings
-            .as_ref()
-            .is_some_and(|b| b.contains_key(&std::ptr::from_ref(expr)))
-        {
+        if self.binding(expr).is_some() {
             return None;
         }
         match expr {
@@ -188,11 +184,7 @@ impl<'a> Ty<'a> {
             owner.args = super::explicit_arguments(self, list, args);
             return Some(vec![typed(owner)]);
         }
-        if let Some(local) = self
-            .bindings
-            .as_ref()
-            .and_then(|b| b.get(&std::ptr::from_ref(self.x)))
-        {
+        if let Some(local) = self.binding(self.x) {
             let mut value = if let Some(t) = local.typ {
                 typed(self.at(t))
             } else {
@@ -295,7 +287,7 @@ impl<'a> Ty<'a> {
             },
             Expr::Call { fun, args, .. } => {
                 let ty = self.at(fun);
-                if ty.bound().is_some() {
+                if ty.local_type().is_some() || ty.bound().is_some() {
                     return Some(vec![typed(ty)]);
                 }
                 if let Some(name) = self.file.unsafe_member(fun) {

@@ -481,6 +481,9 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 - [x] Add 164 comparisons for local variables and constants. Check result
       counts, scope order, repeated initializers, iota, typed constants,
       invalid declarations, duplicate map keys and duplicate switch cases.
+- [x] Compare 98 cases for local functions, types and aliases. Resolve
+      names in the current block before built-ins and predeclared types.
+      Check type conversions, distinct declarations and recursive types.
 - [x] Compare 81 struct literals and 42 Go 1.27 cases with Go CUE.
       Check field order, access, duplicate keys, promoted fields and conflicts
       with enclosing fields. Use Go simple Unicode folding for suggestions.

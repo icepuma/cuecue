@@ -41,6 +41,7 @@ pub(super) fn check(
     for types in [true, false] {
         for file in &pkg.files {
             let mut c = Checker {
+                locals: &[],
                 e,
                 pkg,
                 file,
@@ -143,7 +144,29 @@ pub(super) fn check(
     checks
 }
 
+struct Local<'a> {
+    id: &'a super::Ident,
+    typ: Option<&'a Expr>,
+    init: Option<&'a Expr>,
+    used: bool,
+    type_spec: Option<&'a Spec>,
+    constant: Option<crate::getgo::render::LocalConstant<'a>>,
+}
+
+impl Local<'_> {
+    fn lookup<'b>(locals: &'b [Self], x: &Expr) -> Option<&'b Self> {
+        let Expr::Ident(n) = x.unparen() else {
+            return None;
+        };
+        locals
+            .iter()
+            .rev()
+            .find(|l| l.id.name == n.name && n.name != "_")
+    }
+}
+
 struct Checker<'a, 'b> {
+    locals: &'b [Local<'a>],
     in_argument: bool,
     iota: Option<usize>,
     inherited: Option<token::Pos>,
@@ -320,6 +343,7 @@ impl<'a> Checker<'a, '_> {
         let key = std::ptr::from_ref(typ);
         if !self.checks.aliases.contains(&key) {
             let mut checker = Checker {
+                locals: &[],
                 file,
                 dots: file.dot_imports(self.e),
                 bounds: Rc::default(),
@@ -356,6 +380,7 @@ impl<'a> Checker<'a, '_> {
         };
         let mut errors = Vec::new();
         let mut checker = Checker {
+            locals: &[],
             file: binding.file,
             dots: binding.file.dot_imports(self.e),
             iota: Some(binding.index),
@@ -406,7 +431,7 @@ impl<'a> Checker<'a, '_> {
             if tok == Token::Const {
                 self.typ(t);
                 if self.errors.len() == before_type
-                    && !constraints::constant_type(self.e, self.pkg, self.file, t)
+                    && !constraints::constant_type(&Ty::new(self.e, self.pkg, self.file, t, None))
                 {
                     self.error(
                         t.pos(),
@@ -607,6 +632,22 @@ impl<'a> Checker<'a, '_> {
 
     fn named(&mut self, t: &'a Expr) {
         let (base, _) = application(t);
+        if let Some(local) = Local::lookup(self.locals, base) {
+            if local.type_spec.is_some() {
+                self.arity(t, None);
+            } else {
+                let kind = if local.constant.is_some() {
+                    "constant"
+                } else {
+                    "local variable"
+                };
+                self.error(
+                    base.pos(),
+                    format!("{} ({kind}) is not a type", local.id.name),
+                );
+            }
+            return;
+        }
         if let Some(name) = self.file.unsafe_member(base) {
             if name == "Pointer" {
                 self.arity(t, None);
@@ -646,7 +687,7 @@ impl<'a> Checker<'a, '_> {
                         if self.bounds.contains_key(name)
                             || self.pkg.value_decl(name).is_some()
                             || function(self.unqualified(name), name).is_some()
-                            || is_type(self.e, self.pkg, self.file, &self.bounds, x)
+                            || self.is_type_operand(x)
                             || matches!(name, "true" | "false" | "nil")
                         {
                             self.error(
@@ -901,12 +942,25 @@ impl<'a> Checker<'a, '_> {
         self.initializer_usage(x, "value");
     }
 
+    fn builtin_name<'x>(&self, fun: &'x Expr) -> Option<&'x str> {
+        if Local::lookup(self.locals, fun).is_some() {
+            return None;
+        }
+        self.pkg
+            .builtin(fun)
+            .or_else(|| self.file.unsafe_builtin(fun))
+    }
+
+    fn is_type_operand(&self, x: &Expr) -> bool {
+        if let Some(local) = Local::lookup(self.locals, x) {
+            return local.type_spec.is_some();
+        }
+        is_type(self.e, self.pkg, self.file, &self.bounds, x)
+    }
+
     fn builtin_operand(&self, x: &Expr) -> bool {
-        self.file.unsafe_builtin(x).is_some()
-            || self
-                .pkg
-                .builtin(x)
-                .is_some_and(|name| !self.file.imports.contains_key(name))
+        self.builtin_name(x)
+            .is_some_and(|name| !self.file.imports.contains_key(name))
     }
 
     fn initializer_usage(&mut self, x: &'a Expr, usage: &'static str) {
@@ -921,7 +975,7 @@ impl<'a> Checker<'a, '_> {
                 );
                 return false;
             }
-            if is_type(self.e, self.pkg, self.file, &self.bounds, expr) {
+            if self.is_type_operand(expr) {
                 self.type_operand(expr, true);
                 return false;
             }
@@ -934,7 +988,11 @@ impl<'a> Checker<'a, '_> {
                 {
                     self.checks.invalid.insert(std::ptr::from_ref(expr));
                 }
-                Expr::Ident(id) if self.in_argument => self.constant_dependency(&id.name),
+                Expr::Ident(id)
+                    if self.in_argument && Local::lookup(self.locals, expr).is_none() =>
+                {
+                    self.constant_dependency(&id.name);
+                }
                 Expr::CompositeLit { typ, elts, .. } => {
                     if let Some(t) = typ {
                         self.composite_literal(expr, t, elts);
@@ -1009,7 +1067,7 @@ impl<'a> Checker<'a, '_> {
                     ..
                 } => {
                     let before = self.errors.len();
-                    if is_type(self.e, self.pkg, self.file, &self.bounds, fun) {
+                    if self.is_type_operand(fun) {
                         self.type_operand(fun, false);
                         if self.errors.len() == before {
                             for arg in args {
@@ -1051,10 +1109,7 @@ impl<'a> Checker<'a, '_> {
                         }
                         return false;
                     }
-                    let builtin = self
-                        .pkg
-                        .builtin(fun)
-                        .or_else(|| self.file.unsafe_builtin(fun));
+                    let builtin = self.builtin_name(fun);
                     if *ellipsis != token::NO_POS
                         && let Some(name) = builtin
                         && name != "append"

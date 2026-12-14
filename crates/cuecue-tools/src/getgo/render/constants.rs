@@ -276,21 +276,22 @@ enum Constant {
 /// as a definition, and uintptr renders as uint64 even on a 32-bit target.
 #[derive(Clone, Copy)]
 pub(super) enum ConstantType<'a> {
-    Builtin(&'static str),
+    Builtin(&'a str),
     Declared(Scope<'a>, &'a Expr),
+    Local(&'a str, &'a str, *const Spec),
 }
 
 impl<'a> ConstantType<'a> {
     fn name(self) -> &'a str {
         match self {
             Self::Declared(scope, x) => scope.file.text(x),
-            Self::Builtin(name) => name,
+            Self::Local(name, ..) | Self::Builtin(name) => name,
         }
     }
 
     fn basic(self, e: &'a super::Extractor<'_>) -> Option<&'a str> {
         match self {
-            Self::Builtin(name) => Some(name),
+            Self::Builtin(name) | Self::Local(_, name, _) => Some(name),
             Self::Declared(scope, expr) => basic(scope.underlying(e, expr).1.unparen()),
         }
     }
@@ -298,7 +299,7 @@ impl<'a> ConstantType<'a> {
     pub(super) fn render(self, writer: &mut Writer<'a>) -> Option<String> {
         match self {
             Self::Builtin("uintptr") => Some("uint64".into()),
-            Self::Builtin(name) => Some(name.into()),
+            Self::Builtin(name) | Self::Local(name, ..) => Some(name.into()),
             Self::Declared(scope, expr) => {
                 // get_go omits the type constraint for the predeclared byte type.
                 if basic(expr.unparen()) == Some("byte") && scope.pkg.decl("byte").is_none() {
@@ -744,6 +745,13 @@ impl<'a> Writer<'a> {
                 value
             }
             Expr::Call { fun, .. }
+                if self
+                    .binding(fun.unparen())
+                    .is_some_and(|b| b.type_spec.is_none()) =>
+            {
+                None
+            }
+            Expr::Call { fun, .. }
                 if matches!(s.pkg.builtin(fun), Some("complex" | "real" | "imag")) =>
             {
                 self.complex_call(s, x, i, seen)
@@ -763,7 +771,7 @@ impl<'a> Writer<'a> {
                         Some(ConstantType::Builtin("uintptr")),
                     ));
                 }
-                let typ = ConstantType::Declared(s, fun.unparen());
+                let typ = self.conversion_type(s, fun.unparen())?;
                 let name = typ.basic(self.e)?;
                 // Only a conversion to a constant type can preserve the value.
                 if matches!(name, "any" | "error") || self.e.target.basic(name).is_none() {
@@ -993,6 +1001,29 @@ pub(in crate::getgo) struct LocalConstant<'a> {
 }
 
 impl<'a> Writer<'a> {
+    fn conversion_type(&self, s: Scope<'a>, x: &'a Expr) -> Option<ConstantType<'a>> {
+        if self.binding(x.unparen()).is_none() {
+            return Some(ConstantType::Declared(s, x));
+        }
+        let mut ty = crate::getgo::check::Ty::new(self.e, s.pkg, s.file, x, None);
+        ty.bindings.clone_from(&self.bindings);
+        let target = ty.expand(true);
+        if let Some(spec) = target.local_type() {
+            return Some(ConstantType::Local(
+                s.file.text(x),
+                basic(target.underlying().x)?,
+                std::ptr::from_ref(spec),
+            ));
+        }
+        Some(ConstantType::Declared(
+            Scope {
+                pkg: target.pkg,
+                file: target.file,
+            },
+            target.x,
+        ))
+    }
+
     fn binding(&self, x: &Expr) -> Option<&crate::getgo::check::Binding<'a>> {
         self.bindings.as_ref()?.get(&std::ptr::from_ref(x))
     }
@@ -1149,7 +1180,7 @@ impl super::Extractor<'_> {
         let (mut value, mut ty) =
             writer.evaluate(scope, site.x, site.iota, &mut BTreeSet::new())?;
         if let Some(t) = typ {
-            let target = ConstantType::Declared(scope, t);
+            let target = writer.conversion_type(scope, t)?;
             value = writer.convert(scope, site.x, value, ty, target, Conversion::Implicit)?;
             ty = Some(target);
         }

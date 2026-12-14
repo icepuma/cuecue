@@ -21,7 +21,7 @@ impl<'a> Body<'a> {
                     typ: typ.as_ref(),
                     init: None,
                     used: true,
-                    kind: Token::Const,
+                    type_spec: None,
                     constant: Some(LocalConstant::default()),
                 });
                 c.inherited = None;
@@ -29,7 +29,7 @@ impl<'a> Body<'a> {
                     if !self.operand(c, t, "type") {
                         continue;
                     }
-                    if !constant_type(c.e, c.pkg, c.file, t) {
+                    if !constant_type(&c.ty(t)) {
                         c.error(
                             t.pos(),
                             format!("invalid constant type {}", c.file.type_expression(t)),

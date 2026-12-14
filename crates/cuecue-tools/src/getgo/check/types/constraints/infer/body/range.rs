@@ -179,7 +179,7 @@ impl<'a> Body<'a> {
                     typ: ty.map(|t| t.x),
                     init: None,
                     used: ty.is_none(),
-                    kind: Token::Var,
+                    type_spec: None,
                     constant: None,
                 });
             } else if let Some(ty) = ty {

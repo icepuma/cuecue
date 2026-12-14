@@ -42,37 +42,51 @@ pub(super) fn check(
     applications: &super::types::Applications,
     errors: &mut Vec<String>,
 ) -> BTreeSet<*const Expr> {
+    let specs = pkg.files.iter().flat_map(|file| {
+        file.ast
+            .decls
+            .iter()
+            .filter_map(|decl| match decl {
+                Decl::Gen { specs, .. } => Some(specs),
+                _ => None,
+            })
+            .flatten()
+            .map(move |spec| (file, spec))
+    });
+    check_specs(specs, applications, errors)
+}
+
+// Package types share one scope. In a block, only the current declaration
+// can refer to itself because the next name is not in scope yet.
+pub(super) fn check_specs<'a>(
+    specs: impl IntoIterator<Item = (&'a File, &'a Spec)>,
+    applications: &super::types::Applications,
+    errors: &mut Vec<String>,
+) -> BTreeSet<*const Expr> {
     let mut defs = Vec::new();
     let mut names = BTreeMap::new();
-    for file in &pkg.files {
-        for decl in &file.ast.decls {
-            let Decl::Gen { specs, .. } = decl else {
-                continue;
-            };
-            for spec in specs {
-                let Spec::Type {
-                    name,
-                    assign,
-                    type_params,
-                    typ,
-                    ..
-                } = spec
-                else {
-                    continue;
-                };
-                if name.name == "_" {
-                    continue;
-                }
-                names.entry(name.name.as_str()).or_insert(defs.len());
-                defs.push(Definition {
-                    file,
-                    name,
-                    alias: *assign != token::NO_POS,
-                    params: type_params.as_ref(),
-                    rhs: typ,
-                });
-            }
+    for (file, spec) in specs {
+        let Spec::Type {
+            name,
+            assign,
+            type_params,
+            typ,
+            ..
+        } = spec
+        else {
+            continue;
+        };
+        if name.name == "_" {
+            continue;
         }
+        names.entry(name.name.as_str()).or_insert(defs.len());
+        defs.push(Definition {
+            file,
+            name,
+            alias: *assign != token::NO_POS,
+            params: type_params.as_ref(),
+            rhs: typ,
+        });
     }
     let mut checker = Checker {
         applications,

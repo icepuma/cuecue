@@ -14,6 +14,7 @@ use std::rc::Rc;
 // may refer to a different variable with the same spelling in an outer block.
 #[derive(Clone)]
 pub(in crate::getgo) struct Binding<'a> {
+    pub(in crate::getgo) type_spec: Option<&'a Spec>,
     pub(in crate::getgo) typ: Option<&'a Expr>,
     pub(in crate::getgo) init: Option<&'a Expr>,
     pub(in crate::getgo) constant: Option<crate::getgo::render::LocalConstant<'a>>,
@@ -58,9 +59,8 @@ pub(in crate::getgo) struct Ty<'a> {
     args: Rc<BTreeMap<&'a str, Ty<'a>>>,
 }
 
-pub(super) fn constant_type(e: &Extractor, pkg: &Package, file: &File, t: &Expr) -> bool {
-    let bounds = BTreeSet::new();
-    let Expr::Ident(n) = underlying_expr(e, pkg, file, t, &bounds) else {
+pub(super) fn constant_type(ty: &Ty<'_>) -> bool {
+    let Expr::Ident(n) = ty.underlying().x else {
         return false;
     };
     crate::getgo::render::numeric(&n.name)
@@ -312,8 +312,18 @@ impl<'a> Ty<'a> {
         })
     }
 
+    fn binding(&self, x: &Expr) -> Option<&Binding<'a>> {
+        self.bindings.as_ref()?.get(&std::ptr::from_ref(x))
+    }
+
+    pub(in crate::getgo) fn local_type(&self) -> Option<&'a Spec> {
+        let binding = self.binding(self.x.unparen())?;
+        binding.typ?;
+        binding.type_spec
+    }
+
     pub(in crate::getgo) fn named(&self) -> Option<(&'a Package, &'a str)> {
-        if self.signature.is_some() {
+        if self.signature.is_some() || self.local_type().is_some() {
             return None;
         }
         match application(self.x).0 {
@@ -349,10 +359,18 @@ impl<'a> Ty<'a> {
         }
     }
 
-    fn expand(&self, aliases_only: bool) -> Self {
+    pub(in crate::getgo) fn expand(&self, aliases_only: bool) -> Self {
         let mut t = self.clone();
         let mut seen = BTreeSet::new();
-        while let Some((pkg, name)) = t.named() {
+        loop {
+            let local = t.local_type();
+            let (pkg, spec) = if let Some(spec) = local {
+                (t.pkg, Some((t.file, spec)))
+            } else if let Some((pkg, name)) = t.named() {
+                (pkg, pkg.type_spec(name))
+            } else {
+                break;
+            };
             let Some((
                 file,
                 Spec::Type {
@@ -361,7 +379,7 @@ impl<'a> Ty<'a> {
                     type_params,
                     ..
                 },
-            )) = pkg.type_spec(name)
+            )) = spec
             else {
                 break;
             };
@@ -369,11 +387,15 @@ impl<'a> Ty<'a> {
                 .invalid
                 .is_some_and(|invalid| invalid.contains(&std::ptr::from_ref(typ)))
                 || (aliases_only && *assign == token::NO_POS)
-                || !seen.insert((&pkg.import_path, name))
+                || !seen.insert(std::ptr::from_ref(typ))
             {
                 break;
             }
-            let mut next = t.rebind(pkg, file, typ);
+            let mut next = if local.is_some() {
+                t.at(typ)
+            } else {
+                t.rebind(pkg, file, typ)
+            };
             if let Some(params) = type_params {
                 let args = application(t.x).1;
                 for ((n, _), x) in parameters(params).zip(args) {
@@ -476,6 +498,25 @@ impl<'a> Ty<'a> {
                     });
                 }
                 _ => {}
+            }
+            if let Some(Spec::Type { name, assign, .. }) = t.local_type() {
+                if !mode.canonical() {
+                    return Some(name.name.clone());
+                }
+                if *assign != token::NO_POS {
+                    let base = t.expand(true);
+                    if base.local_type().is_none_or(
+                        |s| !matches!(s,Spec::Type{assign,..} if *assign!=token::NO_POS),
+                    ) {
+                        return Some(base.format_type(mode, trail));
+                    }
+                }
+                return Some(format!(
+                    "$local@{}:{}:{}",
+                    t.file.name,
+                    name.pos(),
+                    name.name
+                ));
             }
             if let Some((pkg, name)) = t.named() {
                 if mode.canonical() && pkg.decl(name).is_some_and(|(_, _, alias)| alias) {
@@ -585,6 +626,12 @@ impl<'a> Ty<'a> {
         self.format_type(TypeFormat::Text, &[])
     }
     fn invalid_type(&self) -> bool {
+        if self
+            .binding(self.x.unparen())
+            .is_some_and(|b| b.type_spec.is_some() && b.typ.is_none())
+        {
+            return true;
+        }
         let Some(invalid) = self.invalid else {
             return false;
         };

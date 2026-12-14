@@ -248,9 +248,10 @@ impl Ty<'_> {
             return format!("type {} constrained by {}", self.text(), bound.text());
         }
         let ty = self;
-        let kind = if ty
-            .named()
-            .is_some_and(|(pkg, _)| pkg.import_path != "unsafe")
+        let kind = if ty.local_type().is_some()
+            || ty
+                .named()
+                .is_some_and(|(pkg, _)| pkg.import_path != "unsafe")
             || matches!(ty.x, Expr::Ident(_)) && ty.interface()
         {
             let base = ty.underlying();

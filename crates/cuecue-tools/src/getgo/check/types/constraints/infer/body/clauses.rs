@@ -155,7 +155,7 @@ impl<'a> Body<'a> {
                     typ: if list.len() == 1 { typ } else { None },
                     init: guard.as_ref().map(|g| g.x),
                     used: false,
-                    kind: Token::Var,
+                    type_spec: None,
                     constant: None,
                 });
             }

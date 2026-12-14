@@ -8,18 +8,9 @@ mod returns;
 use super::{Actual, BTreeSet, Context, Expr, FuncType, Mode, Token, assign, binary};
 use crate::getgo::check::{
     components, package_names,
-    types::{Checker, Checks, constraints::Check, is_type, labels},
+    types::{Checker, Checks, Local, constraints::Check, is_type, labels},
 };
 use crate::go::ast::{self, BlockStmt, Decl, FieldList, Ident, Spec, Stmt};
-
-struct Local<'a> {
-    id: &'a Ident,
-    typ: Option<&'a Expr>,
-    init: Option<&'a Expr>,
-    used: bool,
-    kind: Token,
-    constant: Option<crate::getgo::render::LocalConstant<'a>>,
-}
 
 #[derive(Default, Clone, Copy)]
 struct Branches {
@@ -60,7 +51,7 @@ impl<'a> Body<'a> {
                         typ: field.typ.as_ref(),
                         init: None,
                         used: true,
-                        kind: Token::Var,
+                        type_spec: None,
                         constant: None,
                     });
                 }
@@ -181,7 +172,7 @@ impl<'a> Body<'a> {
                     typ: typ.as_ref().or_else(|| tuple.as_ref().map(|vs| vs[i].ty.x)),
                     init: values.get(i).filter(|_| names.len() == values.len()),
                     used: false,
-                    kind: Token::Var,
+                    type_spec: None,
                     constant: None,
                 },
             );
@@ -189,13 +180,7 @@ impl<'a> Body<'a> {
     }
 
     fn local(&self, x: &Expr) -> Option<&Local<'a>> {
-        let Expr::Ident(n) = x.unparen() else {
-            return None;
-        };
-        self.locals
-            .iter()
-            .rev()
-            .find(|l| l.id.name == n.name && n.name != "_")
+        Local::lookup(&self.locals, x)
     }
 
     fn bind(&mut self, c: &mut Context<'a>, e: &'a Expr, read: bool) {
@@ -207,6 +192,7 @@ impl<'a> Body<'a> {
             std::rc::Rc::make_mut(c.bindings.get_or_insert_with(Default::default)).insert(
                 std::ptr::from_ref(e),
                 super::super::Binding {
+                    type_spec: local.type_spec,
                     typ: local.typ,
                     init: local.init,
                     constant: local.constant.clone(),
@@ -255,6 +241,7 @@ impl<'a> Body<'a> {
             dots: c.file.dot_imports(c.e),
             checks: &mut checks,
             names: &names,
+            locals: &self.locals,
             bounds: c.bounds.clone(),
             errors: c.errors,
             delayed: &mut delayed,
@@ -269,21 +256,7 @@ impl<'a> Body<'a> {
                 checker.use_operand(x);
             }
         } else if usage == "type" {
-            if let Some(local) = self.local(x) {
-                if local.kind != Token::Type {
-                    let kind = if local.kind == Token::Const {
-                        "constant"
-                    } else {
-                        "local variable"
-                    };
-                    checker.error(
-                        x.unparen().pos(),
-                        format!("{} ({kind}) is not a type", local.id.name),
-                    );
-                }
-            } else {
-                checker.type_argument(x);
-            }
+            checker.type_argument(x);
         } else if usage == "constant" {
             checker.initializer(x);
         } else {
@@ -472,18 +445,26 @@ impl<'a> Body<'a> {
                         for spec in specs {
                             match spec {
                                 Spec::Value { .. } => self.variables(c, spec, scope.start),
-                                Spec::Type { name, typ, .. } => self.declare(
-                                    c,
-                                    scope.start,
-                                    Local {
-                                        id: name,
-                                        typ: Some(typ),
-                                        init: None,
-                                        used: true,
-                                        kind: Token::Type,
-                                        constant: None,
-                                    },
-                                ),
+                                Spec::Type { name, typ, .. } => {
+                                    let invalid = crate::getgo::check::cycles::check_specs(
+                                        [(c.file, spec)],
+                                        &crate::getgo::check::types::Applications::new(),
+                                        c.errors,
+                                    );
+                                    self.declare(
+                                        c,
+                                        scope.start,
+                                        Local {
+                                            id: name,
+                                            typ: invalid.is_empty().then_some(typ),
+                                            init: None,
+                                            used: true,
+                                            type_spec: Some(spec),
+                                            constant: None,
+                                        },
+                                    );
+                                    self.operand(c, typ, "type");
+                                }
                                 Spec::Import { .. } => {}
                             }
                         }

@@ -151,7 +151,7 @@ impl<'a> Body<'a> {
                     invalid.insert(i);
                 } else if let Some(old) = self.locals[start..].iter().find(|l| l.id.name == id.name)
                 {
-                    if old.kind != Token::Var {
+                    if old.type_spec.is_some() || old.constant.is_some() {
                         c.error(id.pos(), format!("cannot assign to {}", id.name));
                         invalid.insert(i);
                     }
@@ -250,7 +250,7 @@ impl<'a> Body<'a> {
                     .map(|v| v.ty.x),
                 init: rhs.get(i),
                 used: false,
-                kind: Token::Var,
+                type_spec: None,
                 constant: None,
             });
         }

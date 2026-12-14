@@ -102,7 +102,7 @@ impl<'a> Checker<'a, '_> {
             } else if name == "iota" && self.iota.is_none() && !self.names.contains_key(name) {
                 Some("cannot use iota outside constant declaration".to_owned())
             } else if self.builtin_operand(len)
-                || is_type(self.e, self.pkg, self.file, &self.bounds, len)
+                || self.is_type_operand(len)
                 || self.bounds.contains_key(name)
             {
                 Some(format!("invalid array length {name}"))
@@ -193,7 +193,7 @@ impl<'a> Checker<'a, '_> {
     pub(super) fn new_arg(&mut self, arg: &'a Expr, call: &'a Expr) {
         use super::constraints::Check;
         let before = self.errors.len();
-        if is_type(self.e, self.pkg, self.file, &self.bounds, arg) {
+        if self.is_type_operand(arg) {
             self.type_operand(arg, false);
             if before == self.errors.len() {
                 self.defer(Check::Value(arg));
@@ -304,6 +304,9 @@ impl<'a> Checker<'a, '_> {
             return false;
         };
         let name = id.name.as_str();
+        if super::Local::lookup(self.locals, expr).is_some() {
+            return false;
+        }
         if name != "_" && self.file.imports.contains_key(name) {
             self.error(id.pos(), format!("use of package {name} not in selector"));
             return true;
@@ -344,7 +347,9 @@ impl<'a> Checker<'a, '_> {
             | Expr::Star { .. } => {
                 self.var_type(typ);
                 if self.errors.len() != before {
-                    self.checks.unused_args.insert(std::ptr::from_ref(typ));
+                    if super::Local::lookup(self.locals, t).is_none() {
+                        self.checks.unused_args.insert(std::ptr::from_ref(typ));
+                    }
                     return None;
                 }
             }
@@ -399,7 +404,7 @@ impl<'a> Checker<'a, '_> {
     }
 
     pub(super) fn value_or_type(&mut self, expr: &'a Expr) {
-        if is_type(self.e, self.pkg, self.file, &self.bounds, expr) {
+        if self.is_type_operand(expr) {
             self.type_operand(expr, false);
         } else {
             self.initializer_usage(expr, "value or type");

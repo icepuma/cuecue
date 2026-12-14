@@ -4,21 +4,28 @@ use super::{
     BTreeSet, Constant, ConstantType, Expr, IBig, Scope, Writer, basic, constant_description,
 };
 
+#[derive(PartialEq)]
+pub(super) enum Identity<'a> {
+    Named(&'a str, &'a str),
+    Local(*const super::Spec),
+}
+
 impl<'a> ConstantType<'a> {
     // Follow aliases but stop at a defined type. Two packages can declare
     // different types with the same spelling and underlying representation.
-    pub(super) fn identity(self, e: &'a Extractor<'_>) -> (&'a str, &'a str) {
+    pub(super) fn identity(self, e: &'a Extractor<'_>) -> Identity<'a> {
         let name = match self {
             Self::Builtin(name) => name,
+            Self::Local(_, _, id) => return Identity::Local(id),
             Self::Declared(mut s, mut x) => {
                 let mut seen = BTreeSet::new();
                 while let Some((pkg, name)) = s.named(e, x) {
                     let key = (pkg.import_path.as_str(), name);
                     let Some((file, typ, true)) = pkg.decl(name) else {
-                        return key;
+                        return Identity::Named(key.0, key.1);
                     };
                     if !seen.insert(key) {
-                        return key;
+                        return Identity::Named(key.0, key.1);
                     }
                     s = Scope { pkg, file };
                     x = typ;
@@ -26,7 +33,7 @@ impl<'a> ConstantType<'a> {
                 basic(x.unparen()).unwrap_or_else(|| s.file.text(x))
             }
         };
-        (
+        Identity::Named(
             "",
             match name {
                 "byte" => "uint8",
