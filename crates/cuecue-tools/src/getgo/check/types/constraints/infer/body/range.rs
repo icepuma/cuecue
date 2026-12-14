@@ -198,14 +198,7 @@ impl<'a> Body<'a> {
                 let Some(dest) = Self::value(c, lhs) else {
                     continue;
                 };
-                if !matches!(dest.mode, Mode::Variable | Mode::MapIndex) {
-                    c.error(
-                        lhs.pos(),
-                        format!(
-                            "cannot assign to {} (neither addressable nor a map index expression)",
-                            c.file.operand_text(lhs)
-                        ),
-                    );
+                if !Self::writable(c, &dest) {
                     continue;
                 }
                 let value = Actual {

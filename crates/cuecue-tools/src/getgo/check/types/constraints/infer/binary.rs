@@ -15,7 +15,25 @@ impl Context<'_> {
         let Expr::Binary { x, op, y, .. } = expr else {
             return false;
         };
-        let site = self.ty(expr);
+        self.binary_operands(x, *op, y)
+    }
+
+    pub(super) fn binary_operands(&mut self, x: &Expr, token: Token, y: &Expr) -> bool {
+        let op = match token {
+            Token::AddAssign => Token::Add,
+            Token::SubAssign => Token::Sub,
+            Token::MulAssign => Token::Mul,
+            Token::QuoAssign => Token::Quo,
+            Token::RemAssign => Token::Rem,
+            Token::AndAssign => Token::And,
+            Token::OrAssign => Token::Or,
+            Token::XorAssign => Token::Xor,
+            Token::ShlAssign => Token::Shl,
+            Token::ShrAssign => Token::Shr,
+            Token::AndNotAssign => Token::AndNot,
+            op => op,
+        };
+        let site = self.ty(x);
         let operands = (
             self.checked_operand(x, "value"),
             self.checked_operand(y, "value"),
@@ -36,7 +54,7 @@ impl Context<'_> {
             site.shift_error(&a, &b, &mut errors)
         } else {
             site.match_operands(&mut a, &mut b, &mut errors)
-                .or_else(|| site.binary_error(&a, *op, &b, &mut errors))
+                .or_else(|| site.binary_error(&a, op, token, &b, &mut errors))
         };
         self.report(errors);
         if let Some((pos, msg)) = error {
@@ -109,6 +127,7 @@ impl Ty<'_> {
         &self,
         a: &Actual<'_>,
         op: Token,
+        token: Token,
         b: &Actual<'_>,
         errors: &mut Vec<Diagnostic>,
     ) -> Option<Diagnostic> {
@@ -119,7 +138,12 @@ impl Ty<'_> {
         let same = a.untyped == b.untyped && a.ty.key() == b.ty.key();
         let op_text = op.as_str();
         let error = |arg: &Actual<'_>, cause: String| {
-            let text = self.file.operand_text(self.x);
+            let text = format!(
+                "{} {} {}",
+                self.file.operand_text(a.x),
+                token.as_str(),
+                self.file.operand_text(b.x)
+            );
             (arg.x.pos(), format!("invalid operation: {text} ({cause})"))
         };
         if !(same || compare && (a.assignable_for_comparison(b) || b.assignable_for_comparison(a)))

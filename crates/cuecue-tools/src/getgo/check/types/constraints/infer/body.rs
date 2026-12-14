@@ -1,5 +1,6 @@
 //! Statements that survive the `purgeFuncBodies` pass inside `[...]T` literals.
 //! Go filters missing returns even for these bodies (isPurgedBodyError).
+mod assignment;
 mod clauses;
 mod range;
 use super::{Actual, BTreeSet, Context, Expr, FuncType, Mode, Token, arity, assign, binary};
@@ -476,60 +477,7 @@ impl<'a> Body<'a> {
                 tok,
                 tok_pos,
             } => {
-                for x in rhs {
-                    self.expr(c, x);
-                }
-                for (i, x) in lhs.iter().enumerate() {
-                    if let Expr::Ident(id) = x {
-                        if let Some(v) = rhs.get(i)
-                            && let Some(arg) = Self::value(c, v)
-                            && arg.untyped == Some("nil")
-                        {
-                            if id.name == "_" {
-                                c.error(
-                                    v.pos(),
-                                    "use of untyped nil in assignment to _ identifier",
-                                );
-                            } else if *tok == Token::Define && self.local(x).is_none() {
-                                c.error(v.pos(), "use of untyped nil in assignment");
-                            }
-                        }
-                        if id.name == "_" {
-                            continue;
-                        }
-                        self.bind(c, x, !matches!(tok, Token::Assign | Token::Define));
-                        if *tok == Token::Define
-                            && !self.locals[scope.start..]
-                                .iter()
-                                .any(|l| l.id.name == id.name)
-                        {
-                            self.locals.push(Local {
-                                id,
-                                typ: None,
-                                init: rhs.get(i),
-                                used: false,
-                                kind: Token::Var,
-                            });
-                        } else if self.local(x).is_none() {
-                            self.expr(c, x);
-                        } else if let Some(v) = rhs.get(i)
-                            && let Some(arg) = Self::value(c, v)
-                            && let Some(dest) = Self::value(c, x)
-                        {
-                            match assign::check_value(&c.ty(v), &arg, &dest.ty, || {
-                                "assignment".into()
-                            }) {
-                                Ok(errors) => c.report(errors),
-                                Err((pos, msg)) => c.error(pos, msg),
-                            }
-                        }
-                    } else {
-                        self.expr(c, x);
-                    }
-                }
-                if *tok == Token::Define && start == self.locals.len() {
-                    c.error(*tok_pos, "no new variables on left side of :=");
-                }
+                self.assignment(c, lhs, rhs, *tok, *tok_pos, scope.start);
                 return;
             }
             Stmt::Return { ret, results } => self.returns(c, *ret, results),
@@ -537,8 +485,10 @@ impl<'a> Body<'a> {
                 if self.expr(c, x)
                     && let Some(v) = Self::value(c, x)
                 {
-                    let text = c.file.operand_text(x);
-                    if !v.ty.all_basic(binary::number) {
+                    if v.ty.all_basic(binary::number) {
+                        Self::writable(c, &v);
+                    } else {
+                        let text = c.file.operand_text(x);
                         c.error(
                             x.pos(),
                             format!(
@@ -547,8 +497,6 @@ impl<'a> Body<'a> {
                                 v.type_name()
                             ),
                         );
-                    } else if !matches!(v.mode, Mode::Variable | Mode::MapIndex) {
-                        c.error(x.pos(),format!("cannot assign to {text} (neither addressable nor a map index expression)"));
                     }
                 }
             }
