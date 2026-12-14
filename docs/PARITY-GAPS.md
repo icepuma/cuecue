@@ -5,19 +5,38 @@ This list tracks failures outside those tests and the checks still due.
 The counts below refer to different sets of inputs. Do not add them to
 calculate a percentage of the language.
 
+## Current results
+
+The local build matched **1,492 of 1,520 unique inputs**. The 28 open
+comparisons fall into three groups. The [replay script](../scripts/parity_gaps.py)
+prints each failing input and both results. It exits with an error if
+any comparison fails.
+
+| ID | Open | Failure |
+|---|---:|---|
+| F7 | 9 | Cycle diagnostics depend on declaration and operand order. |
+| D2 | 2 | Invalid format verbs omit the fields of the runtime. |
+| G4b, G4c | 17 | Go crashes when it tries to emit a complex constant. |
+
+The full Rust suite, fuzz tests and reference failures have separate
+counts. See the work queue for the checks that remain outside this run.
+
 ## Work queue
 
-The original 14 language failures are closed. The rows below identify
-what still needs a fix or a check. Record a result for each row before
-closing it. The reference failures overlap F1i.
+The original 14 language failures are closed. The clean run at `53d7937c`
+passed 1,183 of 1,185 tests with zero skips. Both failures came from
+`cue/functions/tighten`. The table separates fixes that need verification
+from known differences. R1 overlaps F1i. R3 overlaps G4b and G4c.
 
 | Priority | ID | Remaining work | Completion check |
 |---|---|---|---|
-| 1 | V2 | Restore the correct source line in `cue/functions/tighten`. The clean test at `53d7937c` failed. | Compare all export formats and diagnostic locations with Go. |
-| 1 | F1j | Restore line 36 for `d691310`. | Repeat all 3,156 comparisons and check for new differences. |
-| 2 | F5, F6 | Fix six cycle graphs and five expressions. | Repeat all 829 comparisons and run the CLI regression tests. |
-| 2 | G4a–c | Check embedded fields, method sets, integer limits and builtin results. | Compare generated CUE, exit status and the first diagnostic for each declaration. |
-| 2 | D2 | Check two invalid format directives. | Identify each differing field and record which values depend on the Go process. |
+| 1 | V2 | The local fix for `cue/functions/tighten` matched all 465 diagnostic lines. Both corpus tests failed at `53d7937c`. | Compare all export formats and diagnostic locations with Go. |
+| 1 | F1j | The local build restored line 36 for `d691310`. | Repeat all 3,156 comparisons and check for new differences. |
+| 1 | F7 | Nine order variants produce extra or different errors. | Compare all 14 orders, including the repeated read in F6. |
+| 1 | F8 | The local fix restores the conflict order for `4854897`. | Check both orders of `#X & Y` and the original input. |
+| 2 | F5, F6 | All six cycle graphs and five expressions match locally. | Repeat the comparisons and CLI tests on the final revision. |
+| 2 | G4a–c | Of 674 extra comparisons, 657 matched. Go panicked on 17 complex constants. | Retain all 17 under R3. Check all results on the final revision. |
+| 2 | D2 | Check two invalid format directives. | Check the runtime index, loaded instances, injections, version and eight debug flags. Check vertex and builtin fields separately. |
 | 3 | F1i | Complete five resource checks, including issue 4531 large. | Record the result and resource limits for each input. |
 | 3 | F1 | Resolve two export test failures and repeat all four fuzz tests. | Record run times, counts and any new failures. |
 | 3 | R1–R5 | Obtain reference results for all five groups of timeouts and crashes. | Keep unverified inputs open. Record each reference result separately. |
@@ -30,11 +49,10 @@ differences in 200 comparisons at `7560fb25`. A separate Go comparison
 found two more under G5. The build with the fixes in `ab346a7d` matched
 **202 of 202**. All inputs remain in the script. The repeat at `79cf0f39` also passed.
 F2 and F3 added three comparisons. F4 added another 384. The local
-build matched **589 of 589**. Adding nine cycle graphs and five
-expressions gives **592 matches in 603 comparisons**. Six cycle graphs
-and five expressions still differ. The 226 Go type checks below also
-matched, for **818 of 829** at `53d7937c`. These checks cover known
-cases only.
+build matched **589 of 589**. At `53d7937c`, six of nine cycle graphs
+and all five expressions differed. All 226 Go type checks matched.
+The local fixes increased the count from **818 to 829 of 829**. These
+checks cover known cases only.
 
 | ID | Before | After | What the comparison checks |
 |---|---:|---:|---|
@@ -42,28 +60,31 @@ cases only.
 | E1 | 0/10 | 10/10 | A failed guard and another declaration of `v:1`. Report the conflict on the correct read. |
 | G1 | 0/1 | 1/1 | Assign an `error` to an array of length `-1`. Keep the type assertion diagnostic. |
 | G2 | 0/6 | 6/6 | Report the array assignment before the recursive type error for `T`, its alias and a named type. |
-| G4a | 60/60 | 60/60 | Named and unnamed assignments, including aliases. |
-| G4b | 40/40 | 40/40 | Integer conversion limits, overflow and fractional values. |
-| G4c | 84/84 | 84/84 | Argument type and count errors for 14 Go builtins. |
+| G4a | 60/60 | 226/226 | Named and unnamed assignments, including aliases. |
+| G4b | 40/40 | 377/390 | Integer conversion limits, overflow and fractional values. |
+| G4c | 84/84 | 238/242 | Argument type and count errors for 14 Go builtins. |
 | G4d | 42/42 | 42/42 | Layout of seven structs. |
 | G5 | 0/2 | 2/2 | After `type T T`, report only the recursive type error for `var X T=1` and `var a T;var X=a+1`. |
 | F2 | 0/2 | 2/2 | Preserve the path of a missing field in a pattern with a cyclic alias. |
 | F3 | 0/1 | 1/1 | Retain the scalar conflict between repeated alternatives under a bound. |
 | F4 | 297/384 | 384/384 | Compare alternatives in fields, nested structs, lists and scalar bounds. |
-| F5 | 3/9 | 3/9 | Vary the length of a cycle and the chain that ends in an empty struct. |
-| F6 | 0/5 | 0/5 | Check conjunctions in guards and selectors that depend on their own value. |
+| F5 | 3/9 | 9/9 | Vary the length of a cycle and the chain that ends in an empty struct. |
+| F6 | 0/5 | 5/5 | Check conjunctions in guards and selectors that depend on their own value. |
+| F7 | — | 4/13 | Change declaration and operand order for two selectors and a sum. |
+| F8 | — | 2/2 | Apply a type constraint before resuming cyclic references. |
+| D2 | 0/2 | 0/2 | Compare the fields of the node and runtime for an invalid format verb. |
 | D1 | 114/180 | 180/180 | Compare the node types and which arguments share addresses in each process. |
 
 Run the following commands at the repository root with Go CUE v0.18.0 on
 `PATH`. Set `CUECUE` to the built executable if Cargo uses a custom target.
-The script prints each failing input and both results. A difference, crash
-or timeout fails the run. D1 numbers addresses in order of first use within
+The script counts Go panics as failures and reports them separately. A difference, crash
+or timeout fails the run. D1 and D2 number addresses in order of first use within
 each process. This tests identity relationships. It cannot prove byte equality
 of addresses between processes.
 
 ```sh
 cargo build --locked -p cuecue-cli
-CUECUE="${CARGO_TARGET_DIR:-target}/debug/cuecue" python3 -I scripts/parity_gaps.py
+CUECUE="${CARGO_TARGET_DIR:-target}/debug/cuecue" python3 -IB scripts/parity_gaps.py
 ```
 
 For each fix, add a regression test, rerun the comparison and record the
@@ -88,7 +109,7 @@ commit and result here. Keep the inputs after the fix.
 |---|---|---|
 | G1, G2, G3 and G5 | All 874 focused comparisons matched at `ab346a7d`. They include invalid pointers and deferred map key errors. | All 93 added declarations in [assignments.rs](../crates/cuecue-cli/tests/getgo/assignments.rs) passed in the clean run at `79cf0f39`. All 8,317 declarations matched. |
 | G4 | The [feature list](FEATURES.md#go-package-extraction) identifies named types and struct layout as incomplete. | Check named assignments, constant conversions, builtin calls and `unsafe.Sizeof` on each supported target. Record failures by rule and rerun `get_go_target_layout` and all 379 packages. |
-| D2 | Two invalid format cases differed in 2,324 checks. The verb `%f` can expose Go runtime fields. | Compare field names, types and values separately from process addresses. Retain all raw differences. |
+| D2 | Two invalid format cases differed in 2,324 checks. With `a: error("%f \(int)")` or `a: error("%f \(>=2)")`, Go expands the referenced type and runtime. The local fix expands the type. The runtime still shows only its address. | Compare field names, types and values separately from process addresses. Retain all raw differences. |
 | F1 | At `53d7937c`, 3,148 of 3,156 inputs matched. See F1i and F1j for the eight exceptions. | Run all four fuzz targets in [fuzz](../fuzz) and repeat the Go comparison. Record duration, inputs, crashes and failures. Keep a reproducer for each new failure. |
 | V1 | The [last full report](PARITY.md) records the verified commit. | Run formatting, Clippy, documentation, all workspace tests, all 521 scripts and doctests on the final revision. Require zero skips. Regenerate the report and push the verified changes. |
 
@@ -99,14 +120,18 @@ not prove that all declarations follow the same rule. Compare valid
 and invalid inputs with `cue get go --outfile - .`. Check the exit code,
 generated CUE and diagnostics. Add failures to the declaration tests.
 
-- [ ] G4a. Assign named types, aliases and unnamed values with the same underlying type. Include embedded fields and interface methods.
+- [x] G4a. Assign named types, aliases and unnamed values with the same underlying type. Include embedded fields and interface methods.
 - [ ] G4b. Convert typed and untyped constants at the minimum and maximum values of each target integer type. Include overflow and fractional values.
 - [ ] G4c. Check builtin calls with missing arguments, extra arguments, invalid operands and constant results. Compare the first error and its source location.
 - [x] G4d. Check struct padding, trailing zero-size fields and nested arrays with `unsafe.Sizeof`, `Alignof` and `Offsetof`. The [layout test](../crates/cuecue-cli/tests/export_corpus.rs) passed all 196 comparisons. It checks JS wasm and Linux 386, amd64, arm, arm64, loong64, mips, mips64, mips64le, mipsle, ppc64, ppc64le, riscv64 and s390x.
 
 The replay script matched 60 named assignments, 40 integer conversions,
-84 builtin calls and 42 layout expressions on the host. Broader Go type
-checking remains open.
+84 builtin calls and 42 layout expressions on the host. An additional 166 assignments matched, including embedded fields and method sets.
+Of 350 more conversions, 337 matched. Of 158 more builtin cases, 154 matched.
+All 17 remaining inputs caused Go to panic at `cmd/cue/cmd/get_go.go:1199`.
+They include 13 conversions of `const n complex128=1+0i` to integer types
+and four calls to `complex`. Rust reports the unsupported value and location.
+These cases also belong to R3.
 
 ## F1. Fuzz failures at `79cf0f39`
 
@@ -139,11 +164,17 @@ below distinguish results from the original run and the repeat.
 | F1g | 0/3 | Order of dependent guard errors (`02376e0`), scalar and struct conflict (fixed locally, `eba1e59`), repeated disjunctions (`8d01223`) |
 | F1h | 0/4 | Missing disjunction position (`13ee66b`), recursive dependency errors (`8fa6dcf`, `c70d37f`), repeated `matchN` failure (`fa39b08`) |
 | F1i | 5/7 | The repeat stopped on both 4540 variants, all three 4603 inputs, 4531 large and 4512 large. A separate run with 30 seconds and 1,400,000 KiB per process matched 4540 medium and all 263,192,986 output bytes of 4512 large. The four R1 inputs overlap this row. |
-| F1j | 1/1 | On `d691310`, the reported location changed from line 36 to line 39 in a recursive chain of inline expressions. |
+| F1j | 0/1 | The local build again reports line 36 for `d691310`. The regression gave line 39 in a recursive chain of inline expressions. |
+| F1k | 0/1 | A later run stopped on `9c621d5` (2,000 fields). A separate run matched all 997,823 bytes at 942,400 KiB peak Rust memory. |
+
+The next run again matched 3,148 of 3,156. F1j and issue 4512 passed.
+The remaining eight were F8, F1k and six resource limits in F1i.
+The local fix for F8 still needs a full repeat.
 
 The [pattern tests](../crates/cuecue-cli/tests/export_diagnostics.rs)
 now pass for `x: {[y]:1}` followed by `y:x`. Both tools export two
-empty objects. All 45 focused tests passed locally.
+empty objects. The latest focused run passed 39 cycle tests, 16 diagnostic tests,
+34 message tests and 111 evaluator tests.
 
 ### Additional cases in the replay script
 
@@ -156,11 +187,18 @@ empty objects. All 45 focused tests passed locally.
 - [x] F4. Compare 288 combinations of terms and field shapes and 96
   combinations of bounds and defaults. All 87 previous failures now match.
 
-- [ ] F5. Check every combination of cycle length and tail length from
-  one to three. Go and Rust disagree when the tail is at least as long
-  as the cycle. Compare every reported path.
-- [ ] F6. Check the two `(b.n&1) == _|_` guards and the three selectors
-  involving `X` and `#Y`. Compare error order, locations and paths.
+- [x] F5. Check every combination of cycle length and tail length from
+  one to three. All nine graphs now agree on every reported path.
+- [x] F6. Check the two `(b.n&1) == _|_` guards and the three selectors
+  involving `X` and `#Y`. All five now agree on error order, locations and paths.
+
+- [ ] F7. For `#Y:X+X`, declaring the sum before `X:#Y.a` fails.
+  For both `#Y:X+Z` and `#Y:Z+X`, test all six declaration orders
+  with `X:#Y.a` and `Z:#Y.b`. Four orders fail for each sum.
+  The two passing orders declare the left operand first.
+- [x] F8. For `#X:int` and `Y:{x:#X & Y}`, report the integer type
+  before the struct. Check the reverse order too. Input `4854897`
+  failed after the first cycle fix. The local build matches again.
 
 ### Export checks
 
