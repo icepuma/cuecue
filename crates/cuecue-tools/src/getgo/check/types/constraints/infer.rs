@@ -6,6 +6,7 @@ mod assertion;
 mod assign;
 mod binary;
 mod bindings;
+mod body;
 mod builtin;
 mod callee;
 mod conversion;

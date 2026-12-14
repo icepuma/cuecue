@@ -1,6 +1,7 @@
 //! Go type sets. A union adds alternatives. An interface intersects
 //! its embedded sets and collects their method requirements.
 mod infer;
+
 use crate::getgo::render::{Bound, ConstantError};
 mod methods;
 mod union;
@@ -8,6 +9,16 @@ use super::{Checker, Expr, Extractor, FieldList, File, Package, Spec, Token, app
 use crate::getgo::tags;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
+
+// Each use binds to the declaration visible at that source position. Initializers
+// may refer to a different variable with the same spelling in an outer block.
+#[derive(Clone, Copy)]
+struct Binding<'a> {
+    typ: Option<&'a Expr>,
+    init: Option<&'a Expr>,
+    constant: bool,
+}
+type Bindings<'a> = Rc<BTreeMap<*const Expr, Binding<'a>>>;
 
 pub(super) type Bounds<'a> = BTreeMap<&'a str, (&'a Package, &'a File, &'a Expr)>;
 
@@ -27,6 +38,7 @@ pub(in crate::getgo) fn render_constraint(
 
 #[derive(Clone)]
 pub(in crate::getgo) struct Ty<'a> {
+    bindings: Option<Bindings<'a>>,
     inferred_length: Option<u64>,
     pub(in crate::getgo) iota: usize,
     origin: &'a Package,
@@ -260,6 +272,7 @@ impl<'a> Ty<'a> {
             pkg,
             file,
             origin: pkg,
+            bindings: None,
             inferred_length: None,
             iota: 0,
             x: x.unparen(),
@@ -871,6 +884,7 @@ impl<'a> Ty<'a> {
 }
 
 pub(super) enum Check<'a> {
+    Body(&'a crate::go::ast::FuncType, &'a crate::go::ast::BlockStmt),
     Assignment(&'a str, Option<&'a Expr>, &'a Expr),
     Call(&'a Expr),
     Conversion(&'a Expr),
@@ -894,6 +908,7 @@ pub(super) enum Check<'a> {
 }
 
 pub(super) struct Pending<'a> {
+    bindings: Option<Bindings<'a>>,
     pub(super) guard: Option<&'a Expr>,
     pub(super) argument: Option<&'a Expr>,
     iota: usize,
@@ -929,6 +944,7 @@ impl<'a> Checker<'a, '_> {
     }
     pub(super) fn pending(&self, check: Check<'a>) -> Pending<'a> {
         Pending {
+            bindings: None,
             guard: None,
             argument: None,
             iota: self.iota.unwrap_or_default(),
@@ -948,6 +964,7 @@ impl<'a> Checker<'a, '_> {
 }
 
 struct Context<'a> {
+    bindings: Option<Bindings<'a>>,
     iota: usize,
     inherited: Option<token::Pos>,
     e: &'a Extractor<'a>,
@@ -961,7 +978,8 @@ impl Pending<'_> {
     pub(super) fn deferred(&self) -> bool {
         matches!(
             self.check,
-            Check::Value(_)
+            Check::Body(..)
+                | Check::Value(_)
                 | Check::Key(_)
                 | Check::Arguments(..)
                 | Check::Union(_)
@@ -989,6 +1007,7 @@ impl Pending<'_> {
         }
         let before = errors.len();
         let mut c = Context {
+            bindings: self.bindings,
             iota: self.iota,
             inherited: self.inherited,
             e,
@@ -1025,6 +1044,7 @@ impl Pending<'_> {
                 }
                 *invalid = state.invalid;
             }
+            Check::Body(typ, body) => c.function_body(typ, body),
             Check::Assignment(name, target, x) => c.assignment(name, target, x),
             Check::Call(t) => {
                 if !c.has_invalid_operand(t) {
@@ -1160,6 +1180,7 @@ impl<'a> Context<'a> {
         'a: 's,
     {
         Ty {
+            bindings: self.bindings.clone(),
             bounds: self.bounds.clone(),
             iota: self.iota,
             ..Ty::new(self.e, self.pkg, self.file, x, Some(self.invalid))

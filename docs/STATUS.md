@@ -462,8 +462,9 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       conversions and repeated declarations.
 - [x] Check values before reporting an invalid composite literal type.
       Leave possible field names unresolved. All 113 comparisons matched.
-- [ ] Check function bodies that Go retains in inferred array literals.
-      For example, Go rejects `var V=[...]any{func(){bad}}`.
+- [x] Check function literals in inferred arrays. Compare 125 declarations
+      with Go CUE, including names, branches, closures and return values.
+      Go CUE filters missing returns even when it retains the body.
 - [x] Compare 81 struct literals and 42 Go 1.27 cases with Go CUE.
       Check field order, access, duplicate keys, promoted fields and conflicts
       with enclosing fields. Use Go simple Unicode folding for suggestions.

@@ -1,6 +1,7 @@
 //! Resolve names in Go type positions. An index in a value expression can
 //! be an ordinary subscript, and generic functions can infer omitted arguments.
 mod constraints;
+mod labels;
 mod operand;
 use super::application;
 use crate::getgo::{Decl, Expr, Extractor, FieldList, File, Package, Spec, exported, token};
@@ -944,7 +945,12 @@ impl<'a> Checker<'a, '_> {
                         self.use_literal_values(expr);
                     }
                 }
-                Expr::FuncLit { typ, .. } => self.signature(typ),
+                Expr::FuncLit { typ, body } => {
+                    self.signature(typ);
+                    if !body.list.is_empty() {
+                        self.defer(constraints::Check::Body(typ, body));
+                    }
+                }
                 Expr::Selector { x, sel } if self.builtin_operand(x) => {
                     self.error(
                         sel.pos(),

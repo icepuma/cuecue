@@ -51,15 +51,7 @@ pub(super) fn check(
         return Ok(());
     };
 
-    let mut have = actual
-        .iter()
-        .map(|arg| match arg.untyped {
-            Some("int" | "rune" | "float" | "complex") => "number".to_owned(),
-            Some(name) => name.to_owned(),
-            None => arg.diagnostic_type(),
-        })
-        .collect::<Vec<_>>()
-        .join(", ");
+    let mut have = summary(actual);
     if spread && count > 0 {
         have.push_str("...");
     }
@@ -76,4 +68,16 @@ pub(super) fn check(
         pos,
         format!("{reason} arguments in call to {name}\n\thave ({have})\n\twant ({want})"),
     ))
+}
+
+pub(super) fn summary(actual: &[Actual<'_>]) -> String {
+    actual
+        .iter()
+        .map(|arg| match arg.untyped {
+            Some("int" | "rune" | "float" | "complex") => "number".to_owned(),
+            Some(name) => name.to_owned(),
+            None => arg.diagnostic_type(),
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
 }

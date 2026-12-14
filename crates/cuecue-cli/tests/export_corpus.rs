@@ -1260,6 +1260,7 @@ const GO125: &[&[(&str, bool)]] = &[
     include!("getgo/expressions.rs"),
     include!("getgo/arrays.rs"),
     include!("getgo/maps.rs"),
+    include!("getgo/bodies.rs"),
     include!("getgo/struct_literals.rs"),
     include!("getgo/methods.rs"),
     include!("getgo/higher.rs"),

@@ -70,6 +70,13 @@ impl<'a> Ty<'a> {
     }
 
     fn symbol(&self, expr: &'a Expr) -> Option<(&'a Package, &'a str)> {
+        if self
+            .bindings
+            .as_ref()
+            .is_some_and(|b| b.contains_key(&std::ptr::from_ref(expr)))
+        {
+            return None;
+        }
         match expr {
             Expr::Ident(n) if self.bounds.contains_key(n.name.as_str()) => None,
             Expr::Ident(n) => {
@@ -180,6 +187,23 @@ impl<'a> Ty<'a> {
             owner.signature = Some(sig);
             owner.args = super::explicit_arguments(self, list, args);
             return Some(vec![typed(owner)]);
+        }
+        if let Some(local) = self
+            .bindings
+            .as_ref()
+            .and_then(|b| b.get(&std::ptr::from_ref(self.x)))
+        {
+            let mut value = if let Some(t) = local.typ {
+                typed(self.at(t))
+            } else {
+                self.at(local.init?).single(seen)?
+            };
+            value.x = self.x;
+            if !local.constant {
+                value.mode = Mode::Variable;
+                value.untyped = None;
+            }
+            return Some(vec![value]);
         }
         let mut arg = match self.x {
             Expr::BasicLit(lit) => literal(match lit.kind {

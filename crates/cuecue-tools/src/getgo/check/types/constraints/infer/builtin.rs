@@ -150,6 +150,9 @@ impl Context<'_> {
                 Err(err) => err,
                 Ok(errors) => {
                     self.report(errors);
+                    if usage == "statement" {
+                        return true;
+                    }
                     (
                         call.pos(),
                         format!("{} (no value) used as {usage}", site.call_text()),
