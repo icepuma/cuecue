@@ -201,7 +201,7 @@ impl Context {
                 FieldOption::Patterns(include) => patterns = include,
             }
         }
-        let selected = self.default(v).unwrap_or(v);
+        let selected = self.resolved_default(v);
         let selected_id = selected.vertex(self.id);
         // Go permits scalar operands when inspecting schema fields. A
         // child's error must not prevent iteration over its siblings.
@@ -215,7 +215,7 @@ impl Context {
                     origin != selected_id || (!final_data && err.is_incomplete())
                 })
         {
-            self.check_kind(selected, Kind::STRUCT)?;
+            self.check_selected_kind(selected, Kind::STRUCT, v)?;
         }
         let fields = self.fields(selected);
         self.check_running()

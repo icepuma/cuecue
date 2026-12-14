@@ -121,3 +121,45 @@ fn patterns_and_elements_keep_the_original_default_path() -> Result<(), Error> {
     );
     Ok(())
 }
+
+#[test]
+fn field_errors_use_the_original_receiver_unless_the_error_has_a_path() -> Result<(), Error> {
+    for (input, field_path, list_path) in [
+        ("x: a\na: 1", "x", "a"),
+        ("x: a\na: b\nb: 1", "x", "b"),
+        ("x: a\na: *true | false", "x", "a"),
+        ("x: a\na: _|_", "x", "a"),
+        ("x: a\na: 1 & 2", "a", "a"),
+        ("x: a\na: *{a:1} | *{b:2} | true", "x", "a"),
+    ] {
+        let mut ctx = Context::new();
+        let root = ctx.compile_str("alias.cue", input)?;
+        let x = ctx.lookup(root, "x").expect("field x");
+        let err = ctx.value_fields(x).expect_err("no concrete struct");
+        assert_eq!(
+            ctx.task_error(&err).diagnostics[0].path,
+            field_path,
+            "{input}"
+        );
+        let err = ctx.value_list(x).expect_err("no concrete list");
+        assert_eq!(
+            ctx.task_error(&err).diagnostics[0].path,
+            list_path,
+            "{input}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn fields_keep_the_alias_parent_after_resolving_the_target() -> Result<(), Error> {
+    for input in ["{b: _|_}", "{b: 1 & 2}", "*{b: 1} | {c: 2}"] {
+        let mut ctx = Context::new();
+        let root = ctx.compile_str("alias.cue", &format!("x: a\na: {input}"))?;
+        let x = ctx.lookup(root, "x").expect("field x");
+        let fields = ctx.value_fields(x).map_err(|e| ctx.task_error(&e))?;
+        assert_eq!(fields.len(), 1);
+        assert_eq!(ctx.path_string(fields[0].1), "x.b", "{input}");
+    }
+    Ok(())
+}

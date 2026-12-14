@@ -255,23 +255,43 @@ impl Context {
 
     /// Go's `Value.Err`: the error `v` evaluated to, if any.
     pub fn value_err(&mut self, v: Value) -> Option<TaskError> {
+        self.value_err_at(v, v)
+    }
+
+    fn value_err_at(&mut self, v: Value, receiver: Value) -> Option<TaskError> {
         let (x, b) = self.rt.child_error(v.vertex(self.id))?;
         let mut out = TaskError {
             cue: true,
             ..TaskError::default()
         };
-        self.push_bottom_part(v, self.id.value(x), &b, &mut out);
+        self.push_bottom_part(receiver, self.id.value(x), &b, &mut out);
         Some(out)
     }
 
     /// Go's `Value.checkKind` after `Default`: an error unless `v` is a concrete value of
     /// a kind in `want`.
     pub(crate) fn check_kind(&mut self, v: Value, want: Kind) -> Result<Value, TaskError> {
-        // Go's Default follows sharing even when no default is selected.
-        // Keep the iterator parent when resolving a field below an alias.
+        let selected = self.resolved_default(v);
+        self.check_selected_kind(selected, want, selected)?;
+        Ok(selected)
+    }
+
+    // Go's Default follows sharing even when no default is selected.
+    // Keep the iterator parent when resolving a field below an alias.
+    pub(crate) fn resolved_default(&mut self, v: Value) -> Value {
         let v = v.with_vertex(self.rt.resolved(v.vertex(self.id)));
-        let v = self.default(v).unwrap_or(v);
-        if let Some(err) = self.value_err(v) {
+        self.default(v).unwrap_or(v)
+    }
+
+    // Fields checks the selected value but wraps errors on its original
+    // receiver. List and scalar accessors wrap them on the selected value.
+    pub(crate) fn check_selected_kind(
+        &mut self,
+        v: Value,
+        want: Kind,
+        receiver: Value,
+    ) -> Result<(), TaskError> {
+        if let Some(err) = self.value_err_at(v, receiver) {
             return Err(err);
         }
         let id = v.vertex(self.id);
@@ -298,7 +318,7 @@ impl Context {
         let fail = |this: &Self, msg: String, incomplete: bool| TaskError {
             cue: true,
             parts: vec![Part {
-                path: Some(this.error_path(v)),
+                path: Some(this.error_path(receiver)),
                 msg,
                 pos,
                 inputs: Vec::new(),
@@ -322,7 +342,7 @@ impl Context {
         if concrete == Kind::BOTTOM {
             return Err(fail(self, format!("non-concrete value {}", k.name()), true));
         }
-        Ok(v)
+        Ok(())
     }
 
     /// Go's `Value.String`.
