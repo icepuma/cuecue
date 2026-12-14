@@ -338,6 +338,11 @@ impl Context {
         self.instances.get(&id).map(Arc::as_ref)
     }
 
+    pub(crate) fn compiled_instance(&self, v: Value) -> Option<&Instance> {
+        let (id, _) = self.rt.root_package(v.vertex(self.id))?;
+        self.instances.get(&id).map(Arc::as_ref)
+    }
+
     /// A context with the given builtin packages (stdlib, host packages).
     pub fn with_registry(registry: Registry) -> Context {
         // Go's runtime reads `CUE_DEBUG` when it is made (`cuedebug.Init` in `runtime.New`).

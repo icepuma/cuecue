@@ -732,7 +732,7 @@ impl Context {
     /// `v`, or the disjunct it resolved to (Go's `Vertex.DerefDisjunct`); structure sharing
     /// is not followed.
     pub fn deref_disjunct(&mut self, v: Value) -> Value {
-        self.id.value(self.rt.deref_disjunct(v.vertex(self.id)))
+        v.with_vertex(self.rt.deref_disjunct(v.vertex(self.id)))
     }
 
     /// Whether `v` evaluated to a disjunction of several values (Go's

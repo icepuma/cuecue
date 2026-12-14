@@ -6,6 +6,9 @@
 //! exporter sets are kept (a hoisted `let`'s section break, a doc comment's blank line).
 //! `cuecue-format` lays it out.
 
+mod syntax;
+pub use syntax::SyntaxOption;
+
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
@@ -79,6 +82,7 @@ impl Default for PrintOptions {
 }
 
 struct Printer<'a> {
+    raw: bool,
     preserve_defaults: bool,
     // Standalone formatting must disambiguate builtins without an external linker.
     scope: Option<Vec<String>>,
@@ -93,8 +97,6 @@ struct Printer<'a> {
     /// Import specs in order of first use: the import path and the name written in the spec.
     imports: Vec<(String, Option<String>)>,
     links: Vec<(u32, LinkTarget)>,
-    /// The file of `cue def` is being printed: its references are linked.
-    linking: bool,
     /// The field and value of each linked field, by its link number.
     fields: HashMap<u32, (NodeId, NodeId)>,
     /// Linked reference identifiers: their link number, or `None` if predeclared.
@@ -291,7 +293,12 @@ impl Printer<'_> {
             self.file(v)
         } else {
             let v = self.resolve(v);
-            if let Some(m) = self.missing(v) {
+            let error = if self.scope.is_some() {
+                self.error(v)
+            } else {
+                None
+            };
+            if let Some(m) = error.or_else(|| self.missing(v)) {
                 let b = self.bottom(Some(&m));
                 vec![self.embed(b)]
             } else if self.shows_error_fields(v) {
@@ -307,10 +314,12 @@ impl Printer<'_> {
                 self.file(v)
             } else {
                 let postfix = self.postfix;
-                self.pivot =
-                    self.ctx
-                        .rt
-                        .eval_pivot(v.vertex(self.ctx.id), opts.inline_imports, postfix);
+                if !self.raw || opts.inline_imports {
+                    self.pivot =
+                        self.ctx
+                            .rt
+                            .eval_pivot(v.vertex(self.ctx.id), opts.inline_imports, postfix);
+                }
                 let mut decls = self.data(v);
                 if let Some(mut s) = self.pivot.take() {
                     let lets = self.ctx.rt.pivot_lets(&mut s);
@@ -367,6 +376,7 @@ impl<'a> Printer<'a> {
         let postfix = postfix_aliases(ctx, v, opts);
         Self {
             ctx,
+            raw: false,
             preserve_defaults: false,
             scope: None,
             opts,
@@ -375,7 +385,6 @@ impl<'a> Printer<'a> {
             t: Tree::new(""),
             imports: Vec::new(),
             links: Vec::new(),
-            linking: false,
             fields: HashMap::new(),
             refs: Vec::new(),
         }
@@ -559,7 +568,7 @@ impl<'a> Printer<'a> {
 
     /// A reference identifier of `cue def`'s file, linked to what it points at.
     fn link(&mut self, ident: NodeId, r: Option<u32>) {
-        if self.linking {
+        if self.opts.schema {
             self.refs.push((ident, r));
         }
     }
@@ -567,7 +576,19 @@ impl<'a> Printer<'a> {
     /// `v` as `cue def` prints it, with the `let`s hoisted for references that leave it.
     fn file(&mut self, v: Value) -> Vec<NodeId> {
         let postfix = self.postfix;
-        let (ds, lets, links) = if self.opts.schema {
+        if self.raw && !self.opts.schema && !self.opts.inline_imports {
+            let e = self
+                .ctx
+                .rt
+                .leaf_syntax_with(v.vertex(self.ctx.id), postfix, true);
+            let x = self.expr(&e, 0, 0);
+            return vec![self.embed(x)];
+        }
+        let (ds, lets, links) = if self.raw && self.opts.schema {
+            self.ctx
+                .rt
+                .raw_file_links(v.vertex(self.ctx.id), self.opts.inline_imports, postfix)
+        } else if self.opts.schema {
             self.ctx
                 .def_file_links(v, self.opts.inline_imports, postfix)
         } else {
@@ -575,7 +596,6 @@ impl<'a> Printer<'a> {
                 .eval_file_links(v, self.opts.inline_imports, postfix)
         };
         self.links = links;
-        self.linking = self.opts.schema;
         let mut decls = match ds.as_slice() {
             // `cue eval` prints expressions as they are, without `def`'s `_#def` wrapper.
             [Decl::Embed(Expr::Ident(n)), Decl::Field { value, .. }]
@@ -592,7 +612,6 @@ impl<'a> Printer<'a> {
             _ => self.decls(&ds, 0),
         };
         self.lets(lets, &mut decls);
-        self.linking = false;
         decls
     }
 
@@ -620,6 +639,7 @@ impl<'a> Printer<'a> {
                 let b = self.bottom(Some(&m));
                 decls.push(self.embed(b));
             }
+            self.declaration_attrs(v, &mut decls);
             decls.extend(self.field_list(&fs, 0));
             decls
         } else {
@@ -679,7 +699,9 @@ impl<'a> Printer<'a> {
             self.ctx.rt.leaf_syntax_in(s, v.vertex(self.ctx.id))
         } else {
             let postfix = self.postfix;
-            self.ctx.leaf_syntax_for(v, postfix)
+            self.ctx
+                .rt
+                .leaf_syntax_with(v.vertex(self.ctx.id), postfix, self.raw)
         };
         Some(self.expr(&e, depth, 0))
     }
@@ -722,10 +744,15 @@ impl<'a> Printer<'a> {
                 .validate_node(v, crate::ValidateOptions::concrete(true))
             && let Some(d) = e.diagnostics.into_iter().next()
         {
-            return Some(if d.path.is_empty() {
+            let path = if self.scope.is_some() && d.incomplete {
+                self.ctx.rt.path_string(&self.ctx.path_labels(v))
+            } else {
+                d.path
+            };
+            return Some(if path.is_empty() {
                 d.msg
             } else {
-                format!("{}: {}", d.path, d.msg)
+                format!("{}: {}", path, d.msg)
             });
         }
         if self.ctx.incomplete_kind(v) != Kind::BOTTOM {
@@ -789,7 +816,15 @@ impl<'a> Printer<'a> {
     fn field_list_inner(&mut self, fs: &[crate::Field], depth: usize) -> Vec<NodeId> {
         let mut out = Vec::new();
         for f in fs {
-            let v = self.resolve(f.value);
+            let v = if f.required && self.opts.concrete && self.scope.is_some() {
+                let id = self
+                    .ctx
+                    .rt
+                    .missing_required_field(f.value.vertex(self.ctx.id));
+                f.value.with_vertex(id)
+            } else {
+                self.resolve(f.value)
+            };
             let value = if let Some(e) = self.error(v) {
                 self.bottom(Some(&e))
             } else if let Some(x) = (!f.optional).then(|| self.written(v, depth)).flatten() {
@@ -884,21 +919,28 @@ impl<'a> Printer<'a> {
         if self.is_struct(v) {
             let fs = self.shown(v);
             let mut elts = Vec::new();
-            if self.scope.is_some() && self.opts.attributes {
-                for (a, _) in self.ctx.rt.decl_attributes(v.vertex(self.ctx.id)) {
-                    let attr = self.attr(&a.name, &a.body);
-                    self.t.set_rel(attr, RelPos::NoSpace);
-                    elts.push(attr);
-                }
-            }
+            self.declaration_attrs(v, &mut elts);
             elts.extend(self.field_list(&fs, depth + 1));
             return self.strukt(elts);
         }
         if let Some(l) = self.ctx.literal(v) {
             return self.literal(&l, depth);
         }
-        let e = self.ctx.scalar_syntax(v);
+        let e = self
+            .ctx
+            .rt
+            .scalar_syntax_with(v.vertex(self.ctx.id), self.raw);
         self.expr(&e, depth, 0)
+    }
+
+    fn declaration_attrs(&mut self, v: Value, elts: &mut Vec<NodeId>) {
+        if self.scope.is_some() && self.opts.attributes {
+            for (a, _) in self.ctx.rt.decl_attributes(v.vertex(self.ctx.id)) {
+                let attr = self.attr(&a.name, &a.body);
+                self.t.set_rel(attr, RelPos::NoSpace);
+                elts.push(attr);
+            }
+        }
     }
 
     fn is_top(&self, n: NodeId) -> bool {
@@ -1101,7 +1143,7 @@ impl Printer<'_> {
                 let n = self.field(l, field_alias, (*optional, *required), v, attrs);
                 self.field_docs(n, doc.as_deref(), rel, trailing);
                 if let Some(l) = link
-                    && self.linking
+                    && self.opts.schema
                 {
                     self.fields.insert(*l, (n, v));
                 }
@@ -1133,11 +1175,10 @@ impl Printer<'_> {
             }
             Decl::Attr { attr, doc } => {
                 let n = self.attr(&attr.name, &attr.body);
-                if self.opts.docs
-                    && let Some(doc) = doc
-                {
-                    self.doc(n, doc, rel);
+                if self.scope.is_some() {
+                    self.t.set_rel(n, RelPos::NoSpace);
                 }
+                self.field_docs(n, doc.as_deref(), rel, &[]);
                 n
             }
             Decl::Let { name, value } => {

@@ -512,10 +512,19 @@ impl crate::inspect::DependencyVisitor for DepCollector<'_> {
     fn recursed(&mut self, _: &mut Runtime, _: VertexId) {}
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FileMode {
+    Definition,
+    Fragment,
+    Evaluation,
+}
+
 /// Syntax conversion, self-contained when `piv` is set.
 struct Syn<'r> {
     rt: &'r mut Runtime,
     piv: Option<Pivot>,
+    /// Go Raw disables the simplification of scalar constraints.
+    raw: bool,
     /// Vertices being merged into the output, to report a structural cycle rather than
     /// expand it.
     merging: HashSet<VertexId>,
@@ -643,18 +652,14 @@ impl Runtime {
     /// literal, or its kind and bounds, a predeclared type when they are exactly one
     /// (`int64`, `uint & >0`), and validators.
     pub fn scalar_syntax(&mut self, v: VertexId) -> Expr {
-        Syn {
-            rt: self,
-            piv: None,
-            merging: HashSet::new(),
-            postfix: true,
-            aliases: Vec::new(),
-            used: None,
-            links: Links::default(),
-            files: Vec::new(),
-            root: Some(v),
-        }
-        .value_syntax(v)
+        self.scalar_syntax_with(v, false)
+    }
+
+    /// Keep explicit bounds for raw syntax, including evaluated defaults.
+    pub fn scalar_syntax_with(&mut self, v: VertexId, raw: bool) -> Expr {
+        let mut s = Syn::new(self, v, true);
+        s.raw = raw;
+        s.value_syntax(v)
     }
 
     /// The conjuncts of `v` as written (Go's `Value.Source`, one per conjunct): `k: #D & {h:
@@ -662,17 +667,7 @@ impl Runtime {
     /// declarations, `let`s included.
     pub fn syntax(&mut self, v: VertexId) -> Vec<Expr> {
         let cs = self.eng.store.v(v).conjuncts.clone();
-        let mut s = Syn {
-            rt: self,
-            piv: None,
-            merging: HashSet::new(),
-            postfix: true,
-            aliases: Vec::new(),
-            used: None,
-            links: Links::default(),
-            files: Vec::new(),
-            root: Some(v),
-        };
+        let mut s = Syn::new(self, v, true);
         cs.into_iter()
             .map(|c| match c.expr {
                 ConjExpr::Expr(e) => s.ir_syntax(e, c.env, 0),
@@ -689,18 +684,14 @@ impl Runtime {
     /// expression and then position (Go's `cmpConjuncts`), each exported on its own and
     /// joined by `&`.
     pub fn leaf_syntax_for(&mut self, v: VertexId, postfix_aliases: bool) -> Expr {
+        self.leaf_syntax_with(v, postfix_aliases, false)
+    }
+
+    /// Export incomplete expressions with optional range simplification.
+    pub fn leaf_syntax_with(&mut self, v: VertexId, postfix_aliases: bool, raw: bool) -> Expr {
         let leaves = self.leaf_conjuncts_sorted(v);
-        let mut s = Syn {
-            rt: self,
-            piv: None,
-            merging: HashSet::new(),
-            postfix: postfix_aliases,
-            aliases: Vec::new(),
-            used: None,
-            links: Links::default(),
-            files: Vec::new(),
-            root: Some(v),
-        };
+        let mut s = Syn::new(self, v, postfix_aliases);
+        s.raw = raw;
         s.leaf_join(leaves)
     }
 
@@ -752,7 +743,22 @@ impl Runtime {
     }
 }
 
-impl Syn<'_> {
+impl<'r> Syn<'r> {
+    fn new(rt: &'r mut Runtime, root: VertexId, postfix: bool) -> Self {
+        Self {
+            rt,
+            piv: None,
+            raw: false,
+            merging: HashSet::new(),
+            postfix,
+            aliases: Vec::new(),
+            used: None,
+            links: Links::default(),
+            files: Vec::new(),
+            root: Some(root),
+        }
+    }
+
     /// The labels from the top of `v` (Go's `Path`): to its package root, or to a value
     /// computed in place (not an arc of its parent).
     fn node_path(&self, v: VertexId) -> Vec<Label> {
@@ -955,22 +961,13 @@ impl Runtime {
     pub fn def_syntax_for(&mut self, v: VertexId, postfix_aliases: bool) -> Expr {
         // Go's `Profile.Def` evaluates in an `OpContext` of its own.
         self.eng.new_op_context();
-        self.def_syntax_links(v, postfix_aliases).0
+        self.def_syntax_links(v, postfix_aliases, false).0
     }
 
-    fn def_syntax_links(&mut self, v: VertexId, postfix_aliases: bool) -> (Expr, Links) {
+    fn def_syntax_links(&mut self, v: VertexId, postfix_aliases: bool, raw: bool) -> (Expr, Links) {
         let cs = self.eng.store.v(v).conjuncts.clone();
-        let mut s = Syn {
-            rt: self,
-            piv: None,
-            merging: HashSet::new(),
-            postfix: postfix_aliases,
-            aliases: Vec::new(),
-            used: None,
-            links: Links::default(),
-            files: Vec::new(),
-            root: Some(v),
-        };
+        let mut s = Syn::new(self, v, postfix_aliases);
+        s.raw = raw;
         let x = s.merge(cs, Some(v), 0);
         (x, s.links)
     }
@@ -1008,7 +1005,19 @@ impl Runtime {
         postfix_aliases: bool,
     ) -> (Vec<Decl>, Vec<Hoisted>, Vec<(u32, LinkTarget)>) {
         let root = self.export_root(v);
-        self.file_links(root, inline_imports, postfix_aliases, false)
+        self.file_links(root, inline_imports, postfix_aliases, FileMode::Definition)
+    }
+
+    /// Go's `Value.Syntax(cue.Raw())`. Retain the selected vertex's own
+    /// references and omit the closed-definition wrapper. Explicitly
+    /// inlining imports still makes the fragment self-contained.
+    pub fn raw_file_links(
+        &mut self,
+        v: VertexId,
+        inline_imports: bool,
+        postfix_aliases: bool,
+    ) -> (Vec<Decl>, Vec<Hoisted>, Vec<(u32, LinkTarget)>) {
+        self.file_links(v, inline_imports, postfix_aliases, FileMode::Fragment)
     }
 
     /// The experiments the files among `v`'s conjuncts name, and whether one of them has a
@@ -1037,7 +1046,7 @@ impl Runtime {
         postfix_aliases: bool,
     ) -> (Vec<Decl>, Vec<Hoisted>, Vec<(u32, LinkTarget)>) {
         let root = self.resolved(v);
-        self.file_links(root, inline_imports, postfix_aliases, true)
+        self.file_links(root, inline_imports, postfix_aliases, FileMode::Evaluation)
     }
 
     fn file_links(
@@ -1045,11 +1054,13 @@ impl Runtime {
         root: VertexId,
         inline_imports: bool,
         postfix_aliases: bool,
-        leaves: bool,
+        mode: FileMode,
     ) -> (Vec<Decl>, Vec<Hoisted>, Vec<(u32, LinkTarget)>) {
         // Go's `Profile.Def` evaluates in an `OpContext` of its own.
         self.eng.new_op_context();
-        let pivot = self.eng.store.v(root).parent.is_some();
+        let leaves = mode == FileMode::Evaluation;
+        let raw = mode == FileMode::Fragment;
+        let pivot = !raw && self.eng.store.v(root).parent.is_some();
         let closed = self.rec_closed(root);
         let mut lets = Vec::new();
         let (body, links) = if pivot || inline_imports {
@@ -1060,17 +1071,9 @@ impl Runtime {
             } else {
                 Vec::new()
             };
-            let mut s = Syn {
-                rt: self,
-                piv: Some(piv),
-                merging: HashSet::new(),
-                postfix: postfix_aliases,
-                aliases: Vec::new(),
-                used: None,
-                links: Links::default(),
-                files: Vec::new(),
-                root: Some(root),
-            };
+            let mut s = Syn::new(self, root, postfix_aliases);
+            s.raw = raw;
+            s.piv = Some(piv);
             s.link_dependencies(root);
             let body = if leaves {
                 s.leaf_join(lv)
@@ -1085,7 +1088,7 @@ impl Runtime {
                 Links::default(),
             )
         } else {
-            self.def_syntax_links(root, postfix_aliases)
+            self.def_syntax_links(root, postfix_aliases, raw)
         };
         // Go wraps a closed struct unless it embeds a definition (`#D & {...}` still is).
         let embeds_def = matches!(&body, Expr::Struct(ds) if ds.iter().any(|d| matches!(
@@ -1093,7 +1096,11 @@ impl Runtime {
             Decl::Embed(Expr::Ident(n) | Expr::Ref(n, _)) if n.starts_with('#') || n.starts_with("_#")
         )));
         // Go's `Profile.Vertex` (eval) does not wrap.
-        let decls = if !leaves && closed && !embeds_def && self.kind(root) == Kind::STRUCT {
+        let decls = if mode == FileMode::Definition
+            && closed
+            && !embeds_def
+            && self.kind(root) == Kind::STRUCT
+        {
             vec![
                 Decl::Embed(Expr::Ident("_#def".into())),
                 field("_#def".into(), body),
@@ -1172,15 +1179,8 @@ impl Runtime {
 
     fn pivot_syn(&mut self, s: &mut PivotSession) -> Syn<'_> {
         Syn {
-            rt: self,
             piv: s.piv.take(),
-            merging: HashSet::new(),
-            postfix: s.postfix,
-            aliases: Vec::new(),
-            used: None,
-            links: Links::default(),
-            files: Vec::new(),
-            root: Some(s.root),
+            ..Syn::new(self, s.root, s.postfix)
         }
     }
 
@@ -2176,7 +2176,9 @@ impl Syn<'_> {
             Constraint::Validator { .. } => acc,
         });
         let int = k == Kind::INT;
-        if let Some(t) = builtin_range(&cs, int, k == Kind::NUMBER) {
+        if !self.raw
+            && let Some(t) = builtin_range(&cs, int, k == Kind::NUMBER)
+        {
             return Expr::Type(t);
         }
         let mut out = Vec::new();
@@ -2192,7 +2194,10 @@ impl Syn<'_> {
         let min = cs.iter().position(|c| num(c, [">", ">="]).is_some());
         let max = cs.iter().position(|c| num(c, ["<", "<="]).is_some());
         let mut skip = None;
-        if int && let (Some(lo), Some(_)) = (min, max) {
+        if !self.raw
+            && int
+            && let (Some(lo), Some(_)) = (min, max)
+        {
             let n = cs.get(lo).and_then(|c| num(c, [">", ">="]));
             let zero = parse_literal("0").ok();
             let sign = match (n, zero) {
@@ -2220,7 +2225,7 @@ impl Syn<'_> {
                         .map(|a| match rt.literal(a) {
                             Some(l) => lit_expr(l),
                             // Within the same `OpContext` as the definition around it.
-                            None => rt.def_syntax_links(a, true).0,
+                            None => rt.def_syntax_links(a, true, self.raw).0,
                         })
                         .collect();
                     Expr::Call(Box::new(Expr::Builtin(name)), args)
@@ -2713,7 +2718,9 @@ impl Syn<'_> {
             Ir::Bound { op, x } => Expr::Bound(op.token(), b(self, x)),
             Ir::Binary { op, x, y } => Expr::Binary(op.token(), b(self, x), b(self, y)),
             Ir::Unify(x, y) => {
-                if let Some(n) = self.predeclared(e) {
+                if !self.raw
+                    && let Some(n) = self.predeclared(e)
+                {
                     return Expr::Type(n);
                 }
                 // Go's `sortBinaryTree`: the operands flattened, ordered by kind and then by
