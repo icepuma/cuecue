@@ -200,20 +200,14 @@ impl Context {
         }
     }
 
-    /// The errors of an evaluation error `b` of value `v` (Go's `Value.toErr`).
-    fn bottom_error(&self, v: Value, b: &Bottom) -> TaskError {
-        let mut out = TaskError {
-            cue: true,
-            ..TaskError::default()
-        };
-        self.push_bottom_part(v, b, &mut out);
-        out
-    }
-
-    fn push_bottom_part(&self, v: Value, b: &Bottom, out: &mut TaskError) {
-        let path = match &b.path {
+    // Go's valueError.Path falls back to the requested value when the
+    // underlying error has no path (for example an explicit _|_). An
+    // unassigned path still belongs to the field that produced the error.
+    fn push_bottom_part(&self, v: Value, origin: Value, b: &Bottom, out: &mut TaskError) {
+        let path = match b.path.as_deref() {
+            Some([]) => self.error_path(v),
             Some(p) => self.rt.path_string(p),
-            None => self.error_path(v),
+            None => self.error_path(origin),
         };
         let (pos, inputs) = match (b.primary, b.pos.split_first()) {
             (true, Some((p, rest))) => (Some(*p), rest.to_vec()),
@@ -229,7 +223,7 @@ impl Context {
             rendered: None,
         });
         for c in &b.children {
-            self.push_bottom_part(v, c, out);
+            self.push_bottom_part(v, origin, c, out);
         }
     }
 
@@ -262,17 +256,25 @@ impl Context {
     /// Go's `Value.Err`: the error `v` evaluated to, if any.
     pub fn value_err(&mut self, v: Value) -> Option<TaskError> {
         let (x, b) = self.rt.child_error(v.vertex(self.id))?;
-        Some(self.bottom_error(self.id.value(x), &b))
+        let mut out = TaskError {
+            cue: true,
+            ..TaskError::default()
+        };
+        self.push_bottom_part(v, self.id.value(x), &b, &mut out);
+        Some(out)
     }
 
     /// Go's `Value.checkKind` after `Default`: an error unless `v` is a concrete value of
     /// a kind in `want`.
     pub(crate) fn check_kind(&mut self, v: Value, want: Kind) -> Result<Value, TaskError> {
+        // Go's Default follows sharing even when no default is selected.
+        // Keep the iterator parent when resolving a field below an alias.
+        let v = v.with_vertex(self.rt.resolved(v.vertex(self.id)));
         let v = self.default(v).unwrap_or(v);
-        let id = v.vertex(self.id);
-        if let Some(b) = self.rt.bottom(id) {
-            return Err(self.bottom_error(v, &b));
+        if let Some(err) = self.value_err(v) {
+            return Err(err);
         }
+        let id = v.vertex(self.id);
         let concrete = self.rt.kind(id);
         let k = if concrete == Kind::BOTTOM {
             self.incomplete_kind(v)

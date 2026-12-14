@@ -129,3 +129,51 @@ fn accessors_report_incomplete_values_and_type_errors_separately() -> Result<(),
     }
     Ok(())
 }
+
+#[test]
+fn explicit_errors_use_the_path_of_the_value_being_read() -> Result<(), Error> {
+    for (input, err_path, accessor_path) in [
+        ("x: _|_", "x", "x"),
+        ("x: [1, _|_]", "x", "x"),
+        ("x: {a: _|_}", "x", "x"),
+        ("x: a\na: b\nb: [_|_]", "x", "b"),
+        ("x: [{a: 1 & 2}]", "x.0.a", "x.0.a"),
+        ("x: a\na: [1 & 2]", "a.0", "a.0"),
+    ] {
+        let mut ctx = Context::new();
+        let root = ctx.compile_str("error.cue", input)?;
+        let x = ctx.lookup(root, "x").expect("field x");
+        let err = ctx.value_err(x).expect("error");
+        assert_eq!(
+            ctx.task_error(&err).diagnostics[0].path,
+            err_path,
+            "{input}"
+        );
+        for err in [
+            ctx.value_list(x).expect_err("invalid list"),
+            ctx.value_bool(x).expect_err("invalid bool"),
+        ] {
+            assert_eq!(
+                ctx.task_error(&err).diagnostics[0].path,
+                accessor_path,
+                "{input}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn list_access_resolves_a_direct_alias_before_selecting_defaults() -> Result<(), Error> {
+    for input in ["[true]", "[true,...bool]", "*[true] | [false]"] {
+        let mut ctx = Context::new();
+        let root = ctx.compile_str("alias.cue", &format!("x: a\na: {input}"))?;
+        let x = ctx.lookup(root, "x").expect("field x");
+        let item = ctx.value_list(x).expect("list")[0];
+        assert_eq!(ctx.path_string(item), "a[0]", "{input}");
+        assert!(ctx.value_bool(item).expect("true"));
+        let err = ctx.value_bool(x).expect_err("list");
+        assert_eq!(ctx.task_error(&err).diagnostics[0].path, "a", "{input}");
+    }
+    Ok(())
+}

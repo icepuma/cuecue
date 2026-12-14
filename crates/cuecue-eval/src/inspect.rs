@@ -169,7 +169,8 @@ pub struct Reference {
 }
 
 impl Runtime {
-    pub(crate) fn resolved(&mut self, v: VertexId) -> VertexId {
+    /// Expand the value and follow its sharing chain, as in Go's `DerefValue`.
+    pub fn resolved(&mut self, v: VertexId) -> VertexId {
         self.eng.expand(v);
         self.eng.store.deref(v)
     }
