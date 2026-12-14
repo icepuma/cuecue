@@ -6,7 +6,12 @@ impl<'a> Body<'a> {
         if matches!(x.unparen(),Expr::Ident(n) if n.name=="_") {
             return None;
         }
-        let dest = if self.local(x).is_some() {
+        // Only a local variable can be bound for writing without a read.
+        // Type names and constants still need ordinary expression checks.
+        let dest = if self
+            .local(x)
+            .is_some_and(|l| l.type_spec.is_none() && l.constant.is_none())
+        {
             self.bind(c, x.unparen(), false);
             Self::value(c, x)
         } else {
@@ -126,7 +131,7 @@ impl<'a> Body<'a> {
             let mut names = BTreeSet::new();
             for (i, x) in lhs.iter().enumerate() {
                 let Expr::Ident(id) = x else {
-                    self.operand(c, x, "use");
+                    self.use_lhs(c, std::slice::from_ref(x));
                     c.error(
                         x.pos(),
                         format!("non-name {} on left side of :=", c.file.operand_text(x)),
