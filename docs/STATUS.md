@@ -57,7 +57,7 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 | Registry and every `cue mod` command | complete | module zips byte-identical |
 | `tools/trim` | 92 / 92 | All upstream v3 archives match. A second trim leaves each valid result unchanged. |
 | `get go` on the Go standard library | 379/379 | Go 1.27.4, darwin/arm64, CGO disabled. Compare status, stdout and stderr. |
-| Open entries in `docs/SHORTCUTS.md` | 2 | plus the Go-limit table |
+| Open differences | See [SHORTCUTS.md](SHORTCUTS.md) | Includes timeouts, unstable output and inputs that crash Go. |
 
 ## Checklist
 
@@ -597,6 +597,14 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       channel sends, generic functions and variadic parameters. Resolve
       local names before imports. Check index errors in source order.
       Preserve literal spelling only for explicit constant initializers.
+- [x] Check generic functions in constants, failed type declarations and
+      string lengths for unknown constants. All 330 new comparisons passed.
+- [x] Check data forms, file qualifiers, transitive build tags, binary input
+      and output, and Unicode byte order marks. Check the positions in
+      Protobuf parser diagnostics.
+- [x] Validate module data with the CUE v0.18.0 schema. Check the module
+      path, language version, dependency versions and default major versions.
+      Keep schema positions in error messages.
 - [ ] Complete Go type checking and constant evaluation in `get go`, including
       builtin calls and diagnostics for invalid expressions.
 - [x] Compare 57 import commands with Go CUE. Check mode selection,

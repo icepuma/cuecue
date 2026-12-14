@@ -50,7 +50,16 @@ for fields declared directly as channels.
 Performance-only notes (`ponytail:` on O(n·m) diff, ancestor walks, per-call
 allocations) are not correctness shortcuts and stay until a benchmark says otherwise.
 
+Go CUE v0.18.0 also panics on a module named `@v0`. Rust reports an
+invalid path. For `a: [1, 2, a[2] + 1]`, `cue eval -e a` can panic if the
+index exceeds the identifier table. Rust keeps the reference in that case.
+
 ## Open differences from Go CUE v0.18.0
+
+- A trailing `@` in the main module path can pass module validation.
+  With `module: "foo.com/a@"`, Go reports an internal error for
+  `cue export .` and panics on `cue export ./sub`. Rust can load the package.
+  Check local package resolution separately from module file parsing.
 
 - The [standalone export checks](STATUS.md#standalone-export-checks) count
   every timeout as a failure. Go exceeds 10 seconds on all three issue 4603
