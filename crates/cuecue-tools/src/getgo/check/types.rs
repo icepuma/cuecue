@@ -36,7 +36,7 @@ pub(super) fn check(
     pkg: &Package,
     errors: &mut Vec<String>,
     names: &super::Names<'_>,
-) -> Checks {
+) {
     let mut checks = Checks::default();
     let mut delayed = Vec::new();
     // go/types checks type declarations first. A bound can require a
@@ -73,24 +73,7 @@ pub(super) fn check(
                     continue;
                 }
                 match decl {
-                    Decl::Gen { tok, specs, .. } => {
-                        let mut last = (None, &[][..]);
-                        for (i, spec) in specs.iter().enumerate() {
-                            c.iota = (*tok == Token::Const).then_some(i);
-                            if let Spec::Value {
-                                names, typ, values, ..
-                            } = spec
-                            {
-                                if *tok != Token::Const || typ.is_some() || !values.is_empty() {
-                                    last = (typ.as_ref(), values.as_slice());
-                                }
-                                c.declaration(names, last.0, last.1, *tok);
-                            } else {
-                                c.spec(spec);
-                            }
-                        }
-                        c.iota = None;
-                    }
+                    Decl::Gen { tok, specs, .. } => c.package_specs(*tok, specs),
                     Decl::Func {
                         recv,
                         name,
@@ -122,39 +105,58 @@ pub(super) fn check(
             super::cycles::check_bounds(pkg, &mut checks, errors);
         } else {
             super::initializers::mark_cycles(pkg, &mut checks);
-            // Keep deferred checks in registration order after declarations.
-            delayed.sort_by_key(constraints::Pending::deferred);
         }
-        // Inherited constants reuse the same expression nodes. A failed
-        // conversion at one iota must not invalidate a later declaration.
-        let mut previous = None;
-        let mut inherited_invalid = super::BTreeSet::new();
-        for task in delayed.extract_if(.., |t| !types || !t.deferred()) {
-            let invalid = if task.inherited.is_some() {
-                if previous != task.inherited {
-                    inherited_invalid.clone_from(&cycles);
-                }
-                &mut inherited_invalid
-            } else {
-                &mut checks.invalid
-            };
-            previous = task.inherited;
-            let diagnostics = match task.argument {
-                Some(arg) => checks
-                    .argument_errors
-                    .entry((std::ptr::from_ref(arg), task.inherited))
-                    .or_default(),
-                None => &mut *errors,
-            };
-            task.run(e, pkg, invalid, &mut checks.unused_args, diagnostics, None);
-        }
+        run_checks(
+            e,
+            pkg,
+            &mut checks,
+            &cycles,
+            delayed.extract_if(.., |t| !t.deferred() || !types && t.argument.is_some()),
+            errors,
+        );
         if types {
-            // Complete array lengths before testing whether storage is finite.
-            cycles = super::cycles::check(pkg, &checks, errors);
+            let mut storage;
+            (cycles, storage) = super::cycles::check_declarations(pkg, &checks, errors);
+            delayed.retain_mut(|task| task.prepare_storage(&mut storage));
             checks.invalid.extend(&cycles);
         }
     }
-    checks
+    let init_cycles = super::initializers::check(e, pkg, &checks, names, errors);
+    run_checks(e, pkg, &mut checks, &cycles, delayed, errors);
+    errors.extend(init_cycles);
+}
+
+fn run_checks<'a>(
+    e: &Extractor<'_>,
+    pkg: &Package,
+    checks: &mut Checks,
+    cycles: &super::BTreeSet<*const Expr>,
+    tasks: impl IntoIterator<Item = constraints::Pending<'a>>,
+    errors: &mut Vec<String>,
+) {
+    // Inherited constants reuse the same expression nodes. A failed
+    // conversion at one iota must not invalidate a later declaration.
+    let mut previous = None;
+    let mut inherited_invalid = super::BTreeSet::new();
+    for task in tasks {
+        let invalid = if task.inherited.is_some() {
+            if previous != task.inherited {
+                inherited_invalid.clone_from(cycles);
+            }
+            &mut inherited_invalid
+        } else {
+            &mut checks.invalid
+        };
+        previous = task.inherited;
+        let diagnostics = match task.argument {
+            Some(arg) => checks
+                .argument_errors
+                .entry((std::ptr::from_ref(arg), task.inherited))
+                .or_default(),
+            None => &mut *errors,
+        };
+        task.run(e, pkg, invalid, &mut checks.unused_args, diagnostics, None);
+    }
 }
 
 // A tuple result or range variable can refer to an imported package or
@@ -312,6 +314,37 @@ impl<'a> Checker<'a, '_> {
             return false;
         }
         true
+    }
+
+    fn package_specs(&mut self, tok: Token, specs: &'a [Spec]) {
+        let mut last = (None, &[][..]);
+        for (i, spec) in specs.iter().enumerate() {
+            self.iota = (tok == Token::Const).then_some(i);
+            if let Spec::Value {
+                names, typ, values, ..
+            } = spec
+            {
+                if tok != Token::Const || typ.is_some() || !values.is_empty() {
+                    last = (typ.as_ref(), values.as_slice());
+                }
+                self.declaration(names, last.0, last.1, tok);
+            } else {
+                // validType is registered before the checks of the RHS.
+                if let Spec::Type {
+                    typ,
+                    assign: token::NO_POS,
+                    ..
+                } = spec
+                {
+                    self.defer(constraints::Check::Storage(
+                        std::ptr::from_ref(typ),
+                        Vec::new(),
+                    ));
+                }
+                self.spec(spec);
+            }
+        }
+        self.iota = None;
     }
 
     fn spec(&mut self, spec: &'a Spec) {

@@ -110,7 +110,7 @@ pub(super) fn check(
     checks: &super::types::Checks,
     names: &super::Names<'_>,
     errors: &mut Vec<String>,
-) {
+) -> Vec<String> {
     let (mut nodes, ids) = declarations(pkg);
     let mut users = vec![Vec::new(); nodes.len()];
     for i in 0..nodes.len() {
@@ -150,6 +150,8 @@ pub(super) fn check(
             users[j].push(i);
         }
     }
+    // Report initialization cycles after deferred type checks.
+    let mut cycles = Vec::new();
     // go/types.initOrder prioritizes constants, then the fewest unresolved
     // dependencies, then source order. Keep the original edges for traces.
     let mut queue: BTreeSet<_> = nodes
@@ -160,7 +162,7 @@ pub(super) fn check(
     let mut pending: Vec<_> = nodes.iter().map(|n| n.deps.len()).collect();
     while let Some((_, count, i)) = queue.pop_first() {
         if count > 0 {
-            report_cycle(&nodes, i, errors);
+            report_cycle(&nodes, i, &mut cycles);
         }
         for &j in &users[i] {
             let var = !nodes[j].constant;
@@ -170,6 +172,7 @@ pub(super) fn check(
             }
         }
     }
+    cycles
 }
 
 // Type positions are checked separately in types.rs. The outer array

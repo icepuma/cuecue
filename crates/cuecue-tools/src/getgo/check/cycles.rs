@@ -30,6 +30,10 @@ struct Frame<'a> {
     site: Option<&'a Expr>,
 }
 
+// The checker discovers an invalid type while following a declaration's
+// dependencies. Report it when go/types would validate that root.
+pub(super) type StorageErrors = BTreeMap<*const Expr, (*const Expr, Vec<String>)>;
+
 struct Checker<'a> {
     pkg: Option<&'a Package>,
     checks: &'a Checks,
@@ -39,6 +43,7 @@ struct Checker<'a> {
     path: Vec<Frame<'a>>,
     done: BTreeSet<usize>,
     invalid: BTreeSet<usize>,
+    storage: StorageErrors,
 }
 
 fn package<'a>(pkg: &'a Package, checks: &'a Checks) -> Checker<'a> {
@@ -73,18 +78,16 @@ pub(super) fn check_bounds(pkg: &Package, checks: &mut Checks, errors: &mut Vec<
     checks.invalid.extend(invalid);
 }
 
-pub(super) fn check(
+pub(super) fn check_declarations(
     pkg: &Package,
     checks: &Checks,
     errors: &mut Vec<String>,
-) -> BTreeSet<*const Expr> {
+) -> (BTreeSet<*const Expr>, StorageErrors) {
     let mut checker = package(pkg, checks);
-    checker.run(errors);
-    checker
-        .invalid
-        .iter()
-        .map(|&id| std::ptr::from_ref(checker.defs[id].rhs))
-        .collect()
+    checker.run([Pass::Direct, Pass::Aliases], errors);
+    let invalid = checker.invalid_types();
+    checker.run([Pass::Inline], errors);
+    (invalid, checker.storage)
 }
 
 pub(super) fn check_local(
@@ -107,7 +110,7 @@ pub(super) fn check_local(
     let Some(root) = checker.add(file, spec, Some(earlier)) else {
         return false;
     };
-    checker.run(errors);
+    checker.run([Pass::Direct, Pass::Aliases, Pass::Inline], errors);
     let invalid = checker.invalid.contains(&root);
     if invalid {
         current.typ = None;
@@ -116,6 +119,13 @@ pub(super) fn check_local(
 }
 
 impl<'a> Checker<'a> {
+    fn invalid_types(&self) -> BTreeSet<*const Expr> {
+        self.invalid
+            .iter()
+            .map(|&id| std::ptr::from_ref(self.defs[id].rhs))
+            .collect()
+    }
+
     fn new(pkg: Option<&'a Package>, checks: &'a Checks) -> Self {
         Self {
             pkg,
@@ -126,6 +136,7 @@ impl<'a> Checker<'a> {
             path: Vec::new(),
             done: BTreeSet::new(),
             invalid: BTreeSet::new(),
+            storage: StorageErrors::new(),
         }
     }
 
@@ -250,10 +261,10 @@ impl<'a> Checker<'a> {
         })
     }
 
-    fn run(&mut self, errors: &mut Vec<String>) {
+    fn run(&mut self, passes: impl IntoIterator<Item = Pass>, errors: &mut Vec<String>) {
         // Definitions reached during a local check are not fresh roots.
         let roots = self.defs.len();
-        for pass in [Pass::Direct, Pass::Aliases, Pass::Inline] {
+        for pass in passes {
             self.pass = pass;
             self.done.clear();
             for id in 0..roots {
@@ -413,6 +424,17 @@ impl<'a> Checker<'a> {
         if self.pkg.is_some() && first.id != self.path[0].id {
             return;
         }
+        let errors = if self.pkg.is_none() && self.pass == Pass::Inline {
+            let root = self.defs[self.path[0].id].rhs;
+            let invalid = self.defs[first.id].rhs;
+            &mut self
+                .storage
+                .entry(std::ptr::from_ref(root))
+                .or_insert_with(|| (std::ptr::from_ref(invalid), Vec::new()))
+                .1
+        } else {
+            errors
+        };
         let entries: Vec<_> = cycle
             .iter()
             .map(|frame| {

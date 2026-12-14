@@ -55,18 +55,18 @@ impl Context<'_> {
             return false;
         }
         let mut errors = Vec::new();
-        let error = if matches!(op, Token::Shl | Token::Shr) {
-            site.shift_error(&a, &b, &mut errors)
+        let result = if matches!(op, Token::Shl | Token::Shr) {
+            site.shift(&a, &b, &mut errors)
+        } else if let Some(error) = site.match_operands(&mut a, &mut b, &mut errors) {
+            Err(Some(error))
         } else {
-            site.match_operands(&mut a, &mut b, &mut errors)
-                .or_else(|| site.binary_error(&a, op, token, &b, &mut errors))
+            site.binary_operation(&a, op, token, &b, &mut errors)
         };
         self.report(errors);
-        if let Some((pos, msg)) = error {
-            self.error(pos, msg);
-            return false;
+        if let Err(Some((pos, msg))) = &result {
+            self.error(*pos, msg);
         }
-        true
+        result.is_ok()
     }
 }
 
@@ -128,14 +128,14 @@ impl Ty<'_> {
         None
     }
 
-    fn binary_error(
+    fn binary_operation(
         &self,
         a: &Actual<'_>,
         op: Token,
         token: Token,
         b: &Actual<'_>,
         errors: &mut Vec<Diagnostic>,
-    ) -> Option<Diagnostic> {
+    ) -> Result<(), Option<Diagnostic>> {
         let compare = matches!(
             op,
             Token::Eql | Token::Neq | Token::Lss | Token::Leq | Token::Gtr | Token::Geq
@@ -149,11 +149,11 @@ impl Ty<'_> {
                 token.as_str(),
                 self.file.operand_text(b.x)
             );
-            (arg.x.pos(), format!("invalid operation: {text} ({cause})"))
+            Some((arg.x.pos(), format!("invalid operation: {text} ({cause})")))
         };
         if !(same || compare && (a.assignable_for_comparison(b) || b.assignable_for_comparison(a)))
         {
-            return Some(error(
+            return Err(error(
                 if compare { b } else { a },
                 format!("mismatched types {} and {}", a.type_name(), b.type_name()),
             ));
@@ -161,7 +161,7 @@ impl Ty<'_> {
         if compare {
             if matches!(op, Token::Eql | Token::Neq) {
                 if a.untyped == Some("nil") && b.untyped == Some("nil") {
-                    return Some(error(
+                    return Err(error(
                         b,
                         format!("operator {op_text} not defined on untyped nil"),
                     ));
@@ -169,31 +169,14 @@ impl Ty<'_> {
                 if a.untyped != Some("nil") && b.untyped != Some("nil") {
                     for arg in [a, b] {
                         if let Some(reason) = arg.ty.incomparable_cause() {
-                            return Some(error(arg, reason));
+                            return Err(error(arg, reason));
                         }
                     }
                 }
             } else {
                 for arg in [a, b] {
-                    if !arg.ty.all_basic(|k| numeric(k) || k == "string") {
-                        if arg.ty.bound().is_some() {
-                            return Some(error(
-                                arg,
-                                format!(
-                                    "type parameter {} cannot use operator {op_text}",
-                                    arg.type_name()
-                                ),
-                            ));
-                        }
-                        let what = arg
-                            .ty
-                            .underlying()
-                            .composite_kind()
-                            .map_or_else(|| arg.type_name(), str::to_owned);
-                        return Some(error(
-                            arg,
-                            format!("operator {op_text} not defined on {what}"),
-                        ));
+                    if let Some(reason) = arg.ordering_error(op_text) {
+                        return Err(error(arg, reason));
                     }
                 }
             }
@@ -208,7 +191,7 @@ impl Ty<'_> {
                     errors.extend(self.finalize_promoted_type(v.x, &v.ty, v.untyped));
                 }
             }
-            return None;
+            return Ok(());
         }
         let valid = a.ty.all_basic(|kind| match op {
             Token::Add => number(kind) || kind == "string",
@@ -217,67 +200,83 @@ impl Ty<'_> {
             _ => integer(kind),
         });
         if !valid {
-            return Some((
+            // A mismatched pair can still name both declared types. An
+            // operand description also needs the underlying type.
+            if a.ty.invalid_underlying() {
+                return Err(None);
+            }
+            return Err(Some((
                 a.x.pos(),
                 format!(
                     "invalid operation: operator {op_text} not defined on {}",
                     a.operand(self)
                 ),
-            ));
+            )));
         }
         if matches!(op, Token::Quo | Token::Rem)
             && a.ty.all_integer()
             && self.e.zero_constant(self, b.x)
         {
-            return Some((b.x.pos(), "invalid operation: division by zero".into()));
+            return Err(Some((
+                b.x.pos(),
+                "invalid operation: division by zero".into(),
+            )));
         }
-        None
+        Ok(())
     }
 
-    fn shift_error(
+    fn shift(
         &self,
         a: &Actual<'_>,
         b: &Actual<'_>,
         errors: &mut Vec<Diagnostic>,
-    ) -> Option<Diagnostic> {
+    ) -> Result<(), Option<Diagnostic>> {
+        if a.ty.invalid_underlying() {
+            return Err(None);
+        }
         if !(a.ty.all_integer() || a.untyped.is_some() && self.e.integer_constant(self, a.x)) {
-            return Some((
+            return Err(Some((
                 a.x.pos(),
                 format!(
                     "invalid operation: shifted operand {} must be integer",
                     a.operand(self)
                 ),
-            ));
+            )));
+        }
+        if b.ty.invalid_underlying() {
+            return Err(None);
         }
         // A constant count only has to fit uint for a non-constant shift.
         // Constant evaluation also enforces Go's precision limit.
         let negative = self.e.negative_shift_count(self, b.x);
         if negative == Some(true) {
-            return Some((
+            return Err(Some((
                 b.x.pos(),
                 format!(
                     "invalid operation: negative shift count {}",
                     b.operand(self)
                 ),
-            ));
+            )));
         }
         if b.untyped.is_some() {
             if negative.is_none() && !b.ty.all_integer() {
                 let uint = self.at(values::basic("uint").expect("predeclared uint"));
                 errors.extend(self.update_expr_type(b.x, &uint));
             }
-            return b.implicit_error(self, "uint");
+            return b
+                .implicit_error(self, "uint")
+                .map_or(Ok(()), |err| Err(Some(err)));
         }
         if negative.is_none() && !b.ty.all_integer() {
-            return Some((
+            return Err(Some((
                 b.x.pos(),
                 format!(
                     "invalid operation: shift count {} must be integer",
                     b.operand(self)
                 ),
-            ));
+            )));
         }
-        None
+        Ok(())
     }
 
     // go/types.updateExprType finalizes the operands of untyped runtime
@@ -415,5 +414,23 @@ impl Actual<'_> {
             return other.ty.underlying_types().all(|u| assign::nilable(&u));
         }
         other.untyped != Some("nil") && assign::failure(&self.ty, &other.ty).is_none()
+    }
+
+    fn ordering_error(&self, op: &str) -> Option<String> {
+        if self.ty.all_basic(|k| numeric(k) || k == "string") {
+            return None;
+        }
+        if self.ty.bound().is_some() {
+            return Some(format!(
+                "type parameter {} cannot use operator {op}",
+                self.type_name()
+            ));
+        }
+        let what = self
+            .ty
+            .underlying()
+            .composite_kind()
+            .map_or_else(|| self.type_name(), str::to_owned);
+        Some(format!("operator {op} not defined on {what}"))
     }
 }

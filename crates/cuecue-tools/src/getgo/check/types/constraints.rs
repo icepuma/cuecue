@@ -702,6 +702,20 @@ impl<'a> Ty<'a> {
     }
 
     fn invalid(&self, underlying: bool) -> bool {
+        if self.invalid_declaration(underlying) {
+            return true;
+        }
+        // An alias inherits the validity of the type it denotes. For an
+        // operand description, also follow definitions to the underlying
+        // type. Expansion stops at the first invalid declaration.
+        if self.invalid.is_some_and(|invalid| !invalid.is_empty()) {
+            let resolved = self.expand(!underlying);
+            return !std::ptr::eq(self.x, resolved.x) && resolved.invalid_declaration(underlying);
+        }
+        false
+    }
+
+    fn invalid_declaration(&self, underlying: bool) -> bool {
         let (base, args) = application(self.x.unparen());
         // A qualified type requires a package name. A local binding in
         // its place was diagnosed when resolving the declaration.
@@ -735,14 +749,29 @@ impl<'a> Ty<'a> {
         else {
             return false;
         };
-        // A defined type retains its identity when its underlying type
-        // is invalid. An alias instead denotes the invalid type itself.
-        (underlying || args.is_empty())
+        if (underlying || args.is_empty())
             && type_params.as_ref().map_or(0, FieldList::num_fields) != args.len()
-            || (underlying || *assign != token::NO_POS)
+        {
+            return true;
+        }
+        if !self
+            .invalid
+            .is_some_and(|invalid| invalid.contains(&std::ptr::from_ref(typ)))
+        {
+            return false;
+        }
+        // A defined type retains its identity when its underlying type
+        // is invalid. A direct declaration cycle instead invalidates the
+        // name at which resolution re-entered the cycle (go/types.objDecl).
+        underlying
+            || *assign != token::NO_POS
+            || matches!(typ, Expr::Ident(_))
                 && self
-                    .invalid
-                    .is_some_and(|invalid| invalid.contains(&std::ptr::from_ref(typ)))
+                    .at(typ)
+                    .underlying()
+                    .named()
+                    .and_then(|(pkg, name)| pkg.type_spec(name))
+                    .is_some_and(|(_, root)| std::ptr::eq(root, spec))
     }
 
     fn imported_constraint(&self) -> bool {
@@ -1090,6 +1119,7 @@ pub(super) enum Check<'a> {
     Union(Vec<(token::Pos, &'a Expr, bool)>),
     Embedding(&'a Expr),
     ImportedConstraint(&'a Expr),
+    Storage(*const Expr, Vec<String>),
     Error(String),
     InvalidOperand(&'a Expr, Vec<String>),
 }
@@ -1166,6 +1196,22 @@ struct Context<'a> {
     errors: &'a mut Vec<String>,
 }
 impl<'a> Pending<'a> {
+    // A recursive array or struct still has a usable type until its
+    // deferred validType check. Drop the task for every valid declaration.
+    pub(super) fn prepare_storage(
+        &mut self,
+        storage: &mut super::super::cycles::StorageErrors,
+    ) -> bool {
+        let Check::Storage(root, _) = self.check else {
+            return true;
+        };
+        let Some((invalid, errors)) = storage.remove(&root) else {
+            return false;
+        };
+        self.check = Check::Storage(invalid, errors);
+        true
+    }
+
     pub(super) fn deferred(&self) -> bool {
         matches!(
             self.check,
@@ -1177,6 +1223,7 @@ impl<'a> Pending<'a> {
                 | Check::Union(_)
                 | Check::Embedding(_)
                 | Check::ImportedConstraint(_)
+                | Check::Storage(..)
         )
     }
 
@@ -1376,6 +1423,10 @@ impl<'a> Pending<'a> {
                     );
                 }
             }
+            Check::Storage(invalid_type, messages) => {
+                invalid.insert(invalid_type);
+                errors.extend(messages);
+            }
             Check::Error(msg) => c.errors.push(msg),
             Check::InvalidOperand(operand, messages) => {
                 // A failed operand has no type for the enclosing call or initializer.
@@ -1497,6 +1548,17 @@ impl Ty<'_> {
     }
 
     fn mismatch(&self, bound: &Self, verb: &str) -> Option<String> {
+        // go/types.implements accepts invalid underlying types to avoid
+        // cascading method-set diagnostics.
+        if self.invalid_underlying() || bound.invalid_underlying() {
+            return None;
+        }
+        let base = self.underlying();
+        if let Expr::Star { x, .. } = base.x
+            && base.at(x).invalid_underlying()
+        {
+            return None;
+        }
         let required = bound.set();
         if required.terms.is_none() && required.methods.is_empty() && !required.comparable {
             return None;
@@ -1504,7 +1566,7 @@ impl Ty<'_> {
         let actual = self
             .bound()
             .map(|b| b.set())
-            .or_else(|| self.underlying().interface().then(|| self.set()));
+            .or_else(|| base.interface().then(|| self.set()));
         if actual
             .as_ref()
             .is_some_and(|s| s.terms.as_ref().is_some_and(Vec::is_empty))
