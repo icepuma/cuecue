@@ -513,6 +513,30 @@ impl Context {
         self.rt.leaf_syntax_for(v.0, postfix_aliases)
     }
 
+    /// Go's `a.Subsume(b)`, with diagnostics on failure.
+    pub fn subsume(&mut self, a: Value, b: Value) -> Result<(), crate::SubsumeError> {
+        self.subsume_with(a, b, crate::SubsumeOptions::default())
+    }
+
+    /// Compare with raw, schema and final options. Errors retain their
+    /// original order for [`crate::SubsumeError::summary`]. Use [`Error::sanitize`] for display order.
+    pub fn subsume_with(
+        &mut self,
+        a: Value,
+        b: Value,
+        options: crate::SubsumeOptions,
+    ) -> Result<(), crate::SubsumeError> {
+        let (errors, inexact) = self.rt.subsume(a.0, b.0, options);
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(crate::SubsumeError {
+                error: self.error(errors),
+                inexact,
+            })
+        }
+    }
+
     /// Whether every instance of `b` is an instance of `a` (Go's `a.Subsume(b)`).
     pub fn subsumes(&mut self, a: Value, b: Value) -> bool {
         self.rt.subsumes(a.0, b.0)

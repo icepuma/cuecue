@@ -61,7 +61,7 @@ pub use cuecue_pkg::builtin_source;
 pub use debug::DebugFlags;
 #[cfg(feature = "serde")]
 pub use encode::EncodeOptions;
-pub use error::{Diagnostic, Error};
+pub use error::{Diagnostic, Error, SubsumeError};
 pub use inspect::{ConjunctInfo, Disjunction, Field, FieldEntry, FieldOption, PatternField, Src};
 pub use interpret::{Converted, Interpreter, Schema, detect};
 pub use path::{Path, parse_path};

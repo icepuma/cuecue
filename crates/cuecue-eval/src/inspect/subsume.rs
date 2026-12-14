@@ -7,6 +7,7 @@ use crate::inspect::{Constraint, Literal};
 use crate::kind::Kind;
 use crate::runtime::Runtime;
 use crate::store::VertexId;
+use crate::{Bottom, ExportError, Label};
 
 /// Options for Go CUE's `Value.Subsume`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -32,6 +33,23 @@ struct Sub {
     left_default: bool,
     inexact: bool,
     active: HashSet<(VertexId, VertexId)>,
+    failures: Option<Vec<Failure>>,
+}
+
+enum Failure {
+    List(VertexId),
+    Absent(Label),
+    Field(Label, VertexId),
+    Extra(Label),
+}
+
+impl Sub {
+    fn fail(&mut self, reason: Failure) -> bool {
+        if let Some(errors) = &mut self.failures {
+            errors.push(reason);
+        }
+        false
+    }
 }
 
 fn same(a: &Literal, b: &Literal) -> bool {
@@ -83,7 +101,7 @@ impl Runtime {
 
     /// Check subsumption with the specified Go CUE options.
     pub fn subsumes_with(&mut self, a: VertexId, b: VertexId, options: SubsumeOptions) -> bool {
-        self.subsumes_at(
+        self.compare_values(
             a,
             b,
             &mut Sub {
@@ -91,6 +109,80 @@ impl Runtime {
                 ..Sub::default()
             },
         )
+    }
+
+    fn compare_values(&mut self, a: VertexId, b: VertexId, s: &mut Sub) -> bool {
+        // Go compares completed vertices. A conflict on a regular child
+        // makes the containing value bottom, even if the child is absent
+        // from the other operand.
+        self.eng.finalize(b);
+        if let Some((_, err)) = self.eng.fault(b) {
+            return !err.is_incomplete();
+        }
+        self.eng.finalize(a);
+        self.eng.fault(a).is_none() && self.subsumes_at(a, b, s)
+    }
+
+    /// Compare with diagnostics, preserving the order in which Go appends
+    /// errors. A later successful disjunct discards earlier failures.
+    pub fn subsume(
+        &mut self,
+        a: VertexId,
+        b: VertexId,
+        options: SubsumeOptions,
+    ) -> (Vec<ExportError>, bool) {
+        let mut s = Sub {
+            options,
+            failures: Some(Vec::new()),
+            ..Sub::default()
+        };
+        if self.compare_values(a, b, &mut s) {
+            return (Vec::new(), false);
+        }
+        let mut errors = Vec::new();
+        let mut report = |err: Bottom| {
+            errors.push(ExportError {
+                path: vec![],
+                err: err.arc(),
+                made: true,
+            });
+        };
+        let mut missing = None;
+        for failure in s.failures.into_iter().flatten() {
+            let err = match failure {
+                Failure::Absent(f) => Bottom::eval(format!(
+                    "regular field is constraint in subsumed value: {}",
+                    self.label_selector(f)
+                )),
+                Failure::Extra(f) => Bottom::eval(format!(
+                    "field not allowed in closed struct: {}",
+                    self.label_selector(f)
+                )),
+                Failure::Field(f, y) => {
+                    let label = self.label_selector(f);
+                    let value = self.eng.fmt_value(&crate::value::Value::Vertex(y));
+                    let err = Bottom::eval(format!("field {label} not present in {value}"))
+                        .at_all(&self.eng.node_positions(y));
+                    missing = Some(label);
+                    err
+                }
+                Failure::List(y) => {
+                    let kind = self.incomplete_kind(y).name();
+                    let value = self.eng.fmt_value(&crate::value::Value::Vertex(y));
+                    Bottom::eval(format!("list does not subsume {value} (type {kind})"))
+                        .at_all(&self.eng.node_positions(y))
+                }
+            };
+            report(err);
+        }
+        // Go's getError evaluates a fresh vertex. evalStateCI returns this
+        // vertex as a value without finalizing its conjuncts.
+        let msg = missing.map_or_else(
+            || "value not an instance".to_owned(),
+            |field| format!("missing field {}", crate::label::quote(&field)),
+        );
+        report(Bottom::eval(msg));
+        (errors, s.inexact)
     }
 
     /// Ignore struct closedness as in Go's `cue.Schema()`.
@@ -159,8 +251,13 @@ impl Runtime {
             // Go checks struct and list markers before comparing scalar unions.
             let wa = self.resolved(a);
             let x = self.eng.store.v(wa);
-            if ys.len() > 1 && (x.is_struct || x.is_list) {
-                return false;
+            if ys.len() > 1 {
+                if x.is_list {
+                    return s.fail(Failure::List(b));
+                }
+                if x.is_struct {
+                    return false;
+                }
             }
             return ys.into_iter().all(|(y, _)| self.subsumes_at(a, y, s));
         }
@@ -175,6 +272,9 @@ impl Runtime {
         let (ka, kb) = (self.incomplete_kind(a), self.incomplete_kind(b));
         if kb == Kind::BOTTOM {
             return true;
+        }
+        if ka == Kind::LIST && kb != Kind::LIST {
+            return s.fail(Failure::List(b));
         }
         if (kb | ka) != ka {
             return false;
@@ -290,14 +390,13 @@ impl Runtime {
             let b = match fy.iter().find(|b| b.label == a.label) {
                 Some(b) => {
                     if rank(a) < rank(b) {
-                        return false;
+                        return s.fail(Failure::Field(a.label, y));
                     }
                     b.value
                 }
                 None => {
                     if !constraint {
-                        // A regular field of `x` that `y` does not have.
-                        return false;
+                        return s.fail(Failure::Absent(a.label));
                     }
                     if s.options.final_data || self.eng.store.v(y).evaluated_data() {
                         continue;
@@ -311,12 +410,12 @@ impl Runtime {
                         Some(b) => b,
                         None if closed && a.label.is_regular() => continue,
                         // No value: `y` allows any, which `x`'s field does not.
-                        None => return false,
+                        None => return s.fail(Failure::Field(a.label, y)),
                     }
                 }
             };
             if !self.subsumes_at(a.value, b, s) {
-                return false;
+                return s.fail(Failure::Field(a.label, y));
             }
         }
         for b in &fy {
@@ -331,7 +430,7 @@ impl Runtime {
                 if s.options.schema {
                     continue;
                 }
-                return false;
+                return s.fail(Failure::Extra(b.label));
             }
             if let Some(a) = self.constraint_field(wx, b.label)
                 && !self.subsumes_at(a, b.value, s)

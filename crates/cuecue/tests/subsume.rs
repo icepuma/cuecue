@@ -206,3 +206,148 @@ fn recursive_list_tails() {
         assert_eq!(ctx.subsumes_with(a, b, raw), expected, "{left} vs {right}");
     }
 }
+
+const DIAGNOSTICS: &[(&str, &str, &str, &str)] = &[
+    ("1", "2", "value not an instance", "value not an instance"),
+    (
+        "a:int",
+        "a:\"x\"",
+        "field a not present in {a:\"x\"} (and 1 more errors)",
+        "field a not present in {a:\"x\"}:\n    b.cue:1:1\nmissing field \"a\"",
+    ),
+    (
+        "a:{b:1}",
+        "a:{b:2}",
+        "field b not present in {b:2} (and 2 more errors)",
+        "field a not present in {a:{b:2}}:\n    b.cue:1:1\nfield b not present in {b:2}:\n    b.cue:1:3\nmissing field \"a\"",
+    ),
+    (
+        "a:{b:1}",
+        "a:{}",
+        "regular field is constraint in subsumed value: b (and 2 more errors)",
+        "field a not present in {a:{}}:\n    b.cue:1:1\nmissing field \"a\"\nregular field is constraint in subsumed value: b",
+    ),
+    (
+        "a:int",
+        "{}",
+        "regular field is constraint in subsumed value: a (and 1 more errors)",
+        "regular field is constraint in subsumed value: a\nvalue not an instance",
+    ),
+    (
+        "a!:int",
+        "a?:int",
+        "field a not present in {a?:int} (and 1 more errors)",
+        "field a not present in {a?:int}:\n    b.cue:1:1\nmissing field \"a\"",
+    ),
+    (
+        "[]",
+        "_",
+        "list does not subsume _ (type _) (and 1 more errors)",
+        "list does not subsume _ (type _):\n    b.cue:1:1\nvalue not an instance",
+    ),
+    (
+        "close({})",
+        "{b:1}",
+        "field not allowed in closed struct: b (and 1 more errors)",
+        "field not allowed in closed struct: b\nvalue not an instance",
+    ),
+    (
+        "a:string",
+        "{a:1,b:[2,3],c:{x:1}}",
+        "field a not present in {a:1,b:[2,3],c:{x:1}} (and 1 more errors)",
+        "field a not present in {a:1,b:[2,3],c:{x:1}}:\n    b.cue:1:1\nmissing field \"a\"",
+    ),
+    (
+        "\"x y\":1",
+        "\"x y\":2",
+        "field \"x y\" not present in {\"x y\":2} (and 1 more errors)",
+        "field \"x y\" not present in {\"x y\":2}:\n    b.cue:1:1\nmissing field \"\\\"x y\\\"\"",
+    ),
+    (
+        "[int]",
+        "{}",
+        "list does not subsume {} (type struct) (and 1 more errors)",
+        "list does not subsume {} (type struct):\n    b.cue:1:1\nvalue not an instance",
+    ),
+    (
+        "{a:[int]}",
+        "{a:1}",
+        "list does not subsume 1 (type int) (and 2 more errors)",
+        "field a not present in {a:1}:\n    b.cue:1:1\nlist does not subsume 1 (type int):\n    b.cue:1:4\nmissing field \"a\"",
+    ),
+    (
+        "{a:1}|{b:2}",
+        "{b:3}",
+        "regular field is constraint in subsumed value: a (and 2 more errors)",
+        "field b not present in {b:3}:\n    b.cue:1:1\nmissing field \"b\"\nregular field is constraint in subsumed value: a",
+    ),
+    (
+        "[string]:int",
+        "[=~\"x\"]:string",
+        "value not an instance: inexact subsumption",
+        "value not an instance: inexact subsumption",
+    ),
+    (
+        "a:int&string",
+        "a:4",
+        "value not an instance",
+        "value not an instance",
+    ),
+    (
+        "x:[string]:int",
+        "x:[=~\"x\"]:string",
+        "field x not present in {x:{}} (and 1 more errors): inexact subsumption",
+        "field x not present in {x:{}}:\n    b.cue:1:1\nmissing field \"x\"",
+    ),
+    (
+        "[int]",
+        "int|string",
+        "list does not subsume int | string (type (int|string)) (and 1 more errors)",
+        "list does not subsume int | string (type (int|string)):\n    b.cue:1:1\nvalue not an instance",
+    ),
+];
+
+#[test]
+fn diagnostic_order_and_source_positions() -> Result<(), cuecue::Error> {
+    for &(left, right, summary, details) in DIAGNOSTICS {
+        let mut ctx = Context::new();
+        let a = ctx.compile_str_with("a.cue", left, cuecue::CompileOptions::default())?;
+        let b = ctx.compile_str_with("b.cue", right, cuecue::CompileOptions::default())?;
+        let mut err = ctx.subsume(a, b).expect_err("not subsumed");
+        assert_eq!(err.summary(), summary, "{left} vs {right}");
+        assert_eq!(err.inexact, summary.ends_with(": inexact subsumption"));
+        err.error.sanitize(std::path::Path::new(""));
+        assert_eq!(err.to_string(), details, "{left} vs {right}");
+    }
+    Ok(())
+}
+
+#[test]
+fn child_conflicts_make_the_whole_operand_bottom() -> Result<(), cuecue::Error> {
+    for mask in 0..8 {
+        for (left, right, expected) in [
+            ("a:1", "b:1&2", true),
+            ("a:1&2", "a:1&2", true),
+            ("a:1&2", "{}", false),
+            ("a:1", "a:3,b:1&2", true),
+            ("[int]", "[1&2]", true),
+            ("a?:1&2", "a:2", false),
+            ("a:[1&2]", "a:[2]", false),
+        ] {
+            let mut ctx = Context::new();
+            let a = ctx.compile_str("a.cue", left)?;
+            let b = ctx.compile_str("b.cue", right)?;
+            assert_eq!(
+                ctx.subsumes_with(a, b, profile(mask)),
+                expected,
+                "{left} vs {right}"
+            );
+            assert_eq!(
+                ctx.subsume_with(a, b, profile(mask)).is_ok(),
+                expected,
+                "{left} vs {right}"
+            );
+        }
+    }
+    Ok(())
+}

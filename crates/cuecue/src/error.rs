@@ -91,6 +91,38 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
+/// Go's `Value.Subsume` error, including the `ErrInexact` marker.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SubsumeError {
+    pub error: Error,
+    /// The comparison may be a false negative, for example for different patterns.
+    pub inexact: bool,
+}
+
+impl SubsumeError {
+    /// The first diagnostic, count of other errors and any inexact marker.
+    pub fn summary(&self) -> String {
+        let mut summary = self.error.summary();
+        if self.inexact {
+            summary.push_str(": inexact subsumption");
+        }
+        summary
+    }
+}
+
+impl fmt::Display for SubsumeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // Go's errors.Details unwraps lists into individual diagnostics.
+        if self.inexact && self.error.diagnostics.len() == 1 {
+            f.write_str(&self.summary())
+        } else {
+            self.error.fmt(f)
+        }
+    }
+}
+
+impl std::error::Error for SubsumeError {}
+
 #[cfg(feature = "serde")]
 impl serde::ser::Error for Error {
     fn custom<T: fmt::Display>(msg: T) -> Self {

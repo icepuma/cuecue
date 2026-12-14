@@ -176,6 +176,10 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 - [x] Check `Value.Subsume` results for 96 operand pairs under all eight
       combinations of Raw, Schema and Final. Include the OpenLists experiment.
       Check five recursive lists with and without default selection.
+- [x] Expose `Context::subsume` and `subsume_with` with diagnostics and the
+      inexact marker. Check summaries and sorted details for 50 pairs in
+      all eight profiles. A child conflict makes its containing value bottom.
+- [ ] Compare function signatures, parameter variance and bodies in subsumption.
 - [x] Expose original syntax through `Context::source`. Preserve file
       identity, declarations, references, operands with shared offsets and
       the expression that supplies a merged scalar. Test imported fields,
