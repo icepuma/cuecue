@@ -475,6 +475,9 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 - [x] Check conversions across the type sets of Go parameters and resolve
       generic aliases in their declaration scope. Preserve literal types
       after invalid elements and keys. All 920 direct comparisons matched.
+- [x] Apply Go language version rules to generic declarations, type sets,
+      instantiation, and assignment. All 234 comparisons across nine Go
+      language versions matched, including diagnostic positions.
 - [ ] Complete Go type checking and constant evaluation in `get go`, including
       builtin calls and diagnostics for invalid expressions.
 - [x] Compare 57 import commands with Go CUE. Check mode selection,

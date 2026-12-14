@@ -195,6 +195,13 @@ fn parameter_declarations(owner: &File, list: &FieldList) -> String {
         .join(", ")
 }
 
+fn index_pos(expr: &Expr) -> Option<token::Pos> {
+    match expr {
+        Expr::Index { lbrack, .. } | Expr::IndexList { lbrack, .. } => Some(*lbrack),
+        _ => None,
+    }
+}
+
 fn numeric_builtin(name: &str) -> bool {
     matches!(name, "complex" | "real" | "imag" | "min" | "max")
 }
@@ -204,6 +211,19 @@ impl<'a> Checker<'a, '_> {
         let pos = self.inherited.unwrap_or(pos);
         self.errors
             .push(format!("{}: {msg}", self.file.positions.position(pos)));
+    }
+
+    fn require_version(
+        &mut self,
+        pos: token::Pos,
+        minor: u32,
+        feature: impl std::fmt::Display,
+    ) -> bool {
+        if let Some(msg) = self.file.version_error(self.pkg, minor, feature) {
+            self.error(pos, msg);
+            return false;
+        }
+        true
     }
 
     fn spec(&mut self, spec: &'a Spec) {
@@ -221,6 +241,18 @@ impl<'a> Checker<'a, '_> {
             return;
         }
         self.bounds = Rc::default();
+        // A generic alias has one version requirement, even before Go 1.9.
+        if let Some(first) = type_params.as_ref().and_then(|p| p.list.first()) {
+            if alias {
+                self.require_version(first.pos(), 23, "generic type alias");
+            } else {
+                self.require_version(first.pos(), 18, "type parameter");
+            }
+        } else if (*assign == token::NO_POS || self.require_version(*assign, 9, "type alias"))
+            && self.file.go_minor(self.pkg).is_some_and(|v| v < 18)
+        {
+            self.defer(constraints::Check::ImportedConstraint(typ));
+        }
         self.parameters(type_params.as_ref());
         let before = self.errors.len();
         if self.parameter(typ) {
@@ -418,6 +450,9 @@ impl<'a> Checker<'a, '_> {
             );
             self.error(n.pos(), msg);
         }
+        if want > 0 {
+            self.require_version(base.pos(), 18, "type instantiation");
+        }
     }
 
     fn typ(&mut self, t: &'a Expr) {
@@ -426,6 +461,9 @@ impl<'a> Checker<'a, '_> {
             | Expr::Selector { .. }
             | Expr::Index { .. }
             | Expr::IndexList { .. } => {
+                if let Some(pos) = index_pos(t) {
+                    self.require_version(pos, 18, "type instantiation");
+                }
                 let before = self.errors.len();
                 self.named(t);
                 if matches!(t, Expr::Index { .. } | Expr::IndexList { .. }) {
@@ -595,6 +633,12 @@ impl<'a> Checker<'a, '_> {
             && !self.file.imports.contains_key(&n.name)
             && (n.name == "comparable" || self.e.target.basic(&n.name).is_some())
         {
+            if matches!(n.name.as_str(), "any" | "comparable")
+                && !self.require_version(n.pos(), 18, format_args!("predeclared {}", n.name))
+            {
+                self.checks.invalid.insert(std::ptr::from_ref(t));
+                return;
+            }
             self.arity(t, None);
             return;
         }
@@ -716,6 +760,10 @@ impl<'a> Checker<'a, '_> {
         else {
             return false;
         };
+        let pos = index_pos(expr).expect("type arguments have a bracket");
+        if !called {
+            self.require_version(pos, 18, "function instantiation");
+        }
         let before = self.errors.len();
         for arg in args {
             self.var_type(arg);
@@ -731,6 +779,16 @@ impl<'a> Checker<'a, '_> {
                 format!("got {got} type arguments but want {want}"),
             );
         } else if before == self.errors.len() && got == want {
+            // A version error does not invalidate the signature. The
+            // call must still check its arguments against the instance.
+            if called
+                && let Some(message) =
+                    self.file
+                        .version_error(self.pkg, 18, "function instantiation")
+            {
+                let at = self.file.positions.position(self.inherited.unwrap_or(pos));
+                self.defer(constraints::Check::Error(format!("{at}: {message}")));
+            }
             self.defer(constraints::Check::Arguments(pkg, owner, params, args));
         }
         self.checks

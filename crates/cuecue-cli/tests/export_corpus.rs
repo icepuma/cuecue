@@ -1414,21 +1414,65 @@ func G[X any](x X)X{return x};func F[A,B any](f func(A)B,g func(B)A,x A,y B)B{re
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(errors.iter().any(|e| e == &stderr), "{bin}: {stderr}");
     }
-    for (minor, cases) in [(27, PROMOTED_GO127), (26, NEW_GO126), (20, GO120)] {
+    check_go_versions(&dir, check)?;
+    fs::remove_dir_all(dir)
+}
+
+fn check_go_versions(
+    dir: &std::path::Path,
+    check: impl Fn(&str, bool) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    let set_version = |minor| {
         fs::write(
             dir.join("go.mod"),
             format!("module mod.test/app\n\ngo 1.{minor}\n"),
-        )?;
+        )
+    };
+    for (minor, cases) in [(27, PROMOTED_GO127), (26, NEW_GO126), (20, GO120)] {
+        set_version(minor)?;
         for &(decls, valid) in cases {
             check(decls, valid)?;
         }
     }
+    for (decls, minimum) in [
+        ("type A[T comparable] []T; var V A[any]", 20),
+        ("type A[T comparable] []T; var V A[struct{X any}]", 20),
+        (
+            "func F[T,U any](v T,u U)T{return v};var V func(int,string)int=F[int]",
+            21,
+        ),
+        (
+            "func F[T any](v T)T{return v};func G(f func(int)int)int{return f(1)};var V=G(F)",
+            21,
+        ),
+        ("type A[T any] = []T", 23),
+        ("type A[T interface{}] []T", 18),
+        ("var V any", 18),
+        ("type A[T interface{}] []T; var V A[int]", 18),
+        ("type A[T comparable] []T", 18),
+        ("func F[T any](t T) T { return t }", 18),
+        ("type A = any", 18),
+        ("type A[T,U any] = map[int]U", 23),
+        ("type A[T interface{}] []T;type B A[int]", 18),
+        ("type A[T ~int] []T", 18),
+        ("type A[T int] []T", 18),
+        ("type A[T any] []T; var V A[int]", 18),
+        ("type X interface{~int|string}", 18),
+        ("func F[T any](x T)T{return x};var V=F(1)", 18),
+        ("func F[T any](x T)T{return x};var V=F[int](1)", 18),
+        ("func F[T any](x T)T{return x};var V func(int)int=F", 21),
+        ("type A int; func (A) M[T any](T){}", 27),
+    ] {
+        for minor in [minimum - 1, minimum] {
+            set_version(minor)?;
+            check(decls, minor >= minimum)?;
+        }
+    }
     for minor in [16, 17, 19, 20] {
-        fs::write(
-            dir.join("go.mod"),
-            format!("module mod.test/app\n\ngo 1.{minor}\n"),
-        )?;
+        set_version(minor)?;
         for (decls, minimum) in [
+            ("type any = int;var V any", 0),
+            ("type comparable int;var V comparable", 0),
             ("var s []int;var V=[2]int(s)", 20),
             ("var s []int;var V=(*[2]int)(s)", 17),
             ("type A [3]int;var s []int;var V=A(s)", 20),
@@ -1440,7 +1484,7 @@ func G[X any](x X)X{return x};func F[A,B any](f func(A)B,g func(B)A,x A,y B)B{re
             check(decls, minimum.is_some_and(|v| minor >= v))?;
         }
     }
-    fs::remove_dir_all(dir)
+    Ok(())
 }
 
 #[test]

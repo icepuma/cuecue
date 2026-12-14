@@ -558,6 +558,19 @@ impl<'a> Ty<'a> {
                 .and_then(|(p, n)| p.decl(n))
                 .is_some_and(|(_, x, _)| invalid.contains(&std::ptr::from_ref(x)))
     }
+    fn imported_constraint(&self) -> bool {
+        if self
+            .expand(true)
+            .named()
+            .is_some_and(|(pkg, _)| !std::ptr::eq(pkg, self.pkg))
+            && self.underlying().interface()
+        {
+            let set = self.set();
+            return set.terms.is_some() || set.comparable;
+        }
+        false
+    }
+
     fn interface(&self) -> bool {
         // A method expression retains its receiver's syntax for name lookup.
         // Its type is the method signature, even for an interface receiver.
@@ -771,7 +784,14 @@ impl<'a> Ty<'a> {
                 for field in &methods.list {
                     let Some(t) = &field.typ else { continue };
                     if field.names.is_empty() {
-                        set.intersect(u.at(t).type_set(seen), seen);
+                        let embedded = u.at(t).type_set(seen);
+                        // Go excludes unsupported constraints from the method set.
+                        if (embedded.terms.is_some() || embedded.comparable)
+                            && u.file.go_minor(u.pkg).is_some_and(|v| v < 18)
+                        {
+                            continue;
+                        }
+                        set.intersect(embedded, seen);
                     } else {
                         for n in &field.names {
                             let id = methods::MethodId::new(&n.name, &u.pkg.import_path);
@@ -844,6 +864,8 @@ pub(super) enum Check<'a> {
     Key(&'a Expr),
     Arguments(&'a Package, &'a File, &'a FieldList, &'a [Expr]),
     Union(Vec<(token::Pos, &'a Expr, bool)>),
+    Embedding(&'a Expr),
+    ImportedConstraint(&'a Expr),
     Error(String),
 }
 
@@ -913,7 +935,12 @@ impl Pending<'_> {
     pub(super) fn deferred(&self) -> bool {
         matches!(
             self.check,
-            Check::Value(_) | Check::Key(_) | Check::Arguments(..) | Check::Union(_)
+            Check::Value(_)
+                | Check::Key(_)
+                | Check::Arguments(..)
+                | Check::Union(_)
+                | Check::Embedding(_)
+                | Check::ImportedConstraint(_)
         )
     }
 
@@ -1028,6 +1055,19 @@ impl Pending<'_> {
             Check::Key(t) => c.map_key(t),
             Check::Arguments(p, f, l, a) => c.verify(p, f, l, a),
             Check::Union(terms) => c.validate_union(terms),
+            Check::Embedding(t) => c.embedding(t),
+            Check::ImportedConstraint(t) => {
+                let ty = c.ty(t);
+                if ty.imported_constraint() {
+                    c.error(
+                        t.pos(),
+                        format!(
+                            "using type constraint {} requires go1.18 or later",
+                            ty.text()
+                        ),
+                    );
+                }
+            }
             Check::Error(msg) => c.errors.push(msg),
         }
     }
@@ -1218,7 +1258,18 @@ impl Ty<'_> {
                 return Some(format!("{} ({detail})", message()));
             }
         }
-        (required.comparable && !self.comparable(false, &mut BTreeSet::new()))
-            .then(|| format!("{} does not {verb} comparable", self.text()))
+        if !required.comparable || self.comparable(true, &mut BTreeSet::new()) {
+            return None;
+        }
+        // Go 1.20 permits comparable interface values and aggregates
+        // containing them to satisfy (but not implement) comparable.
+        if verb == "satisfy" && self.comparable(false, &mut BTreeSet::new()) {
+            return self.file.version_error(
+                self.pkg,
+                20,
+                format_args!("{} to satisfy comparable", self.text()),
+            );
+        }
+        Some(format!("{} does not {verb} comparable", self.text()))
     }
 }

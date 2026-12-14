@@ -227,6 +227,21 @@ impl Extractor<'_> {
                             errors.push(format!("{pos}: func init must have a body"));
                         }
                     }
+                    Decl::Func { recv, typ, .. } => {
+                        if let Some(first) = typ.type_params.as_ref().and_then(|p| p.list.first()) {
+                            let (minor, what) = if recv.is_some() {
+                                (27, "generic method")
+                            } else {
+                                (18, "type parameter")
+                            };
+                            if let Some(msg) = file.version_error(pkg, minor, what) {
+                                errors.push(format!(
+                                    "{}: {msg}",
+                                    file.positions.position(first.pos())
+                                ));
+                            }
+                        }
+                    }
                     _ => {}
                 }
             }
@@ -251,6 +266,17 @@ impl Extractor<'_> {
 }
 
 impl File {
+    fn version_error(
+        &self,
+        pkg: &Package,
+        minor: u32,
+        feature: impl std::fmt::Display,
+    ) -> Option<String> {
+        self.go_minor(pkg)
+            .is_some_and(|v| v < minor)
+            .then(|| format!("{feature} requires go1.{minor} or later"))
+    }
+
     pub(super) fn unsafe_member<'a>(&self, x: &'a Expr) -> Option<&'a str> {
         let (alias, name) = match x.unparen() {
             Expr::Selector { x, sel } => {

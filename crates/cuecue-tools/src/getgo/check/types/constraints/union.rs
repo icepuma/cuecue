@@ -6,6 +6,8 @@ impl<'a> Checker<'a, '_> {
     pub(in super::super) fn union(&mut self, mut t: &'a Expr) {
         // Match go/types' limit on the quadratic overlap check.
         const MAX_TERMS: usize = 100;
+        let element = t;
+        let start = self.errors.len();
         // The parser builds a left-associated chain of binary expressions.
         let mut terms = Vec::new();
         while let Expr::Binary {
@@ -67,9 +69,29 @@ impl<'a> Checker<'a, '_> {
         if !resolved.is_empty() {
             self.defer(super::Check::Union(resolved));
         }
+        if self.errors.len() == start && self.file.go_minor(self.pkg).is_some_and(|v| v < 18) {
+            self.defer(super::Check::Embedding(element));
+        }
     }
 }
 impl super::Context<'_> {
+    pub(super) fn embedding(&mut self, element: &Expr) {
+        let ty = self.ty(element);
+        let kind = if matches!(ty.x, Expr::Binary { .. } | Expr::Unary { .. }) {
+            "interface element"
+        } else if !ty.underlying().interface() {
+            "non-interface type"
+        } else if ty.imported_constraint() {
+            "constraint interface"
+        } else {
+            return;
+        };
+        self.error(
+            element.pos(),
+            format!("embedding {kind} {} requires go1.18 or later", ty.text()),
+        );
+    }
+
     pub(super) fn validate_union(&mut self, resolved: Vec<(super::token::Pos, &Expr, bool)>) {
         let mut previous = Vec::new();
         let mut diagnostics = Vec::new();

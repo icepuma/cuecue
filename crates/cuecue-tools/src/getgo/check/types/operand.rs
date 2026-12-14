@@ -374,6 +374,7 @@ impl<'a> Checker<'a, '_> {
         // A failed instantiation has no type. A composite type with an
         // invalid component still denotes a type in go/types.
         if need_value
+            && !self.checks.invalid.contains(&std::ptr::from_ref(base))
             && (before == self.errors.len()
                 || !matches!(base, Expr::Index { .. } | Expr::IndexList { .. }))
         {

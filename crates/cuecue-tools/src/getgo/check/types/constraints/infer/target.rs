@@ -35,6 +35,26 @@ impl Context<'_> {
             );
             return;
         }
+        if signature.is_some()
+            && explicit.len() < list.num_fields()
+            && let Some(minor) = self.file.go_minor(self.pkg)
+        {
+            let bracket = super::super::super::index_pos(fun);
+            // An explicit instantiation was already checked at the bracket.
+            if minor < 18 && bracket.is_none() {
+                self.error(fun.pos(), "function instantiation requires go1.18 or later");
+            } else if (18..21).contains(&minor) {
+                let mode = if bracket.is_some() {
+                    "partially"
+                } else {
+                    "implicitly"
+                };
+                self.error(
+                    bracket.unwrap_or(fun.pos()),
+                    format!("{mode} instantiated function in assignment requires go1.21 or later"),
+                );
+            }
+        }
         owner.signature = Some(sig);
         let mut state = Inference::default();
         owner.args = super::explicit_arguments(&v, list, explicit);

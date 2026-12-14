@@ -169,6 +169,7 @@ impl<'a> Ty<'a> {
             fun,
             args,
             ellipsis,
+            lparen,
             ..
         } = self.x
         else {
@@ -217,10 +218,34 @@ impl<'a> Ty<'a> {
                     ),
                 ));
             }
+            // Before Go 1.21 partial function arguments must infer their
+            // remaining types without the enclosing call's signature.
+            if !arg.ty.args.is_empty() && self.file.go_minor(self.pkg).is_some_and(|v| v < 21) {
+                arg.instantiate_without_target(self.file)?;
+                continue;
+            }
             state.register(&mut arg.ty, params, i + 1);
             generic.push((i, params));
         }
         arity::check(self, &formals, &actual)?;
+        if owner.scope.is_some() {
+            let (pos, feature) = match super::super::index_pos(fun) {
+                Some(pos) => (pos, "function instantiation"),
+                None => (*lparen, "implicit function instantiation"),
+            };
+            if let Some(msg) = self.file.version_error(self.pkg, 18, feature) {
+                errors.push((pos, msg));
+            }
+        }
+        if let Some(&(i, _)) = generic.first()
+            && let Some(msg) = self.file.version_error(
+                self.pkg,
+                21,
+                "implicitly instantiated function as argument",
+            )
+        {
+            errors.push((actual[i].x.pos(), msg));
+        }
         // A spread passes the entire slice. Only ordinary variadic
         // calls expand the last formal into individual element types.
         if *ellipsis == token::NO_POS
