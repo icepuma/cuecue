@@ -174,6 +174,9 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       string alternatives and diagnostic order against Go.
 - [x] Support `NilIsAny` with `Context::encode_with`. Encode `None` as
       `_` when requested. Preserve `null` for unit values and default calls.
+- [x] Build evaluator values from Rust types with `cuecue_codegen::encode_type`.
+      Test inline constraints, named definitions, recursive types and the same
+      serialized examples as `cue vet`.
 - [x] Provide `Context::encode` and `Context::decode` with the default
       `serde` feature. Check 13 cases for bytes, numeric limits, signed zero,
       enums, maps, schema constraints, defaults and nesting depth.

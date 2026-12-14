@@ -168,6 +168,50 @@ pub fn schema<T: CueSchema + ?Sized>() -> Result<String, FormatError> {
     cuecue_format::format_source(&defs.to_cue(), &cuecue_format::FormatOptions::default())
 }
 
+/// Build the CUE constraint for a Rust type in an existing evaluation context.
+/// Like Go's `Context.EncodeType`, this needs no sample value. Named definitions
+/// share a scope, including recursive references. Inline types retain their root
+/// expression even when the schema needs no definitions.
+///
+/// ```
+/// use cuecue::Context;
+/// use cuecue_codegen::encode_type;
+///
+/// let mut ctx = Context::new();
+/// let ports = encode_type::<Vec<u16>>(&mut ctx)?;
+/// let data = ctx.encode(&[80, 65536])?;
+/// let checked = ctx.unify(&[ports, data]);
+/// assert!(ctx.validate(checked, true).is_err());
+/// # Ok::<(),cuecue::Error>(())
+/// ```
+///
+/// # Errors
+/// Returns the compiler diagnostics for invalid definitions or type expressions.
+#[cfg(feature = "generate")]
+pub fn encode_type<T: CueSchema + ?Sized>(
+    ctx: &mut cuecue::Context,
+) -> Result<cuecue::Value, cuecue::Error> {
+    use cuecue::{CompileOptions, syntax};
+    let mut defs = Definitions::default();
+    let expr = T::cue_type(&mut defs);
+    let name = std::any::type_name::<T>();
+    let scope = if defs.defs.is_empty() {
+        None
+    } else {
+        Some(ctx.compile_str_with(name, &defs.to_cue(), CompileOptions::default())?)
+    };
+    let parsed = syntax::parse_expr(&expr, syntax::FileId(0));
+    ctx.build_expr(
+        name,
+        &expr,
+        parsed,
+        CompileOptions {
+            scope,
+            ..CompileOptions::default()
+        },
+    )
+}
+
 /// A CUE-safe name fragment for a generic argument's type expression (`[...#User]` → `ListUser`).
 #[doc(hidden)]
 pub fn __mangle(ty: &str) -> String {

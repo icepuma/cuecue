@@ -2,6 +2,7 @@
 //!
 //! - **Rust → CUE:** `#[derive(CueSchema)]` (feature `derive`) plus [`schema`] print a CUE
 //!   schema for a Rust type, following serde's data model and attributes.
+//!   With the `generate` feature, `encode_type` builds an evaluator value for that type.
 //! - **CUE → Rust:** [`Builder`] (feature `generate`) writes serde-derived Rust types for the
 //!   definitions of a CUE file, from a build script.
 //!
@@ -48,6 +49,8 @@ mod schema;
 pub use cuecue_derive::CueSchema;
 #[cfg(feature = "generate")]
 pub use generate::{Builder, Error, generate_rust};
+#[cfg(feature = "generate")]
+pub use schema::encode_type;
 pub use schema::{CueSchema, Definitions, FormatError, schema};
 
 #[doc(hidden)]
