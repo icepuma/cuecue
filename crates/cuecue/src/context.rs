@@ -4214,7 +4214,15 @@ out: {for k,v in by {(k): v & {name:string}}}"#;
             r#"{"by":{"foo":{"name":"foo"}},"out":{"foo":{"name":"foo"}}}"#
         );
         for source in ["(xs & _)", "(xs & __no_sharing)"] {
-            let errors = export_diagnostics(&src.replace("in xs", &format!("in {source}")));
+            let shared = src.replace("in xs", &format!("in {source}"));
+            let inline = shared.replace("[_a]", r#"[null | *{name:"foo"}]"#);
+            let mut ctx = super::Context::new();
+            let v = ctx.compile_str("x.cue", &inline).unwrap();
+            assert_eq!(
+                ctx.export_json(v).unwrap(),
+                r#"{"by":{"foo":{"name":"foo"}},"out":{"foo":{"name":"foo"}}}"#
+            );
+            let errors = export_diagnostics(&shared);
             assert_eq!(errors.len(), 1, "{errors:?}");
             assert_eq!(errors[0].path, "out.foo.name");
             assert_eq!(errors[0].msg, "incomplete value string");

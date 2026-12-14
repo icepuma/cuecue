@@ -205,6 +205,11 @@ impl Context {
         self.rt.doc(v.vertex(self.id))
     }
 
+    /// Distinct field documentation groups in declaration order.
+    pub fn doc_groups(&self, v: Value) -> Vec<String> {
+        self.rt.doc_groups(v.vertex(self.id))
+    }
+
     /// The doc comment of the first declaration of field `v` that has one.
     pub fn first_doc(&self, v: Value) -> Option<String> {
         self.rt.first_doc(v.vertex(self.id))
@@ -296,11 +301,12 @@ impl Context {
             })
     }
 
-    /// The default of disjunction `v`.
+    /// Go's `Value.Default`. A tie keeps the marked alternatives as an
+    /// unmarked disjunction. An explicit open list defaults to its fixed prefix.
     pub fn default(&mut self, v: Value) -> Option<Value> {
         self.rt
-            .default(v.vertex(self.id))
-            .map(|id| self.id.value(id))
+            .concrete_default(v.vertex(self.id))
+            .map(|id| v.with_vertex(id))
     }
 
     /// The concrete scalar of `v` (default applied), if any.

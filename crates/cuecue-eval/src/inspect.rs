@@ -25,6 +25,19 @@ use crate::runtime::Runtime;
 use crate::store::{ConjExpr, Conjunct, VertexId};
 use crate::value::Value;
 
+/// Go compares CommentGroup.Text but prints the original group.
+fn doc_lines(text: &str) -> impl Iterator<Item = &str> {
+    let mut blank = true;
+    text.trim_end_matches([' ', '\t', '\r', '\n'])
+        .lines()
+        .map(|line| line.trim_end_matches([' ', '\t', '\r']))
+        .filter(move |line| {
+            let keep = !blank || !line.is_empty();
+            blank = line.is_empty();
+            keep
+        })
+}
+
 /// A selector for a field or list element, as in Go's cue.Value.Allows.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Selector<'a> {
@@ -229,18 +242,25 @@ impl Runtime {
         self.eng.store.push_vertex(value)
     }
 
-    /// Go's `finalizeDisjunctions` clears the conjuncts of individual
-    /// alternatives. The declaration belongs to the whole disjunction.
-    fn source_conjuncts(&self, v: VertexId) -> &[Conjunct] {
+    /// The overlay of a disjunction shares its field declaration and path.
+    pub(crate) fn declaration_vertex(&self, v: VertexId) -> VertexId {
         let x = self.eng.store.v(v);
         if x.is_disjunct
             && let Some(parent) = x.parent
             && self.eng.store.v(parent).is_disjunction
-            && self
-                .eng
-                .store
-                .v(parent)
-                .disjuncts()
+        {
+            return parent;
+        }
+        v
+    }
+
+    /// Go's `finalizeDisjunctions` clears the conjuncts of individual
+    /// alternatives. A selected default retains the original declaration.
+    fn source_conjuncts(&self, v: VertexId) -> &[Conjunct] {
+        let owner = self.declaration_vertex(v);
+        let x = self.eng.store.v(owner);
+        if owner != v
+            && x.disjuncts()
                 .iter()
                 .any(|d| matches!(d.value, Value::Vertex(w) if w == v))
         {
@@ -259,7 +279,9 @@ impl Runtime {
             let Some(m) = self.eng.prog.meta.get(&e) else {
                 continue;
             };
-            if let Some(d) = &m.doc {
+            if let Some(d) = &m.doc
+                && !docs.iter().any(|text| doc_lines(text).eq(doc_lines(d)))
+            {
                 section |= docs.is_empty() && m.section;
                 docs.push(d.to_string());
             }
@@ -280,7 +302,7 @@ impl Runtime {
         for c in self.source_conjuncts(v) {
             let ConjExpr::Expr(e) = c.expr else { continue };
             if let Some((d, section)) = self.eng.prog.meta.get(&e).and_then(|m| m.trailing.as_ref())
-                && !out.iter().any(|(t, _)| **t == **d)
+                && !out.iter().any(|(t, _)| doc_lines(t).eq(doc_lines(d)))
             {
                 out.push((d.to_string(), *section));
             }
@@ -305,9 +327,14 @@ impl Runtime {
         })
     }
 
-    /// The doc comments of the declarations of field `v`, joined.
+    /// Distinct field documentation groups in declaration order.
+    pub fn doc_groups(&self, v: VertexId) -> Vec<String> {
+        self.meta(v).0
+    }
+
+    /// The field documentation groups joined with a newline.
     pub fn doc(&self, v: VertexId) -> Option<String> {
-        let docs = self.meta(v).0;
+        let docs = self.doc_groups(v);
         (!docs.is_empty()).then(|| docs.join("\n"))
     }
 
@@ -450,6 +477,12 @@ impl Runtime {
             default,
             references,
         })
+    }
+
+    /// Go's `Value.Default`, including tied defaults and explicit open lists.
+    pub fn concrete_default(&mut self, v: VertexId) -> Option<VertexId> {
+        self.eng.expand(v);
+        self.eng.concrete_default(v)
     }
 
     /// The default of a disjunction `v`, if it has exactly one.

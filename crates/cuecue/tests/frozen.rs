@@ -136,3 +136,17 @@ fn isolated_package_inherits_the_host_budget() -> Result<(), Box<dyn std::error:
     assert_eq!(host.stop_reason(), None);
     Ok(())
 }
+
+#[test]
+fn shared_documentation_keeps_distinct_groups_in_order() -> Result<(), Error> {
+    let mut ctx = Context::new();
+    let root = ctx.compile_str(
+        "docs.cue",
+        "a: {\n// First\n// line\nx: int\n// Second\nx: 1\n// First\n// line\nx: int\n}\nb: a",
+    )?;
+    let field = ctx.lookup(root, "b.x").expect("shared field");
+    assert_eq!(ctx.doc_groups(field), ["First\nline", "Second"]);
+    assert_eq!(ctx.doc(field).as_deref(), Some("First\nline\nSecond"));
+    assert_eq!(ctx.freeze(field).doc_groups(), ["First\nline", "Second"]);
+    Ok(())
+}

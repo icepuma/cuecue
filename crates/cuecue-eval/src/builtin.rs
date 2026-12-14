@@ -1045,37 +1045,18 @@ impl Call<'_> {
         let Value::Vertex(w) = value.0 else {
             return value;
         };
-        let w = self.eng.store.deref(w);
-        let x = self.eng.store.v(w);
-        if x.is_disjunction {
-            let mut values: Vec<_> = x
-                .disjuncts()
-                .iter()
-                .filter(|d| d.mode == crate::kind::DefaultMode::Is)
-                .map(|d| Val(d.value.clone()))
-                .collect();
-            for v in &mut values {
-                *v = self.default_value(v.clone());
-            }
-            return match values.len() {
-                0 => value,
-                1 => values.remove(0),
-                _ => self.disjunction(values),
-            };
+        if let Some(selected) = self.eng.concrete_default(w) {
+            // The narrowed source excludes rejected arms but keeps constraints
+            // such as a selected list's ellipsis for later unification.
+            return Val::vertex(selected);
         }
-        if x.list_open || x.has_choices() {
-            // Use the evaluated alternative. Its original conjuncts would
-            // schedule the whole disjunction again.
-            let mut selected = x.clone();
-            if selected.has_choices() {
-                selected.conjuncts.clear();
-            }
-            if selected.list_open {
-                selected.list_open = false;
-                selected.extra().list_len =
-                    Some(u32::try_from(selected.arcs.len()).unwrap_or(u32::MAX));
-            }
-            return Val::vertex(self.eng.store.push_vertex(selected));
+        let x = self.eng.store.v(self.eng.store.deref(w));
+        if x.has_choices() {
+            // A surviving arm without a default still has the original
+            // disjunction as its source. Use its evaluated value instead.
+            let mut arm = x.clone();
+            arm.conjuncts.clear();
+            return Val::vertex(self.eng.store.push_vertex(arm));
         }
         value
     }

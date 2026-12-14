@@ -526,6 +526,11 @@ impl Runtime {
         self.eng.store.push_vertex(data)
     }
 
+    /// Whether [`Self::eval`] selected the evaluated data for this value.
+    pub fn is_evaluated_data(&self, v: VertexId) -> bool {
+        self.eng.store.v(v).evaluated_data()
+    }
+
     fn operands(&mut self, v: VertexId) -> Vec<crate::store::Conjunct> {
         let x = self.eng.store.v(v);
         if !x.evaluated_data() {
@@ -555,7 +560,7 @@ impl Runtime {
         let Some(second) = rest.next() else {
             return first;
         };
-        let v = self.eng.store.v(first);
+        let v = self.eng.store.v(self.declaration_vertex(first));
         let x = self.eng.store.new_vertex(v.label, v.parent);
         self.eng.store.vm(x).arc_type = crate::ir::ArcType::Member;
         for u in [first, second].into_iter().chain(rest) {
@@ -703,7 +708,7 @@ impl Runtime {
     pub fn label_position(&self, v: VertexId) -> Option<Pos> {
         self.eng
             .store
-            .v(v)
+            .v(self.declaration_vertex(v))
             .conjuncts
             .iter()
             .find_map(|c| match c.expr {

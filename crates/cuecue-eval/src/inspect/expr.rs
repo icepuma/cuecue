@@ -147,7 +147,8 @@ impl Runtime {
         // Like Go's `remakeValue`, a value remade here takes the place of `v`: its label
         // and parent, so that paths and references through it are `v`'s. Only values made
         // by this call: re-parenting an existing vertex could make a cycle.
-        let (label, parent) = (self.eng.store.v(v).label, self.eng.store.v(v).parent);
+        let owner = self.eng.store.v(self.declaration_vertex(v));
+        let (label, parent) = (owner.label, owner.parent);
         for &x in &xs {
             let y = self.eng.store.v(x);
             if x.0 as usize >= start

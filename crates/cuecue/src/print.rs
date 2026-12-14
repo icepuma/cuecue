@@ -292,7 +292,12 @@ impl Context {
 impl Printer<'_> {
     fn linked(mut self, v: Value) -> DefOutput {
         let opts = self.opts;
-        let mut decls = if opts.schema {
+        let mut decls = if opts.schema && self.ctx.rt.is_evaluated_data(v.vertex(self.ctx.id)) {
+            // Value.Eval exposes data. Source conjuncts would reintroduce
+            // open list tails and disjunction arms removed by Default.
+            self.preserve_defaults = true;
+            self.data(v)
+        } else if opts.schema {
             self.file(v)
         } else {
             let v = self.resolve(v);
@@ -511,7 +516,8 @@ impl<'a> Printer<'a> {
 
     fn comment_group(&mut self, node: NodeId, doc: &str, rel: RelPos, position: i8) {
         let mut list = Vec::new();
-        for (i, l) in doc.lines().enumerate() {
+        // A final empty line is a real // comment in the source.
+        for (i, l) in doc.split('\n').enumerate() {
             let text = if l.is_empty() {
                 self.t.intern("//")
             } else {
@@ -719,16 +725,19 @@ impl<'a> Printer<'a> {
         }
         // A single surviving arm needs no default. Print its value without
         // reintroducing the rejected arms from the original expression.
+        // The printer handles tied alternatives and list ellipses below,
+        // without allocating a new value or changing the diagnostic source.
         self.ctx
-            .default(v)
-            .unwrap_or_else(|| self.ctx.deref_disjunct(v))
+            .rt
+            .default(v.vertex(self.ctx.id))
+            .map_or_else(|| self.ctx.deref_disjunct(v), |id| v.with_vertex(id))
     }
 
     /// The alternatives of an unresolved disjunction `v`: in `cue def` as written (Go's
     /// `Expr`), in `cue eval` as evaluated, its defaults if it has several (Go's export of
     /// `Vertex.Default`), so a failed alternative is not printed.
     fn alternatives(&mut self, v: Value) -> Option<crate::Disjunction> {
-        if self.opts.schema {
+        if self.opts.schema && !self.preserve_defaults {
             self.ctx.disjunction(v)
         } else {
             self.ctx.evaluated_disjunction(v, !self.preserve_defaults)

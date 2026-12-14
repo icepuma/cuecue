@@ -998,6 +998,111 @@ impl Engine {
             .primary_if_placed()
     }
 
+    /// Go's `Vertex.ConcreteDefault`. Keep the original value untouched,
+    /// including the list constraints and alternatives used by later unifications.
+    pub(crate) fn concrete_default(&mut self, v: VertexId) -> Option<VertexId> {
+        use crate::kind::DefaultMode;
+        let w = self.store.deref(v);
+        let x = self.store.v(w);
+        if x.err.is_some() {
+            return None;
+        }
+        let selected = if x.is_disjunction {
+            let mut defaults = x.disjuncts().iter().filter(|d| d.mode == DefaultMode::Is);
+            let first = defaults.next()?;
+            let mut result = if defaults.next().is_none() {
+                let term = self.value_vertex(first.value.clone());
+                let selected =
+                    crate::engine::grow_stack(|| self.concrete_default(term)).unwrap_or(term);
+                let arm = self.store.v(selected);
+                if !arm.has_choices() {
+                    return Some(selected);
+                }
+                // Rust's overlay inherits the original conjuncts. Narrow
+                // them so subsequent unification cannot replay other arms.
+                arm.clone()
+            } else {
+                // A tie becomes an ordinary disjunction of the marked alternatives.
+                let mut result = x.clone();
+                result.extra().disjuncts.retain_mut(|d| {
+                    let keep = d.mode == DefaultMode::Is;
+                    d.mode = DefaultMode::Maybe;
+                    keep
+                });
+                result
+            };
+            // Narrow the declaration at the point of use. A reference does
+            // not carry its target's disjunction expression. Replaying that
+            // target after selection would reintroduce the original choices.
+            result.conjuncts.clone_from(&self.store.v(v).conjuncts);
+            let mut narrowed = false;
+            for c in &mut result.conjuncts {
+                if let crate::store::ConjExpr::Expr(e) = &mut c.expr {
+                    let term = self.default_expr(*e);
+                    narrowed |= term != *e;
+                    *e = term;
+                }
+            }
+            if !narrowed && result.has_choices() {
+                result.conjuncts.clear();
+            }
+            result
+        } else if x.is_list && !Self::fixed_length_list(x) {
+            // list_open records an explicit ellipsis. Open data under
+            // @experiment(openlists) without an ellipsis has no default.
+            let mut result = x.clone();
+            result.list_open = false;
+            result.extra().list_len = Some(u32::try_from(result.arcs.len()).unwrap_or(u32::MAX));
+            result
+        } else {
+            return None;
+        };
+        Some(self.store.push_vertex(selected))
+    }
+
+    /// Keep a default's syntax and subsequent unifications consistent with
+    /// its evaluated alternatives (Go's `stripNonDefaults`).
+    fn default_expr(&mut self, e: ExprId) -> ExprId {
+        let ir = match self.prog.ir(e) {
+            Ir::Disjunction {
+                elems,
+                has_defaults: true,
+            } => {
+                let terms: Vec<_> = elems
+                    .iter()
+                    .filter(|(_, marked)| *marked)
+                    .copied()
+                    .collect();
+                if let [(term, _)] = terms.as_slice() {
+                    return *term;
+                }
+                Ir::Disjunction {
+                    elems: terms,
+                    has_defaults: true,
+                }
+            }
+            Ir::Unify(a, b) => {
+                let (a, b) = (*a, *b);
+                let (x, y) =
+                    crate::engine::grow_stack(|| (self.default_expr(a), self.default_expr(b)));
+                if (a, b) == (x, y) {
+                    return e;
+                }
+                Ir::Unify(x, y)
+            }
+            _ => return e,
+        };
+        let id = self.prog.add(ir, self.prog.pos(e));
+        self.prog.exprs[id.0 as usize].syntax = self.prog.exprs[e.0 as usize].syntax;
+        if let Some(pos) = self.prog.label_pos.get(&e).copied() {
+            self.prog.label_pos.insert(id, pos);
+        }
+        if let Some(meta) = self.prog.meta.get(&e).cloned() {
+            self.prog.meta.insert(id, meta);
+        }
+        id
+    }
+
     /// The single default (or only) disjunct of an evaluated disjunction.
     pub(crate) fn default_vertex(&mut self, d: VertexId) -> Option<VertexId> {
         let pick = Disjunct::unique_default(self.store.v(d).disjuncts())?.clone();

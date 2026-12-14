@@ -96,6 +96,11 @@ impl FrozenValue {
         self.0.context.doc(self.0.value)
     }
 
+    /// Distinct field documentation groups in declaration order.
+    pub fn doc_groups(&self) -> Vec<String> {
+        self.0.context.doc_groups(self.0.value)
+    }
+
     /// The body of the field attribute with the given name.
     pub fn attribute(&self, name: &str) -> Option<String> {
         self.0.context.attribute(self.0.value, name)

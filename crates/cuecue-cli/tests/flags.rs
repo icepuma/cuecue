@@ -395,3 +395,20 @@ fn text_input_honors_the_byte_order_mark() -> io::Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn repeated_field_documentation() -> io::Result<()> {
+    for input in [
+        "// A\nx: 1\n//A\nx: int\n// B\nx: 1\n",
+        "// A\nx: y: 1\n// A\nx: y: int\n",
+        "//\n// Foo  \n//\n//\n// Bar\n//\nx: 1\n// Foo\n//\n// Bar\nx: int\n",
+        "// A\na: 1\n// B\nx: a\n// B\nx: int\n",
+    ] {
+        for args in [&["def", "-"][..], &["def", "-e", "x", "-"]] {
+            let go = run_with_input("cue", args, input)?;
+            assert!(go.status.success());
+            assert_eq!(run_with_input(RUST, args, input)?, go, "{args:?} {input:?}");
+        }
+    }
+    Ok(())
+}

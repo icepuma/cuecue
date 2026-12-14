@@ -1857,27 +1857,26 @@ impl Syn<'_> {
             // Go's `mergeValues`: a field of the exported vertex takes the evaluated arc's
             // type (`x.arcType = a.ArcType`), so `#A & {f?: x}` shows `f!` if `#A` has `f!`.
             let arc = arc_v.map_or(arc, |a| self.rt.eng.store.v(a).arc_type);
-            let (mut doc, mut attrs) = (None::<String>, Vec::new());
+            let mut docs: Vec<&str> = Vec::new();
+            let mut attrs = Vec::new();
             let mut trailing: Vec<(String, bool)> = Vec::new();
             let mut section = false;
             for (e, _) in &exprs {
                 if let Some(meta) = self.rt.eng.prog.meta.get(e) {
                     if let Some((d, blank)) = &meta.trailing
-                        && !trailing.iter().any(|(t, _)| **t == **d)
+                        && !trailing
+                            .iter()
+                            .any(|(t, _)| super::doc_lines(t).eq(super::doc_lines(d)))
                     {
                         trailing.push((d.to_string(), *blank));
                     }
-                    if let Some(d) = &meta.doc {
-                        section |= doc.is_none() && meta.section;
-                        match &mut doc {
-                            // Go's format joins a field's doc comment groups with an empty
-                            // `//` line (`mergeDocComments`).
-                            Some(s) => {
-                                s.push_str("\n\n");
-                                s.push_str(d);
-                            }
-                            None => doc = Some(d.to_string()),
-                        }
+                    if let Some(d) = &meta.doc
+                        && !docs
+                            .iter()
+                            .any(|t| super::doc_lines(t).eq(super::doc_lines(d)))
+                    {
+                        section |= docs.is_empty() && meta.section;
+                        docs.push(d);
                     }
                     attrs.extend(
                         meta.attrs
@@ -1890,6 +1889,7 @@ impl Syn<'_> {
                     );
                 }
             }
+            let doc = (!docs.is_empty()).then(|| docs.join("\n\n"));
             let prog = &self.rt.eng.prog;
             let alias = exprs
                 .iter()

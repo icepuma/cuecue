@@ -522,13 +522,8 @@ impl SchemaValue for CueValue<'_> {
 
     fn default(&self) -> Option<Self> {
         let v = self.value()?;
-        let mut ctx = self.ctx.borrow_mut();
-        if let Some(d) = ctx.default(v) {
-            return Some(self.with(N::Value(d)));
-        }
-        // Go's `ConcreteDefault`: the default of an open list is the closed list of its
-        // elements, which is what `concrete` exports.
-        (ctx.list_info(v) == Some(true)).then(|| self.clone())
+        let d = self.ctx.borrow_mut().default(v)?;
+        Some(self.with(N::Value(d)))
     }
 
     fn concrete(&self) -> Option<Literal> {
