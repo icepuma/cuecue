@@ -46,7 +46,8 @@ impl Engine {
                 return result;
             }
         }
-        let xv = self.eval_operand(x, env);
+        let mut sources = [None; 2];
+        let xv = self.eval_with_source(x, env, ReadMode::Concrete, &mut sources[0]);
         // Short-circuit logical operators (`@experiment(shortcircuit)`).
         if matches!(op, BinOp::And | BinOp::Or)
             && self.prog.short_circuit.contains(&self.prog.pos(x).file)
@@ -58,8 +59,8 @@ impl Engine {
                 _ => {}
             }
         }
-        let yv = self.eval_operand(y, env);
-        self.binop(op, &xv, &yv, ([x, y], env, pos))
+        let yv = self.eval_with_source(y, env, ReadMode::Concrete, &mut sources[1]);
+        self.binop(op, &xv, &yv, ([x, y], sources, pos))
     }
 
     /// Go's OpContext.validate checks scalar concreteness, but a composite
@@ -220,12 +221,19 @@ impl Engine {
         Ok(k)
     }
 
-    /// `at` is the operand expressions, their environment and the operator's position.
-    fn binop(&mut self, op: BinOp, xv: &Value, yv: &Value, at: ([ExprId; 2], EnvId, Pos)) -> Value {
+    /// Retain the vertices read by the operands. Resolving a selector a second
+    /// time can create a fresh vertex without the evaluated value's source.
+    fn binop(
+        &mut self,
+        op: BinOp,
+        xv: &Value,
+        yv: &Value,
+        (exprs, sources, pos): ([ExprId; 2], [Option<VertexId>; 2], Pos),
+    ) -> Value {
         // Go checks each operand for concreteness before combining errors.
         // A failed reference on one side must not hide an incomplete type on the other.
         let is_disj = |s: &Self, v: &Value| matches!(v, Value::Vertex(w) if s.store.v(s.store.deref(*w)).is_disjunction);
-        let mut operand = |v, e| {
+        let mut operand = |v, source| {
             let value = self.concrete(v);
             if matches!(value, Value::Bottom(_))
                 || value.is_concrete_scalar()
@@ -234,11 +242,11 @@ impl Engine {
             {
                 value
             } else {
-                self.incomplete_operand(op, &value, e, at.1, at.2)
+                self.incomplete_operand(op, &value, source, pos)
             }
         };
-        let a = operand(xv, at.0[0]);
-        let b = operand(yv, at.0[1]);
+        let a = operand(xv, sources[0]);
+        let b = operand(yv, sources[1]);
         match (&a, &b) {
             (Value::Bottom(x), Value::Bottom(y)) => {
                 return Value::Bottom(crate::error::combine(x.clone(), y.clone()));
@@ -253,7 +261,7 @@ impl Engine {
             let mut unresolved: Vec<Bottom> = Vec::new();
             for v in [&a, &b] {
                 if is_disj(self, v) {
-                    unresolved.push(self.unresolved_disjunction(v, at.2));
+                    unresolved.push(self.unresolved_disjunction(v, pos));
                 }
             }
             let mut first = unresolved.remove(0);
@@ -261,7 +269,7 @@ impl Engine {
             return Value::bottom(first);
         }
         if let Some(err) = self.invalid_operands(&a, &b, op.token(), false) {
-            return Value::bottom(err.at(at.2).primary());
+            return Value::bottom(err.at(pos).primary());
         }
         if matches!(op, BinOp::Eq | BinOp::Ne) {
             let eq = self.values_equal(&a, &b);
@@ -292,9 +300,9 @@ impl Engine {
                     msg.push_str(op.token());
                 }
                 let err = Bottom::eval(msg)
-                    .at(at.2)
+                    .at(pos)
                     .primary()
-                    .at_all(&self.value_operand_positions(raw, at.0[i], at.1))
+                    .at_all(&self.operand_positions(raw, exprs[i], sources[i]))
                     .arc();
                 errors.push(err);
             }
@@ -305,7 +313,7 @@ impl Engine {
                             return Value::Bool(re.is_match(text) == (op == BinOp::Match));
                         }
                     }
-                    Err(msg) => errors.push(Bottom::eval(msg).at(at.2).primary().arc()),
+                    Err(msg) => errors.push(Bottom::eval(msg).at(pos).primary().arc()),
                 }
             }
             if let Some(err) = errors.into_iter().reduce(crate::error::combine) {
@@ -327,7 +335,7 @@ impl Engine {
                     // Go's `NewErrf`: positioned at the expression (`c.src`), primary.
                     return Value::bottom(
                         Bottom::eval(format!("failed arithmetic: {what}"))
-                            .at(at.2)
+                            .at(pos)
                             .primary(),
                     );
                 }
@@ -408,19 +416,27 @@ impl Engine {
             // operation, then where the operands come from.
             let (sa, sb) = (self.fmt_value(&a), self.fmt_value(&b));
             let (ka, kb) = (self.kind_of(&a), self.kind_of(&b));
-            let msg = format!(
-                "invalid operands {sa} and {sb} to '{}' (type {} and {})",
-                op.token(),
-                ka.name(),
-                kb.name()
-            );
-            let mut err = Bottom::eval(msg).at(at.2).primary();
-            for (v, e) in [(xv, at.0[0]), (yv, at.0[1])] {
-                let ps = self.value_operand_positions(v, e, at.1);
+            let mut err = Self::invalid_binary_op(op.token(), (&sa, ka), (&sb, kb))
+                .at(pos)
+                .primary();
+            for (i, v) in [xv, yv].into_iter().enumerate() {
+                let ps = self.operand_positions(v, exprs[i], sources[i]);
                 err = err.at_all(&ps);
             }
             Value::bottom(err)
         }
+    }
+
+    pub(super) fn invalid_binary_op(
+        op: &str,
+        (left, a): (&str, Kind),
+        (right, b): (&str, Kind),
+    ) -> Bottom {
+        Bottom::eval(format!(
+            "invalid operands {left} and {right} to '{op}' (type {} and {})",
+            a.name(),
+            b.name()
+        ))
     }
 
     pub(super) fn regexp_operand(
@@ -491,16 +507,26 @@ impl Engine {
     /// `<=2`, `_`) can never become concrete, which is a permanent error.
     pub(crate) fn concrete_impossible(&mut self, op: &str, e: ExprId) -> Option<Value> {
         use crate::ir::Ir;
-        match self.prog.ir(e) {
-            Ir::Basic(_) | Ir::Bound { .. } | Ir::Top => Some(Value::bottom(
-                Bottom::eval(format!(
-                    "invalid operand {} ('{op}' requires concrete value)",
-                    self.fmt_expr(e)
-                ))
-                .at(self.prog.pos(e)),
-            )),
-            _ => None,
+        let range = self.prog.ranges.get(&e).copied();
+        let text = if let Some(name) = range {
+            name.to_owned()
+        } else if matches!(self.prog.ir(e), Ir::Basic(_) | Ir::Bound { .. } | Ir::Top) {
+            self.fmt_expr(e)
+        } else {
+            return None;
+        };
+        let mut err = Bottom::eval(format!(
+            "invalid operand {text} ('{op}' requires concrete value)"
+        ));
+        if range.is_some() {
+            // A predeclared range has no source. Keep its path so an
+            // enclosing expression does not supply a fallback position.
+            err = err.primary();
+            err.path = self.parked.last().map(|ctx| self.err_path(ctx.v));
+        } else {
+            err = err.at(self.prog.pos(e));
         }
+        Some(Value::bottom(err))
     }
 
     /// Go's `NewErrf("non-concrete value %v in operand to %s", w, op)`: the operator's
@@ -509,8 +535,7 @@ impl Engine {
         &mut self,
         op: BinOp,
         v: &Value,
-        e: ExprId,
-        env: EnvId,
+        source: Option<VertexId>,
         pos: Pos,
     ) -> Value {
         let s = self.fmt_value(v);
@@ -523,13 +548,17 @@ impl Engine {
         // The operand's vertex: a scalar-valued reference evaluates to its value alone.
         let w = match v {
             Value::Vertex(w) => Some(*w),
-            _ => self.resolve(e, env).ok().flatten(),
+            _ => source,
         };
         if let Some(w) = w {
-            let w = self.store.deref(w);
-            b = b.at_all(&self.conjunct_positions(w));
-            let x = self.store.v(w);
-            if x.extra.as_ref().is_some_and(|e| e.scalar_frozen) {
+            let w = self.selected_scalar_vertex(w);
+            let selected = self.is_selected_default(w);
+            if !selected {
+                b = b.at_all(&self.conjunct_positions(w));
+            }
+            // appendNodePositions includes the source of the vertex's
+            // base value as well as its leaf conjuncts. Top has no source.
+            if self.store.v(w).kind != Kind::TOP {
                 b = b.at_all(&self.value_pos(w));
             }
         }
@@ -600,7 +629,8 @@ impl Engine {
         env: EnvId,
         pos: Pos,
     ) -> Value {
-        let subject = self.eval_expr(x, env);
+        let mut source = None;
+        let subject = self.eval_with_source(x, env, ReadMode::Value, &mut source);
         let xv = self.concrete(&subject);
         if let Value::Vertex(w) = &xv {
             self.expand(*w);
@@ -630,14 +660,15 @@ impl Engine {
                     Bottom::eval(format!("cannot slice {s} (type {})", k.name()))
                         .at(pos)
                         .primary()
-                        .at_all(&self.value_operand_positions(&subject, x, env)),
+                        .at_all(&self.operand_positions(&subject, x, source)),
                 );
             }
         };
         let mut err: Option<Arc<Bottom>> = None;
         let mut index = |e: Option<ExprId>, dflt: u64, this: &mut Engine| -> u64 {
             let Some(e) = e else { return dflt };
-            let v = this.eval_scalar(e, env);
+            let mut source = None;
+            let v = this.eval_with_source(e, env, ReadMode::Scalar, &mut source);
             // Go's evalState yields the error already recorded, so a later index is only
             // evaluated, not checked: only its own evaluation errors are added.
             let value = this.concrete(&v);
@@ -666,7 +697,7 @@ impl Engine {
                     // Go's typeErrorAs(v, IntKind, "slice index").
                     let s = this.fmt_value(&other);
                     let k = this.kind_of(&other);
-                    let inputs = this.value_operand_positions(&v, e, env);
+                    let inputs = this.operand_positions(&v, e, source);
                     if !this.is_concrete_deep(&other) && k.overlaps(Kind::INT) {
                         Bottom::incomplete(format!("incomplete int in slice index: {s}"))
                             .at_all(&inputs)

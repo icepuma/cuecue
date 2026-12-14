@@ -2284,13 +2284,17 @@ impl Syn<'_> {
     /// Comprehension clauses, and the environment of the body.
     fn clauses(&mut self, cs: &[IrClause], mut env: EnvId, depth: u32) -> (Vec<Clause>, EnvId) {
         let mut out = Vec::with_capacity(cs.len());
+        // Go's exporter.comprehension uses an empty environment for each
+        // binding, including its source expression. Without that frame a
+        // reference can link to a shared outer arc and trigger a spurious
+        // alias during sanitization. An if clause adds no scope.
         for c in cs {
             out.push(match c {
                 IrClause::For {
                     key, value, src, ..
                 } => {
-                    let source = self.inner(*src, env, depth + 1);
                     env = self.frame(env, None);
+                    let source = self.inner(*src, env, depth + 1);
                     Clause::For {
                         key: key.map(|k| k.selector(&self.rt.eng.int)),
                         value: value.selector(&self.rt.eng.int),
@@ -2298,14 +2302,14 @@ impl Syn<'_> {
                     }
                 }
                 IrClause::Try { binding, .. } => Clause::Try(binding.map(|(label, x)| {
-                    let expr = self.inner(x, env, depth + 1);
                     env = self.frame(env, None);
+                    let expr = self.inner(x, env, depth + 1);
                     (label.selector(&self.rt.eng.int), expr)
                 })),
                 IrClause::If(x, _) => Clause::If(self.inner(*x, env, depth + 1)),
                 IrClause::Let { label, expr } => {
-                    let value = self.inner(*expr, env, depth + 1);
                     env = self.frame(env, None);
+                    let value = self.inner(*expr, env, depth + 1);
                     Clause::Let {
                         name: label.selector(&self.rt.eng.int),
                         value,

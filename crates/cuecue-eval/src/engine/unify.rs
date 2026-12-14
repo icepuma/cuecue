@@ -1658,7 +1658,7 @@ impl Engine {
         let pos = if matches!(self.prog.ir(e), Ir::Builtin(_)) {
             Pos::NONE
         } else {
-            self.closed_scalar_pos(&val, called, source)
+            self.preserved_scalar_pos(e, &val, called, source)
                 .unwrap_or_else(|| self.prog.pos(e))
         };
         if let Value::Vertex(w) = val {

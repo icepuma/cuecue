@@ -293,6 +293,11 @@ impl Context {
 impl Printer<'_> {
     fn linked(mut self, v: Value) -> DefOutput {
         let opts = self.opts;
+        // ShowErrors bypasses validation in cue eval -i. Finish the graph
+        // before formatting diagnostics that reference later fields.
+        if opts.errors && !opts.schema {
+            self.ctx.rt.finalize(v.vertex(self.ctx.id));
+        }
         let mut decls = if opts.schema && self.ctx.rt.is_evaluated_data(v.vertex(self.ctx.id)) {
             // Value.Eval exposes data. Source conjuncts would reintroduce
             // open list tails and disjunction arms removed by Default.
@@ -748,7 +753,7 @@ impl<'a> Printer<'a> {
 
     /// With [`PrintOptions::errors`], the first error of a value that is an error itself.
     fn error(&mut self, v: Value, required: bool) -> Option<String> {
-        if !self.opts.errors {
+        if !self.opts.errors || self.ctx.rt.propagated_child_error(v.vertex(self.ctx.id)) {
             return None;
         }
         // Go's export `Concrete`: a value that is not concrete is its incomplete error.
@@ -806,9 +811,12 @@ impl<'a> Printer<'a> {
     /// A struct value: not a list, nor an unresolved disjunction of structs, which Go
     /// exports as the disjunction (`{x: 1} | {x: 2, y: 3}`).
     fn is_struct(&mut self, v: Value) -> bool {
+        // With ShowErrors, Go exports the surviving arcs of a child
+        // error. Without indexed elements the composite is a struct.
         self.ctx.list_info(v).is_none()
-            && self.ctx.incomplete_kind(v) == Kind::STRUCT
-            && self.ctx.disjunction(v).is_none()
+            && ((self.opts.errors && self.ctx.rt.propagated_child_error(v.vertex(self.ctx.id)))
+                || (self.ctx.incomplete_kind(v) == Kind::STRUCT
+                    && self.ctx.disjunction(v).is_none()))
     }
 
     fn shown(&mut self, v: Value) -> Vec<crate::Field> {

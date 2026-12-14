@@ -44,13 +44,32 @@ pub(super) struct CallOrigin {
 
 impl Engine {
     /// The disjunct that supplied a concrete scalar argument.
-    fn selected_scalar_vertex(&self, v: VertexId) -> VertexId {
+    pub(super) fn selected_scalar_vertex(&self, v: VertexId) -> VertexId {
         let v = self.store.deref(v);
         let node = self.store.v(v);
         match Disjunct::unique_default(node.disjuncts()) {
             Some(Value::Vertex(w)) => self.store.deref(*w),
             _ => v,
         }
+    }
+
+    // Go returns the operand of unary plus unchanged. A reference
+    // supplies the numeric value's position even through a default.
+    pub(super) fn positive_operand_pos(
+        &self,
+        mut e: ExprId,
+        source: Option<VertexId>,
+    ) -> crate::ir::Pos {
+        while let Ir::Unary { op: UnOp::Pos, x } = *self.prog.ir(e) {
+            e = x;
+        }
+        if let Some(w) = source {
+            let at = self.store.v(self.selected_scalar_vertex(w)).scalar_pos;
+            if !at.is_none() {
+                return at;
+            }
+        }
+        self.prog.pos(e)
     }
 
     fn scalar_source(&self, v: VertexId) -> Option<ExprId> {
@@ -251,7 +270,7 @@ impl Engine {
             | Ir::SelfRef
             | Ir::Import(_) => match self.resolve(e, env).inspect(|w| *source = *w) {
                 // Go's `unifyNode`: a finalized value whose field failed is that error.
-                Ok(Some(w)) if let Some(b) = self.finalized_fault(w) => Value::Bottom(b),
+                Ok(Some(w)) if let Some(b) = self.operand_fault(w, mode) => Value::Bottom(b),
                 // Go evalStateCI: a concrete operand outside an evaluating
                 // disjunct cannot read the speculative value of that disjunct.
                 Ok(Some(w))
@@ -893,6 +912,17 @@ impl Engine {
                     .is_some_and(|e| e.code == crate::error::ErrCode::Cycle))
     }
 
+    // evalStateCI returns an existing child bottom directly in scalar
+    // mode. forSource adds that same bottom again, so CombineErrors
+    // retains its diagnostic but drops the ChildError flag.
+    fn operand_fault(&self, w: VertexId, mode: ReadMode) -> Option<Arc<Bottom>> {
+        let mut b = self.finalized_fault(w)?;
+        if mode == ReadMode::Scalar {
+            Arc::make_mut(&mut b).child_error = true;
+        }
+        Some(b)
+    }
+
     fn read_operand(&mut self, w: VertexId, mode: ReadMode, pos: crate::ir::Pos) -> Value {
         self.record_read(w, None);
         if self.running_comp.is_some() {
@@ -1080,18 +1110,25 @@ impl Engine {
                 return Value::Vertex(w);
             }
         }
-        if mode == ReadMode::Concrete && self.store.v(w).shared {
-            // The operand completes the shared value. The reference
-            // itself still belongs to the enclosing scope.
+        if matches!(mode, ReadMode::Scalar | ReadMode::Concrete) && self.store.v(w).shared {
+            // Go's evalStateCI finalizes a shared reference when scalarKnown
+            // still leaves the target's cycle placeholder. A struct can
+            // reach that state before processing its fields. A list already
+            // has a marker, so only a concrete read needs its elements.
             let t = self.store.deref(w);
             let target = self.store.v(t);
-            if target.status == Status::Expanded && (target.is_struct || target.is_list) {
+            if target.status == Status::Expanded
+                && (target.is_struct || (mode == ReadMode::Concrete && target.is_list))
+            {
                 self.stat_finalize_sharing(w);
                 self.finalize(t);
             }
-            if let Some(b) = self.finalized_fault(w) {
-                return Value::Bottom(b);
-            }
+        }
+        // Processing a reference can reveal a shared target that already
+        // failed. Go's unifyNode checks for child errors after processRef,
+        // without forcing pending fields of a partially evaluated target.
+        if let Some(b) = self.operand_fault(w, mode) {
+            return Value::Bottom(b);
         }
         let value = self.expanded_value(w);
         // A second resolution of an inline selector or index creates
@@ -1537,6 +1574,7 @@ impl Engine {
                     // Go's `NewErrf` at the expression (`c.pos()`).
                     Value::bottom(
                         Bottom::eval(format!("invalid operation {s} ({tok} {})", k.name()))
+                            .at(self.prog.pos(e))
                             .primary(),
                     )
                 }

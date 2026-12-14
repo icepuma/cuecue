@@ -730,6 +730,16 @@ impl Runtime {
             })
     }
 
+    /// Whether a child error reached this value through a failed guard.
+    pub fn propagated_child_error(&self, v: VertexId) -> bool {
+        self.eng
+            .store
+            .v(self.eng.store.deref(v))
+            .err
+            .as_ref()
+            .is_some_and(|b| b.child_error)
+    }
+
     /// The error `v` itself evaluated to, if any: its message and whether it is incomplete.
     pub fn own_error(&mut self, v: VertexId) -> Option<(String, bool)> {
         self.eng.expand(v);

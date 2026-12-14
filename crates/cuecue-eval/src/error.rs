@@ -51,6 +51,8 @@ pub struct Bottom {
     pub primary_is_input: bool,
     /// A field that closedness does not allow (Go's `Bottom.CloseCheck`).
     pub close_check: bool,
+    /// A failed child was the first error returned by a composite value.
+    pub(crate) child_error: bool,
     /// The requested path was absent. An existing field can also be bottom.
     pub not_exists: bool,
     /// Information that needs an enclosing call or a completed value.
@@ -159,6 +161,7 @@ impl Bottom {
             primary: false,
             primary_is_input: false,
             close_check: false,
+            child_error: false,
             not_exists: false,
             deferred: None,
             wrap: 0,
@@ -293,6 +296,7 @@ pub(crate) fn combine(a: Arc<Bottom>, b: Arc<Bottom>) -> Arc<Bottom> {
         return a;
     }
     let mut c = (*a).clone();
+    c.child_error = false;
     c.close_check |= b.close_check;
     c.children.push(b);
     c.arc()

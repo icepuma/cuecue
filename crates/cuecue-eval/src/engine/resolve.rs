@@ -967,17 +967,17 @@ impl Engine {
 
     /// Go's c.value selects a default and unwraps scalars before formatting
     /// a diagnostic. Only a composite carries all its conjunct positions.
-    pub(super) fn value_operand_positions(
-        &mut self,
+    pub(super) fn operand_positions(
+        &self,
         raw: &Value,
         e: ExprId,
-        env: EnvId,
+        source: Option<VertexId>,
     ) -> Vec<Pos> {
         let mut w = match raw {
             Value::Vertex(w) => *w,
-            _ => match self.resolve(e, env) {
-                Ok(Some(w)) => w,
-                _ => return vec![self.prog.pos(e)],
+            _ => match source {
+                Some(w) => w,
+                None => return vec![self.positive_operand_pos(e, None)],
             },
         };
         loop {

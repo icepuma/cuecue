@@ -365,3 +365,153 @@ fn evaluated_bounds_preserve_types_and_simplify_numeric_ranges() -> io::Result<(
     }
     Ok(())
 }
+
+#[test]
+fn comprehension_bindings_link_sources_in_their_own_scope() -> io::Result<()> {
+    for source in [
+        "a: string | [2,3]\nb: a\nout: [for x in [b] if x {1}]",
+        "a: _\nb: a\nout: [for i,x in b {x}]",
+        "a: _\nb: a\nout: [for i in [1] for x in b {x}]",
+        "a: _\nb: a\nout: {for x in [b] {v:x}}",
+        "a: _\nb: a\nout: [for b in [b] {b}]",
+        "a: _\nb: a\nout: [for x in [1] let k = b {k}]",
+        "@experiment(try)\na: _\nb: a\ntry k = b {out:k}",
+        // The condition and the body can still require an alias.
+        "a: _\nb: a\nout: [for x in [b] if b {x}]",
+        "a: _\nb: a\nout: [for x in [1] {b}]",
+    ] {
+        compare(source, &["def", "-"])?;
+        compare(source, &["eval", "-"])?;
+    }
+    Ok(())
+}
+
+#[test]
+fn nested_operators_keep_the_source_of_the_selected_operand() -> io::Result<()> {
+    for source in [
+        "a:1\nx: [if !a {true}]",
+        "a:1\nx: [for i in !a {i}]",
+        "a:1\nx: 2 + !a",
+        "a:1\nx: !(!a)",
+        "a:1\nx: len(+a)",
+        "x: +int8",
+        "x: len(+(uint32))",
+        "x: -int",
+        "x: +(<2)",
+        "a:1\nx: true + +a",
+        "a:+1\nx: [if +a {true}]",
+        "a:-1\nx: len(++a)",
+        "x: len(+(int & 1))",
+        "x: true + +(*1|2)",
+        "x: [if +(+1) {1}]",
+        "a: true\nx: [a][0][:]",
+        "a: string\nx: [1,2][{v:a}.v:]",
+        "a: *int | null\nx: [1,2][:[a][0]]",
+        "a: int\nx: [a][0] == true",
+        "a: _\nx: {v:a}.v + 1",
+        "a: *int | null\nx: a == true",
+        "a: null | *bool\nx: [if a == true {42}]",
+        "a: *(!=1)|1\nx: a + 1",
+        "a: *(int & >1)|null\nx: a < 0",
+        "a: *_ | [int]\nx: a != null",
+        "a: *int8|null\nx: a == true",
+        "a: int & >0\nx: a + 1",
+        "a: >1 & >1\nx: [if a == true {42}]",
+        "a: !=1 & >1\nx: [a][0] + 1",
+        "a: _ & int\nx: {v:a}.v + 1",
+        "a: (true | >1) & >1\nx: a == true",
+    ] {
+        for command in ["def", "eval", "export"] {
+            compare(source, &[command, "-"])?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn comprehension_reads_propagate_existing_child_errors_after_sharing() -> io::Result<()> {
+    for source in [
+        "a: [2,3] & [1,...int]\nout: [if true if [a][0] {1}]",
+        "a: [2,3] & [1,...int]\nout: [for i in [1] for x in {b:a}.b {x}]",
+        "a: [1,...int] & [2,3]\nout: [for x in [a] if x {1}]",
+        "a: [1,...int] & [2,3]\nout: [if ![a][0] {false}]",
+        "a: {n: 1&2}\nout: [if {b:a}.b {1}]",
+    ] {
+        for command in ["def", "eval", "export"] {
+            compare(source, &[command, "-"])?;
+        }
+    }
+    // A read before the conflicting field is finalized can still use
+    // siblings or report an independent error at the comprehension.
+    for source in [
+        "out: [if [a][0][1] {1}]\na: [1&2,true]",
+        "out: [if {b:a}.b.ok {1}]\na: {fail:1&2,ok:true}",
+        "out: [for x in [a] if x.ok {1}]\na: {fail:1&2,ok:true}",
+        "out: [for x in {b:a}.b {x}]\na: [2,3] & [1,...int]",
+        "out: [if ![a][0] {1}]\na: [2,3] & [1,...int]",
+    ] {
+        compare(source, &["eval", "-i", "-"])?;
+    }
+    Ok(())
+}
+
+#[test]
+fn ordered_bounds_validate_struct_alternatives_after_kind_conflicts() -> io::Result<()> {
+    for source in [
+        "a: ([int] | {z:1}) & >1\nout: [for i,x in {b:a}.b {i}]",
+        "a: >1 & ({z:1} | [int])",
+        "a: ({q:2} | {}) & >1",
+        "a: ({z:1} | {z:1}) & >1",
+        "a: ({z:1} | 1) & >1",
+        "a: ({}|false) & >=1 & <=3",
+        "a: ({}|false) & >1 & >2",
+        "a: ({}|false) & >\"b\"",
+        "a: ({}|false) & uint8",
+        "a: >1\na: {}|false",
+        "x: 1\na: ({}|false) & >x",
+        "a: >1 & {z:1}",
+        "a: {z:1} & >1",
+        "a: ({}|false) & !=1",
+        "a: ({z:1}|2) & >1",
+    ] {
+        for command in ["def", "eval", "export"] {
+            compare(source, &[command, "-"])?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn scalar_reads_of_later_fields_distinguish_shared_structs_and_lists() -> io::Result<()> {
+    for source in [
+        "out: [if a {1}]\na: [1&2,3]",
+        "out: [if a {1}]\na: {n:1&2}",
+        "out: [if [a][0] {1}]\na: [2,3] & [1,...int]",
+        "out: [for x in [a] if x {1}]\na: [1&2,3]",
+        "out: [for x in [a] if x {1}]\na: {n:1&2}",
+        "out: ![a][0]\na: {n:1&2}",
+        "out: !b\na: {n:1&2}\nb: a",
+        "out: !b\na: [1&2,3]\nb: a",
+        "out: !a\na: {n:1&2}",
+    ] {
+        compare(source, &["export", "-"])?;
+        compare(source, &["eval", "-i", "-"])?;
+    }
+    Ok(())
+}
+
+#[test]
+fn eval_keeps_members_before_a_guard_propagates_a_child_error() -> io::Result<()> {
+    for expr in [
+        "[if a {1}]",
+        "[1, if !a {1}]",
+        "[1, if a {1}, 2]",
+        "{v:1, if a {q:2}}",
+        "[for x in a {x}]",
+        "[1, if 1 {1}]",
+        "!a",
+    ] {
+        compare(&format!("a: {{n:1&2}}\nout: {expr}"), &["eval", "-i", "-"])?;
+    }
+    Ok(())
+}

@@ -66,8 +66,13 @@ impl Engine {
         }
         match val {
             Value::Top => {}
-            Value::Bottom(b) => {
+            Value::Bottom(mut b) => {
                 typed(self);
+                // processExpr both reports the bottom and inserts it as
+                // a value. The combined error belongs to this expression.
+                if b.child_error {
+                    Arc::make_mut(&mut b).child_error = false;
+                }
                 let b = if b.pos.is_empty() && !(b.primary && b.path.is_some()) {
                     Arc::new((*b).clone().at(pos))
                 } else {
@@ -598,6 +603,28 @@ impl Engine {
             return;
         }
         let Some(value) = self.store.v(v).scalar.clone() else {
+            // Go's validateValue installs the struct marker even after
+            // updateNodeType found a conflict. The bounds already on the
+            // node still compare against that struct, whose kind is bottom.
+            if self.store.v(v).is_struct && self.kind_conflicted(v) {
+                let snapshot = self.message_value(v);
+                let left = self.fmt_value(&Value::Vertex(snapshot));
+                let positions = self.node_positions(v);
+                for i in indices.into_iter().flatten() {
+                    let (c, pos) = self.store.v(v).constraints()[i].clone();
+                    let Value::Bound(op, arg, source) = &c else {
+                        unreachable!("ordered bound")
+                    };
+                    let right = self.fmt_value(arg);
+                    let b = Self::invalid_binary_op(
+                        op.token(),
+                        (&left, Kind::BOTTOM),
+                        (&right, arg.scalar_kind()),
+                    )
+                    .at(*source);
+                    self.add_err(v, bound_first(b, &c, pos, &positions).arc());
+                }
+            }
             return;
         };
         for i in indices.into_iter().flatten() {

@@ -3,7 +3,7 @@
 use super::fields::{FieldRead, FrozenFields};
 use crate::engine::Engine;
 use crate::engine::unify::{NodeCtx, Pending};
-use crate::error::{Bottom, EvalResult};
+use crate::error::{Bottom, EvalResult, Message, MessageArg};
 use crate::ir::{ArcType, Clause, Comprehension, Decl, ExprId, Ir, Pos};
 use crate::label::Label;
 use crate::store::{CloseCtx, ConjExpr, Conjunct, EnvId, PostCheck, Status, VertexId};
@@ -519,8 +519,7 @@ impl Engine {
                             other => {
                                 // Go typeError uses the clause as the primary source
                                 // for a type mismatch and the value for incompleteness.
-                                let raw = source.map(Value::Vertex).unwrap_or(v);
-                                let mut err = self.bool_error(*cond, e, &raw, &other);
+                                let mut err = self.bool_error(*cond, source, &v, &other);
                                 if !err.is_incomplete() {
                                     err = err.first_at(*pos).primary();
                                 }
@@ -719,15 +718,36 @@ impl Engine {
     }
 
     /// An `if` condition that is not a boolean (Go's `typeError`), reported at the value.
-    fn bool_error(&mut self, cond: ExprId, env: EnvId, raw: &Value, v: &Value) -> Bottom {
+    fn bool_error(
+        &mut self,
+        cond: ExprId,
+        source: Option<VertexId>,
+        raw: &Value,
+        v: &Value,
+    ) -> Bottom {
         let s = self.fmt_value(v);
         let k = self.kind_of(v);
-        let b = if !self.is_concrete_deep(v) && k.overlaps(crate::kind::Kind::BOOL) {
+        let b = if k.overlaps(crate::kind::Kind::BOOL) && !self.is_concrete_deep(v) {
             Bottom::incomplete(format!("incomplete bool: {s}"))
         } else {
-            Bottom::eval(format!("cannot use {s} (type {}) as type bool", k.name()))
+            let mismatch =
+                |text: &str| format!("cannot use {text} (type {}) as type bool", k.name());
+            let mut err = Bottom::eval(mismatch(&s));
+            // Go's typeError keeps the operand until the diagnostic is
+            // printed. Children can finish after the guard has failed.
+            if let Value::Vertex(w) = *v
+                && self.store.v(w).status != Status::Final
+                && (self.store.v(w).is_list || self.store.v(w).is_struct)
+            {
+                err.deferred().message = Some(Message {
+                    start: 0,
+                    format: mismatch("%s").into_bytes(),
+                    args: vec![MessageArg::Vertex(self.message_value(w))],
+                });
+            }
+            err
         };
-        let positions = self.value_operand_positions(raw, cond, env);
+        let positions = self.operand_positions(raw, cond, source);
         b.at_all(&positions).primary_if_placed()
     }
 }

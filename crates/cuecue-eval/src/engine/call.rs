@@ -267,7 +267,7 @@ impl Engine {
             let origin = &mut origins[i];
             if origin.form == ArgumentForm::Value {
                 origin.pos = self
-                    .closed_scalar_pos(&value, inner, origin.source)
+                    .preserved_scalar_pos(arg, &value, inner, origin.source)
                     .unwrap_or_else(|| {
                         self.arg_pos(&value, Some((arg, env)))
                             .first()
@@ -286,14 +286,26 @@ impl Engine {
         self.call_func_as((f, &types), vals, origins, None, (args, env), src)
     }
 
-    /// Closing a scalar preserves its source, even through aliases. A
+    /// Unary plus and close preserve the operand's source. A
     /// resolved vertex can legitimately have no position (for example top).
-    pub(super) fn closed_scalar_pos(
+    pub(super) fn preserved_scalar_pos(
         &self,
+        expr: ExprId,
         value: &Value,
         called: Option<CallOrigin>,
         source: Option<VertexId>,
     ) -> Option<Pos> {
+        if matches!(value, Value::Num(_))
+            && matches!(
+                self.prog.ir(expr),
+                Ir::Unary {
+                    op: crate::ir::UnOp::Pos,
+                    ..
+                }
+            )
+        {
+            return Some(self.positive_operand_pos(expr, source));
+        }
         let call = called?;
         if matches!(value, Value::Vertex(_) | Value::Bottom(_))
             || self.registry.lookup("", "close") != Some(call.func)

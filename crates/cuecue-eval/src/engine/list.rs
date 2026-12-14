@@ -60,6 +60,13 @@ impl Engine {
                         }
                     }
                     Err(b) => {
+                        // Go inserts each element before evaluating the next
+                        // comprehension. Keep that prefix on a fatal error.
+                        // A suspended literal will retry from the beginning.
+                        if !b.is_incomplete() && !items.is_empty() {
+                            self.store.vm(v).is_list = true;
+                            self.insert_list_items(v, items, close, pos);
+                        }
                         let p = Pending::Conj(Conjunct {
                             expr: ConjExpr::Expr(e),
                             env,
@@ -71,7 +78,7 @@ impl Engine {
                 },
             }
         }
-        // Only a completed literal supplies a list marker and its elements.
+        // Only a completed literal supplies length and tail constraints.
         self.store.vm(v).is_list = true;
         ctx.progress += 1;
         let n = u32::try_from(items.len()).unwrap_or(u32::MAX);
@@ -103,6 +110,19 @@ impl Engine {
                 close: rc,
             });
         }
+        self.insert_list_items(v, items, close, pos);
+        // Go inserts the elements before comparing lengths. Even an
+        // incompatible list contributes constraints on existing elements.
+        self.record_list_len(v, n, pos, rest.is_none() && closed, false);
+    }
+
+    fn insert_list_items(
+        &mut self,
+        v: VertexId,
+        items: Vec<Conjunct>,
+        close: CloseCtx,
+        pos: crate::ir::Pos,
+    ) {
         for (i, c) in items.into_iter().enumerate() {
             let label = Label::index(u32::try_from(i).unwrap_or(u32::MAX));
             let cc = self.child_ctx(c.close, label, u32::MAX);
@@ -115,9 +135,6 @@ impl Engine {
                 pos,
             );
         }
-        // Go inserts the elements before comparing lengths. Even an
-        // incompatible list contributes constraints on existing elements.
-        self.record_list_len(v, n, pos, rest.is_none() && closed, false);
     }
 
     /// Go processListLit and processListVertex compare each contribution at the
