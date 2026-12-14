@@ -236,6 +236,16 @@ impl Context {
         self.rt.reference(v.0)
     }
 
+    /// Go's `Value.ReferencePath`. Get the root and absolute path of a single
+    /// reference. The root can belong to an imported package. Use
+    /// `ctx.lookup_path(root, &path.selectors())` to access the target.
+    pub fn reference_path(&mut self, v: Value) -> Option<(Value, crate::Path)> {
+        let (root, labels) = self.rt.reference_path(v.0)?;
+        let path =
+            crate::Path::from_selectors(labels.into_iter().map(|l| self.rt.path_selector(l)))?;
+        Some((Value::new(root), path))
+    }
+
     /// Go's `cue.Dereference`: what `v` refers to when its single conjunct is a reference
     /// (resolved in that conjunct's environment, so it works below an unresolved
     /// disjunction), else `v`. A failed resolution returns an error value at the original path.

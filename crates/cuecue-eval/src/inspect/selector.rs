@@ -1,8 +1,8 @@
 use super::{ArcType, Selector};
 
 impl<'a> Selector<'a> {
-    // Go's adt.Feature reserves four tag bits and the wildcard.
-    pub(crate) const MAX_INDEX: u32 = (1 << 28) - 2;
+    /// Largest list index. Go's adt.Feature reserves four tag bits and the wildcard.
+    pub const MAX_INDEX: u32 = (1 << 28) - 2;
 
     /// Reports whether this selector specifies a constraint, including a pattern.
     pub fn is_constraint(self) -> bool {
@@ -117,7 +117,9 @@ impl<'a> Selector<'a> {
         self.forms().2
     }
 
-    pub(crate) fn unconstrained(self) -> Self {
+    /// Remove an optional or required constraint from this selector.
+    #[must_use]
+    pub fn unconstrained(self) -> Self {
         self.forms().0
     }
 

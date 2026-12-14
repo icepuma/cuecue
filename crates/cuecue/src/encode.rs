@@ -7,6 +7,14 @@ use serde::ser::{self, Serialize, Serializer};
 
 use crate::{Context, Error, MAX_NESTING_DEPTH, Value};
 
+/// Options for [`Context::encode_with`].
+#[derive(Clone, Copy, Debug, Default)]
+pub struct EncodeOptions {
+    /// Encode `None` as `_` instead of `null`, including in nested values.
+    /// Unit values still encode as `null`.
+    pub nil_is_any: bool,
+}
+
 impl Context {
     /// Encode a Serde value as CUE data without parsing source text.
     ///
@@ -16,7 +24,17 @@ impl Context {
     /// characters, integers or unit variants. Maps are sorted by label.
     /// Non-finite floats and values nested more than 10,000 levels fail.
     pub fn encode<T: Serialize + ?Sized>(&mut self, value: &T) -> Result<Value, Error> {
+        self.encode_with(value, EncodeOptions::default())
+    }
+
+    /// Encode a Serde value using the supplied options.
+    pub fn encode_with<T: Serialize + ?Sized>(
+        &mut self,
+        value: &T,
+        options: EncodeOptions,
+    ) -> Result<Value, Error> {
         let expr = value.serialize(Encoder {
+            options,
             rt: &mut self.rt,
             depth: 0,
         })?;
@@ -26,6 +44,7 @@ impl Context {
 
 struct Encoder<'a> {
     rt: &'a mut Runtime,
+    options: EncodeOptions,
     depth: usize,
 }
 
@@ -43,7 +62,13 @@ fn nested(depth: usize) -> Result<usize, Error> {
 impl Encoder<'_> {
     fn child<T: Serialize + ?Sized>(&mut self, value: &T) -> Encoded {
         let depth = nested(self.depth)?;
-        grow_stack(|| value.serialize(Encoder { rt: self.rt, depth }))
+        grow_stack(|| {
+            value.serialize(Encoder {
+                rt: self.rt,
+                depth,
+                options: self.options,
+            })
+        })
     }
 
     fn number(&mut self, text: &str) -> Encoded {
@@ -139,7 +164,11 @@ impl<'a> Serializer for Encoder<'a> {
     }
 
     fn serialize_none(self) -> Encoded {
-        self.serialize_unit()
+        if self.options.nil_is_any {
+            Ok(self.rt.host_top())
+        } else {
+            self.serialize_unit()
+        }
     }
 
     fn serialize_some<T: Serialize + ?Sized>(mut self, value: &T) -> Encoded {

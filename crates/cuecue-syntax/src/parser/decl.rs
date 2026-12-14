@@ -25,6 +25,13 @@ struct PendingField {
     start: u32,
 }
 impl Parser<'_> {
+    pub(super) fn single_decl(&mut self, decl: Decl) -> Slice<Decl> {
+        let start =
+            u32::try_from(self.ast.decls.len()).expect("declarations fit in the source file");
+        self.ast.decls.push(decl);
+        Slice::new(start, 1)
+    }
+
     pub(super) fn consume_decl_comma(&mut self) {
         if self.at_comma("struct literal", &[T::RBrace, T::Eof]) {
             self.next();
@@ -330,9 +337,7 @@ impl Parser<'_> {
                 span: Span::new(f.start, end),
             };
             attrs = Slice::EMPTY;
-            #[allow(clippy::cast_possible_truncation)]
-            let decls = Slice::new(self.ast.decls.len() as u32, 1);
-            self.ast.decls.push(Decl::Field(field));
+            let decls = self.single_decl(Decl::Field(field));
             value = self.alloc(
                 ExprKind::Struct {
                     decls,

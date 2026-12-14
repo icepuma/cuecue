@@ -1,6 +1,6 @@
 # cuecue status and handoff
 
-Snapshot: 2026-12-13. Branch `claude/repo-cleanup-2ecc97`, PR
+Snapshot: 2026-12-14. Branch `claude/repo-cleanup-2ecc97`, PR
 [icepuma/cuecue#1](https://github.com/icepuma/cuecue/pull/1) into an empty `main`.
 Tick items off here as they land; keep this file current when you hand over.
 
@@ -152,6 +152,11 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       Keep its lexical scope, declaration order and value in diagnostics.
 - [x] Compile in-memory files with enclosing scopes, import paths and optional
       builtin inference. Test shadowing, hidden names and escaped imports.
+- [x] Parse paths independently of lookup with `parse_path`. Keep quoted
+      labels distinct from definitions and hidden fields. Report invalid
+      expressions separately from missing fields.
+- [x] Return the root value and owned path from `Context::reference_path`.
+      Preserve the imported package instance and the scope of field references.
 - [x] Compare and format typed paths. Select optional and required definitions,
       hidden fields, indices and wildcards. Test the scope of hidden definitions.
 - [x] Return evaluated filters, selectors and combined constraints from
@@ -160,6 +165,8 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 - [x] Apply list and field patterns in registration order. Check numeric
       bounds for concrete indices and the wildcard. Test default branches,
       string alternatives and diagnostic order against Go.
+- [x] Support `NilIsAny` with `Context::encode_with`. Encode `None` as
+      `_` when requested. Preserve `null` for unit values and default calls.
 - [x] Provide `Context::encode` and `Context::decode` with the default
       `serde` feature. Check 13 cases for bytes, numeric limits, signed zero,
       enums, maps, schema constraints, defaults and nesting depth.

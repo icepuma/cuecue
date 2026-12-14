@@ -18,6 +18,11 @@ impl Runtime {
         HostExpr(self.eng.prog.add(ir, Pos::NONE))
     }
 
+    /// The unconstrained CUE value `_`.
+    pub fn host_top(&mut self) -> HostExpr {
+        self.host(Ir::Top)
+    }
+
     /// `null`.
     pub fn host_null(&mut self) -> HostExpr {
         self.host(Ir::Null)

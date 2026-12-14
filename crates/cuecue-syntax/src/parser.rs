@@ -141,6 +141,29 @@ pub fn parse_file(src: &str, file: FileId) -> ParseResult {
 
 /// Parses a CUE file.
 pub fn parse_file_with(src: &str, file: FileId, opts: &ParseOptions) -> ParseResult {
+    parse(src, file, opts, Parser::parse_file)
+}
+
+/// Parse one expression, as in Go's `parser.ParseExpr`. The file contains
+/// a single [`Decl::Embed`] on success. Explicit trailing commas are errors.
+pub fn parse_expr(src: &str, file: FileId) -> ParseResult {
+    parse(src, file, &ParseOptions::default(), |p| {
+        p.scanner.set_functions(p.exp.functions);
+        let expr = p.parse_rhs();
+        if p.tok.is_inserted_comma() {
+            p.next();
+        }
+        p.expect(T::Eof);
+        p.ast.file.decls = p.single_decl(Decl::Embed(expr));
+    })
+}
+
+fn parse<'a>(
+    src: &'a str,
+    file: FileId,
+    opts: &ParseOptions,
+    run: impl FnOnce(&mut Parser<'a>),
+) -> ParseResult {
     if u32::try_from(src.len()).is_err() {
         return ParseResult {
             ast: Ast::default(),
@@ -154,7 +177,7 @@ pub fn parse_file_with(src: &str, file: FileId, opts: &ParseOptions) -> ParseRes
         };
     }
     let mut p = Parser::new(src, file, opts);
-    p.parse_file();
+    run(&mut p);
     if let Some(t) = p.cmt.take() {
         t.finish(&mut p.ast);
     }

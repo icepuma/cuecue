@@ -397,7 +397,10 @@ impl Runtime {
         let mut values = Vec::with_capacity(elems.len());
         let mut references = Vec::with_capacity(elems.len());
         for (x, _) in elems {
-            references.push(self.expr_reference(x, c.env));
+            references.push(
+                self.expr_reference(x, c.env)
+                    .map(|r| self.describe_reference(r)),
+            );
             // Detached: a reference to an enclosing definition is not a structural cycle here.
             let t = self.eng.store.new_vertex(Label::index(0), None);
             let tx = self.eng.store.vm(t);
@@ -651,6 +654,22 @@ impl Runtime {
 
     /// If `v` is declared by exactly one reference (`x: #A`, `x: pkg.#B`), where it points.
     pub fn reference(&mut self, v: VertexId) -> Option<Reference> {
+        self.reference_path(v).map(|r| self.describe_reference(r))
+    }
+
+    fn describe_reference(&self, (root, labels): (VertexId, Vec<Label>)) -> Reference {
+        let package = self
+            .eng
+            .pkgs
+            .iter()
+            .find(|p| p.root == Some(root))
+            .map_or_else(String::new, |p| p.path.clone());
+        let path = labels.into_iter().map(|l| self.label_selector(l)).collect();
+        Reference { package, path }
+    }
+
+    /// The actual root and typed labels of a single reference (Go's `ReferencePath`).
+    pub fn reference_path(&mut self, v: VertexId) -> Option<(VertexId, Vec<Label>)> {
         if self.eng.store.v(v).evaluated_data() {
             return None;
         }
@@ -681,7 +700,7 @@ impl Runtime {
         &mut self,
         e: crate::ir::ExprId,
         env: crate::store::EnvId,
-    ) -> Option<Reference> {
+    ) -> Option<(VertexId, Vec<Label>)> {
         // A name or import, possibly with selectors and indices (Go's `reference` follows
         // `IndexExpr` with the label of the evaluated index); not a selection from an
         // inline expression (`({a: 1} & {}).a`).
@@ -704,51 +723,39 @@ impl Runtime {
             }
         }
         sels.reverse();
-        let pkg_of = |rt: &Self, mut root: VertexId| {
-            while let Some(p) = rt.eng.store.v(root).parent {
-                root = p;
-            }
-            rt.eng
-                .pkgs
-                .iter()
-                .find(|p| p.root == Some(root))
-                .map_or_else(String::new, |p| p.path.clone())
-        };
-        let sel = |rt: &Self, ls: Vec<Label>| -> Vec<String> {
-            ls.into_iter().map(|l| l.selector(&rt.eng.int)).collect()
-        };
-        match self.eng.prog.ir(base).clone() {
-            // The path as written (Go's `ReferencePath`): the frame the name is found in,
-            // the name and the selectors. It needs no evaluation, so it also works where
-            // the frame is an unresolved disjunction.
+        // A field reference starts at its lexical frame, even when its target
+        // is shared with another value or lies inside an unresolved disjunction.
+        let (frame, label) = match *self.eng.prog.ir(base) {
             Ir::FieldRef { up, label } => {
-                let fe = self.eng.env_up(env, up);
-                let fv = self.eng.store.env(fe).vertex;
-                // Not a comprehension variable's frame or a value made by `expr` (detached
-                // vertices), which have no path.
-                if self.eng.store.v(fv).parent.is_some()
-                    || self.eng.pkgs.iter().any(|p| p.root == Some(fv))
+                let frame = self.eng.store.env(self.eng.env_up(env, up)).vertex;
+                // Comprehension variables and remade expression frames have no
+                // package path of their own. Follow the binding to its target.
+                if self.eng.store.v(frame).parent.is_none()
+                    && !self.eng.pkgs.iter().any(|p| p.root == Some(frame))
                 {
-                    let package = pkg_of(self, fv);
-                    let mut ls = self.eng.path_of(fv);
-                    ls.push(label);
-                    ls.extend(sels);
-                    let path = sel(self, ls);
-                    return Some(Reference { package, path });
+                    let target = self.eng.resolve(e, env).ok()??;
+                    return Some((self.root_of(target), self.eng.path_of(target)));
                 }
+                (frame, Some(label))
             }
-            Ir::Import(p) => {
-                let package = self.eng.pkgs.get(p.0 as usize)?.path.clone();
-                let path = sel(self, sels);
-                return Some(Reference { package, path });
+            Ir::LabelRef { up } => (self.eng.store.env(self.eng.env_up(env, up)).vertex, None),
+            Ir::ValueRef {
+                up,
+                field_alias: true,
+            } => {
+                let frame = self.eng.store.env(self.eng.env_up(env, up));
+                (frame.vertex, frame.label)
             }
+            // The scope operand made by Expr. Host literals lower their
+            // embedded vertices to ConjExpr::Value before inspection.
+            Ir::Vertex(scope) => (scope, None),
+            Ir::Import(p) => return Some((self.eng.pkg_root(p), sels)),
             _ => return None,
-        }
-        // A frame outside any package (a comprehension variable): the resolved target.
-        let target = self.eng.resolve(e, env).ok()??;
-        let package = pkg_of(self, target);
-        let path = sel(self, self.eng.path_of(target));
-        Some(Reference { package, path })
+        };
+        let mut path = self.eng.path_of(frame);
+        path.extend(label);
+        path.extend(sels);
+        Some((self.root_of(frame), path))
     }
 
     /// The errors of `v`, definitions and hidden fields included (Go's `Value.Validate` with

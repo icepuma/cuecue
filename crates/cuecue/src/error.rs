@@ -33,14 +33,20 @@ impl Error {
     }
 
     pub(crate) fn msg(msg: impl Into<String>) -> Error {
+        Self::messages(std::iter::once(msg.into()))
+    }
+
+    pub(crate) fn messages(messages: impl Iterator<Item = String>) -> Error {
         Error {
-            diagnostics: vec![Diagnostic {
-                path: String::new(),
-                msg: msg.into(),
-                positions: Vec::new(),
-                primary: false,
-                incomplete: false,
-            }],
+            diagnostics: messages
+                .map(|msg| Diagnostic {
+                    path: String::new(),
+                    msg,
+                    positions: Vec::new(),
+                    primary: false,
+                    incomplete: false,
+                })
+                .collect(),
         }
     }
 }

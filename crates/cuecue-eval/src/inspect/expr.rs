@@ -1,6 +1,6 @@
 //! A value's top-level expression and its operands as values (Go's `cue.Value.Expr`).
 
-use crate::ir::{ArcType, BinOp, BoundOp, Decl, ExprId, Ir, StructLit, UnOp};
+use crate::ir::{ArcType, BinOp, BoundOp, Decl, ExprId, Ir, Pos, StructLit, UnOp};
 use crate::kind::{DefaultMode, Kind};
 use crate::label::Label;
 use crate::runtime::Runtime;
@@ -143,8 +143,7 @@ impl Runtime {
         };
         // Like Go's `remakeValue`, a value remade here takes the place of `v`: its label
         // and parent, so that paths and references through it are `v`'s. Only values made
-        // by this call: an operand may be an existing vertex, such as a reference's frame,
-        // and re-parenting that could make a cycle.
+        // by this call: re-parenting an existing vertex could make a cycle.
         let (label, parent) = (self.eng.store.v(v).label, self.eng.store.v(v).parent);
         for &x in &xs {
             let y = self.eng.store.v(x);
@@ -332,6 +331,10 @@ impl Runtime {
             Ir::FieldRef { up, label } => {
                 let scope = self.eng.env_up(env, up);
                 let scope = self.eng.store.env(scope).vertex;
+                // Go remakes a NodeLink here. The operand takes the referring
+                // field's path but still points to the original lexical frame.
+                let link = self.eng.prog.add(Ir::Vertex(scope), Pos::NONE);
+                let scope = self.remake(link, env, CloseCtx::default());
                 let s = label.selector(&self.eng.int);
                 (
                     Op::Selector,
