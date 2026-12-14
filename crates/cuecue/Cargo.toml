@@ -13,6 +13,7 @@ registry = ["cuecue-load/registry", "dep:cuecue-registry"]
 serde = ["dep:serde"]
 
 [dependencies]
+codespan-reporting = { workspace = true, optional = true }
 cuecue-encoding = { path = "../cuecue-encoding" }
 cuecue-eval = { path = "../cuecue-eval" }
 cuecue-format = { path = "../cuecue-format" }

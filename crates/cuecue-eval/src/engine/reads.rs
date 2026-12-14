@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::Engine;
-use crate::ir::{Decl, Ir};
+use crate::ir::{Decl, Ir, ListElem};
 use crate::store::{ConjExpr, KindExpr, Status, Store};
 use crate::value::Value;
 use crate::{Label, Runtime, VertexId};
@@ -118,12 +118,13 @@ impl Runtime {
             let label = eng.store.v(field).label;
             if !affected.contains(&label)
                 && let Some(old) = eng.store.arc(previous_root, label)
-                && eng.reuse_scalar(old, field)
+                && eng.reuse_field(old, field)
             {
                 reused.insert(label);
             }
         }
-        // A reused field never runs its tasks. Preserve its reads for the next edit.
+        // A reused leaf never runs its tasks. Preserve the whole field's reads
+        // even when other leaves still need evaluation.
         if let Some(t) = &mut eng.tracking {
             for (&input, readers) in &previous.readers {
                 for &label in readers.iter().flatten() {
@@ -188,12 +189,47 @@ impl Engine {
         })
     }
 
-    // Only copy an independent scalar. A vertex, closure, validator or error
-    // can still point into the old generation. Only a direct contributor
-    // has an unambiguous corresponding position in this generation.
-    fn reuse_scalar(&mut self, old: VertexId, field: VertexId) -> bool {
+    fn static_container(&self, v: VertexId) -> bool {
+        if let [c] = self.store.v(v).conjuncts.as_slice()
+            && let ConjExpr::Expr(e) = c.expr
+            && let Ir::List { elems, .. } = self.prog.ir(e)
+        {
+            return elems.iter().all(|item| matches!(item, ListElem::Expr(_)));
+        }
+        self.static_fields(v)
+    }
+
+    // Rebuild containers in the new generation so that environments, closure
+    // groups and positions stay local. Expanding static declarations creates
+    // arcs without running the leaf expressions. Finalization still checks
+    // the whole container, including any leaves we could not reuse.
+    fn reuse_field(&mut self, old: VertexId, field: VertexId) -> bool {
         let src = self.store.v(old);
         let dst = self.store.v(field);
+        if src.status != Status::Final
+            || dst.status != Status::Unprocessed
+            || src.arc_type != dst.arc_type
+            || src.forward.is_some()
+            || self.fault(old).is_some()
+            || src.is_disjunction
+        {
+            return false;
+        }
+        if src.is_struct || src.is_list {
+            if src.arcs.is_empty() || !self.static_container(old) || !self.static_container(field) {
+                return false;
+            }
+            self.expand(field);
+            let mut reused = false;
+            for i in 0..self.store.v(field).arcs.len() {
+                let child = self.store.v(field).arcs[i];
+                if let Some(prior) = self.store.arc(old, self.store.v(child).label) {
+                    reused |= super::grow_stack(|| self.reuse_field(prior, child));
+                }
+            }
+            return reused;
+        }
+        // Only a direct contributor has an unambiguous corresponding position.
         let ([from], [to]) = (src.conjuncts.as_slice(), dst.conjuncts.as_slice()) else {
             return false;
         };
@@ -207,13 +243,7 @@ impl Engine {
         else {
             return false;
         };
-        if src.status != Status::Final
-            || dst.status != Status::Unprocessed
-            || src.arc_type != dst.arc_type
-            || src.forward.is_some()
-            || src.err.is_some()
-            || src.is_disjunction
-            || !src.constraints().is_empty()
+        if !src.constraints().is_empty()
             || src.kind_expr != KindExpr::Scalar
             || src.pos != [self.prog.pos(*x)]
             || src.scalar_pos != self.prog.pos(*x)

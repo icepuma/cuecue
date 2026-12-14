@@ -353,6 +353,8 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 - [x] Expose input notes and the primary position separately. Suggest a
       unique public sibling field one edit away in `Diagnostic::help`.
       Keep the CUE message and its display unchanged.
+- [x] Add optional `codespan-reporting` labels and notes. Test byte columns,
+      Unicode characters, end of file and unresolved filenames.
 
 ### CLI
 
@@ -726,7 +728,10 @@ The same four Go timeouts from the run at `179d608a` remain failures.
 
 ### Remaining work
 
-- [ ] Extend field reuse beyond completed scalars with a single source.
+- [x] Reuse completed leaves inside static lists and structs, including
+      fields split between struct declarations. Rebuild the containers to
+      retain current environments and positions.
+- [ ] Extend reuse to dynamic declarations and constrained values.
       `Context::build_incremental` tracks actual reads, invalidates dependent
       fields and preserves old values. Check diagnostics, positions, imports
       and unchanged values against fresh builds after each edit.

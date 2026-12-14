@@ -50,3 +50,48 @@ fn only_suggest_unique_public_fields() {
         );
     }
 }
+
+#[cfg(feature = "codespan-reporting")]
+#[test]
+fn codespan_resolves_byte_columns_and_carries_help() {
+    use codespan_reporting::{diagnostic::LabelStyle, files::SimpleFiles};
+    let src = "cfg:{port:80}\nπ:cfg.porr";
+    let error = failure(src);
+    let mut files = SimpleFiles::new();
+    let id = files.add("input.cue", src);
+    let d = &error.diagnostics[0];
+    let report = d.to_codespan(&files, |name| (name == "./input.cue").then_some(id));
+    assert_eq!(report.message, "π: undefined field: porr");
+    assert_eq!(report.notes, ["Did you mean port?"]);
+    assert_eq!(report.labels.len(), 2);
+    assert_eq!(report.labels[0].style, LabelStyle::Primary);
+    assert_eq!(
+        report.labels[0].range.start,
+        src.find("porr").expect("selector")
+    );
+    assert_eq!(report.labels[1].style, LabelStyle::Secondary);
+    assert_eq!(report.labels[1].range, 0..1);
+}
+
+#[cfg(feature = "codespan-reporting")]
+#[test]
+fn codespan_preserves_unresolved_inputs_and_utf8_boundaries() {
+    use codespan_reporting::{diagnostic::LabelStyle, files::SimpleFiles};
+    let mut files = SimpleFiles::new();
+    let id = files.add("a:b", "π\n");
+    let mut d = failure("x:1\nx:2").diagnostics.remove(0);
+    d.positions = ["a:b:1:1", "a:b:1:2", "a:b:2:1", "other:1:1", "1:0"]
+        .map(String::from)
+        .into();
+    let report = d.to_codespan(&files, |name| (name == "a:b").then_some(id));
+    assert_eq!(report.notes, ["a:b:1:2", "other:1:1", "1:0"]);
+    assert_eq!(report.labels.len(), 2);
+    assert_eq!(report.labels[0].range, 0..2);
+    assert_eq!(report.labels[1].range, 3..3);
+    assert!(
+        report
+            .labels
+            .iter()
+            .all(|l| l.style == LabelStyle::Secondary)
+    );
+}

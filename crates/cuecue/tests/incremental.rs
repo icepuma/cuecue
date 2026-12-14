@@ -96,3 +96,108 @@ fn temporary_reads_survive_a_generation_of_reuse() -> Result<(), Box<dyn std::er
     }
     Ok(())
 }
+
+#[test]
+fn nested_struct_reuse_preserves_reads_across_edits() -> Result<(), Box<dyn std::error::Error>> {
+    let mut ctx = Context::new();
+    let input = |base, scratch| {
+        package(&format!(
+            "base: {base}\nscratch: {scratch}\nstable: {{a: 1, b: a+1}}\nconfig: {{inner: {{value: base*2}}}}\nresult: config.inner.value+1"
+        ))
+    };
+    let first = ctx.build_incremental(&input(3, 0)?, None)?;
+    let second = ctx.build_incremental(&input(3, 1)?, Some(&first))?;
+    for label in ["stable", "config", "result"] {
+        assert!(
+            second.reused_fields().iter().any(|name| name == label),
+            "{label}"
+        );
+    }
+    let edited = input(7, 1)?;
+    let third = ctx.build_incremental(&edited, Some(&second))?;
+    assert!(third.reused_fields().iter().any(|name| name == "stable"));
+    assert!(
+        !third
+            .reused_fields()
+            .iter()
+            .any(|name| matches!(name.as_str(), "config" | "result"))
+    );
+    let mut cold = ctx.fresh();
+    let expected = cold.build(&edited)?;
+    assert_eq!(ctx.export_json(third.value())?, cold.export_json(expected)?);
+    for build in [first, second] {
+        let leaf = ctx
+            .lookup(build.value(), "config.inner.value")
+            .expect("old leaf");
+        assert_eq!(ctx.int64(leaf)?, 6);
+    }
+    Ok(())
+}
+
+#[test]
+fn reused_struct_has_current_source_and_conflict_positions()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mut ctx = Context::new();
+    let first = ctx.build_incremental(&package("pad: 0, cfg: {inner: {n: 2+3}}")?, None)?;
+    let edited = package("pad: 10000, cfg: {inner: {n: 2+3}}")?;
+    let second = ctx.build_incremental(&edited, Some(&first))?;
+    assert!(second.reused_fields().iter().any(|name| name == "cfg"));
+    let mut cold = ctx.fresh();
+    let expected = cold.build(&edited)?;
+    let path = "cfg.inner.n";
+    let before = ctx.position(first.value(), path).expect("old label");
+    let after = ctx.position(second.value(), path).expect("new label");
+    assert_ne!(before, after);
+    assert_eq!(Some(after), cold.position(expected, path));
+    let leaf = ctx.lookup(second.value(), path).expect("new leaf");
+    let source = ctx.source(leaf).expect("field declaration");
+    assert_eq!(source.text(), "n: 2+3");
+    assert!(source.src.contains("pad: 10000"));
+
+    let conflict = |ctx: &mut Context, root| -> Result<_, cuecue::Error> {
+        let other = ctx.compile_str("conflict.cue", "cfg: inner: n: 9")?;
+        let merged = ctx.unify(&[root, other]);
+        Ok(ctx.export_json(merged).expect_err("conflicting leaf"))
+    };
+    assert_eq!(
+        conflict(&mut ctx, second.value())?,
+        conflict(&mut cold, expected)?
+    );
+    Ok(())
+}
+
+#[test]
+fn lists_and_split_structs_keep_dependencies_after_partial_reuse()
+-> Result<(), Box<dyn std::error::Error>> {
+    let source = |base, edit| {
+        package(&format!(
+            "base: {base}\nedit: {edit}\nitems: [base*2, {{n: base+1}}, ...int]\nconfig: {{x: base+2}}\nconfig: {{y: *3 | int}}\ntotal: items[1].n + config.x"
+        ))
+    };
+    let mut ctx = Context::new();
+    let mut previous = None;
+    for (base, edit) in [(2, 0), (2, 1000), (4, 1000)] {
+        let instance = source(base, edit)?;
+        let build = ctx.build_incremental(&instance, previous.as_ref())?;
+        let mut cold = ctx.fresh();
+        let fresh = cold.build(&instance)?;
+        assert_eq!(ctx.export_json(build.value())?, cold.export_json(fresh)?);
+        if previous.is_some() {
+            for field in ["items", "config", "total"] {
+                assert_eq!(
+                    build.reused_fields().iter().any(|name| name == field),
+                    base == 2,
+                    "{field}"
+                );
+            }
+        }
+        let extend = |ctx: &mut Context, root| -> Result<_, cuecue::Error> {
+            let other = ctx.compile_str("extra.cue", r#"items: [_, _, "wrong"]"#)?;
+            let merged = ctx.unify(&[root, other]);
+            Ok(ctx.export_json(merged).expect_err("rest must be int"))
+        };
+        assert_eq!(extend(&mut ctx, build.value())?, extend(&mut cold, fresh)?);
+        previous = Some(build);
+    }
+    Ok(())
+}

@@ -28,6 +28,60 @@ pub struct InputNote<'a> {
 }
 
 impl Diagnostic {
+    /// Convert this diagnostic for a host that uses `codespan-reporting`.
+    /// Resolve each displayed CUE filename to its ID in the host's source files.
+    /// Use the same source versions that produced the error. CUE reports a
+    /// start position, so each label covers one character or the end of file.
+    /// Locations that cannot be resolved remain visible as notes.
+    #[cfg(feature = "codespan-reporting")]
+    pub fn to_codespan<'a, F: codespan_reporting::files::Files<'a>>(
+        &self,
+        files: &'a F,
+        mut resolve: impl FnMut(&str) -> Option<F::FileId>,
+    ) -> codespan_reporting::diagnostic::Diagnostic<F::FileId> {
+        use codespan_reporting::diagnostic::{Diagnostic, Label};
+        let mut report = Diagnostic::error().with_message(if self.path.is_empty() {
+            self.msg.clone()
+        } else {
+            format!("{}: {}", self.path, self.msg)
+        });
+        let mut location = |position: &str| {
+            let (prefix, col) = position.rsplit_once(':')?;
+            let (name, line) = prefix.rsplit_once(':').unwrap_or(("", prefix));
+            let id = resolve(name)?;
+            let line = files
+                .line_range(id, line.parse::<usize>().ok()?.checked_sub(1)?)
+                .ok()?;
+            let start = line
+                .start
+                .checked_add(col.parse::<usize>().ok()?.checked_sub(1)?)?;
+            let source = files.source(id).ok()?;
+            let text = source.as_ref();
+            if start == line.end && start != text.len() {
+                return None;
+            }
+            let width = text
+                .get(start..line.end)?
+                .chars()
+                .next()
+                .map_or(0, char::len_utf8);
+            Some((id, start..start + width))
+        };
+        for (i, pos) in self.positions.iter().enumerate() {
+            if let Some((id, range)) = location(pos) {
+                report.labels.push(if self.primary && i == 0 {
+                    Label::primary(id, range)
+                } else {
+                    Label::secondary(id, range)
+                });
+            } else {
+                report.notes.push(pos.clone());
+            }
+        }
+        report.notes.extend(self.help.iter().cloned());
+        report
+    }
+
     /// The location of the error itself, if present.
     pub fn primary_position(&self) -> Option<&str> {
         self.positions

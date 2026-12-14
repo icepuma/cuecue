@@ -21,7 +21,7 @@ impl IncrementalBuild {
         self.value
     }
 
-    /// Top-level selectors whose evaluated state came from the previous build.
+    /// Top-level selectors with at least one result reused from the previous build.
     pub fn reused_fields(&self) -> &[String] {
         &self.reused
     }
@@ -30,8 +30,8 @@ impl IncrementalBuild {
 impl Context {
     /// Build and evaluate an instance, recording dependencies for the next edit.
     /// Pass the last result as `previous`. A different context starts a fresh build.
-    /// Changes to package scope or imports require new name resolution. Only
-    /// completed scalar fields with unchanged inputs can currently be reused.
+    /// Changes to package scope or imports require new name resolution. Reuse includes
+    /// completed scalar leaves inside static structs and lists with unchanged inputs.
     /// As with [`Context::build`], inspect the value to get evaluation errors.
     pub fn build_incremental(
         &mut self,
