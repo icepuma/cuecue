@@ -131,8 +131,8 @@ pub(crate) struct NodeCtx {
     pub(crate) queue: std::collections::VecDeque<Task>,
     /// The terms of disjunctions this disjunct chose, added once the other conjuncts are in
     /// (Go evaluates the disjuncts after the rest of the node).
-    /// Keep the source expression and whether the term is new to this overlay.
-    terms: std::collections::VecDeque<(ExprId, EnvId, CloseCtx, ExprId, bool)>,
+    /// Keep the source expression and the number of newer choices.
+    terms: std::collections::VecDeque<(ExprId, EnvId, CloseCtx, ExprId, usize)>,
     /// Live source, number of conjuncts copied, placement and intervening parents.
     pub(crate) embeds: Vec<(VertexId, usize, CloseCtx, Vec<VertexId>)>,
     /// A `_` (or a validator of any kind) was unified in (Go's `nodeContext.hasTop`).
@@ -476,6 +476,16 @@ impl Engine {
                 wait.reads
                     .iter()
                     .any(|&(w, label)| self.read_ready(w, label))
+                    // OpContext.validate also waits on valueKnown. Once a
+                    // resolver finishes without a value the guard can test
+                    // the missing field, even when no member was inserted.
+                    || wait.ctx.pending.iter().any(|(task, b, _)| {
+                        matches!(task, Pending::Comp { .. })
+                            && b.deferred.as_ref()
+                                .and_then(|d| d.lookup_node)
+                                .and_then(|n| self.store.v(n).err.as_ref())
+                                .is_some_and(|e| self.resolver_finished(e))
+                    })
             })
         {
             self.resume_cycle(v);
@@ -1039,7 +1049,7 @@ impl Engine {
                 }
                 ctx.embeds.clear();
             }
-            let Some((x, env, close, d, fresh)) = ctx.terms.pop_front() else {
+            let Some((x, env, close, d, age)) = ctx.terms.pop_front() else {
                 return;
             };
             // The overlay inherits fields created by tasks before the
@@ -1049,6 +1059,17 @@ impl Engine {
                 while let Some((from, to)) = pending.pop() {
                     for a in self.store.v(from).arcs.clone() {
                         let child = self.field_arc(to, self.store.v(a).label);
+                        // initArcs initialized these fields before cloning
+                        // the overlay, including pre-existing optional fields.
+                        if self
+                            .store
+                            .v(a)
+                            .extra
+                            .as_ref()
+                            .is_some_and(|e| e.scheduled.is_some())
+                        {
+                            self.schedule_arc(child);
+                        }
                         if !self.store.v(a).arcs.is_empty() {
                             pending.push((a, child));
                         }
@@ -1056,7 +1077,7 @@ impl Engine {
                 }
             }
             ctx.inherited_waits = ctx.operand_waits.len();
-            ctx.stat.counting = fresh;
+            ctx.stat.counting = age == 0;
             // Go's disjunct starts from the state where the disjunction was met, once the
             // references before it were in: it keeps sharing as there (below).
             if !self.keep_disjunct_share(ctx, d, close) {
@@ -1504,13 +1525,16 @@ impl Engine {
                     unreachable!()
                 };
                 let key = Self::disj_key(ctx, e);
-                if let Some((i, fresh)) = self.choice(ctx.v, key) {
+                if let Some((i, age)) = self.choice(ctx.v, key) {
                     if let Some(&(x, _)) = elems.get(i) {
                         ctx.progress += 1;
                         if ctx.terms.is_empty() {
                             ctx.terms.reserve_exact(1);
                         }
-                        ctx.terms.push_back((x, env, close, e, fresh));
+                        // Nested choices replay in the order the overlays
+                        // selected them, even if a later term is queued first.
+                        let at = ctx.terms.partition_point(|t| t.4 >= age);
+                        ctx.terms.insert(at, (x, env, close, e, age));
                     }
                     return;
                 }
@@ -1641,7 +1665,16 @@ impl Engine {
                     ..close
                 };
                 ctx.progress += 1;
+                let sharing = ctx.share.is_some();
                 self.add_resolved(ctx, w, e, env, close);
+                // Go's scheduleVertexConjuncts initializes a new shared
+                // target under the resolver's original cycle. Waiting for
+                // finalizeSharing loses that chain on the target's fields.
+                if !sharing && ctx.share == Some(w) {
+                    self.cycle_refs = close.cycle_refs();
+                    self.schedule_arc(w);
+                    self.cycle_refs = outer;
+                }
             }
             Ok(None) => unreachable!("only references are scheduled for resolution"),
             // A nil resolver in attemptOnly supplies no conjunct. Keep
@@ -1831,17 +1864,18 @@ impl Engine {
             .is_some_and(|e| e.deferred.contains(&key))
     }
 
-    /// The disjunct chosen for `key` in `v` or one of its disjunct ancestors.
-    pub(super) fn choice(&self, v: VertexId, key: DisjKey) -> Option<(usize, bool)> {
-        let choices = &self.store.v(v).extra.as_ref()?.choices;
-        let (&(last, index), inherited) = choices.split_last()?;
-        if last == key {
-            return Some((index as usize, true));
-        }
-        inherited
+    /// The term index and number of newer choices. The newest choice
+    /// starts fresh work. Older choices replay the inherited state.
+    pub(super) fn choice(&self, v: VertexId, key: DisjKey) -> Option<(usize, usize)> {
+        self.store
+            .v(v)
+            .extra
+            .as_ref()?
+            .choices
             .iter()
-            .find(|(k, _)| *k == key)
-            .map(|&(_, i)| (i as usize, false))
+            .rev()
+            .enumerate()
+            .find_map(|(age, &(k, i))| (k == key).then_some((i as usize, age)))
     }
 
     /// The number of ancestors of `v` (Go's `nodeContext.depth`).
@@ -2045,7 +2079,15 @@ impl Engine {
         if let Some((_, err)) = self.fault(w)
             && err.code == ErrCode::StructuralCycle
         {
-            self.add_err(ctx.v, err);
+            // processResolver leaves the error on its task. Other
+            // resolvers can still share a target before getErr publishes
+            // the failure, without replaying that target's disjunctions.
+            let task = Pending::Conj(Conjunct {
+                expr: ConjExpr::Expr(x),
+                env,
+                close,
+            });
+            ctx.pending.push((task, err, true));
             return;
         }
         // Go's addResolver reuses the first reference's ID. addReplacement
@@ -2090,7 +2132,10 @@ impl Engine {
         if ctx.noncyclic && close.cycle == CycleType::Maybe {
             return Some(close);
         }
-        let v = self.underlying(self.store.deref(ctx.v));
+        // A pending share is already the node's BaseValue in Go. In
+        // a & b, record b against a while the node still shares a, so
+        // the same pair on a later pass is recognized as equality.
+        let v = self.sharing_identity(ctx.share.unwrap_or(ctx.v));
         // A selected disjunct retains the original arc for replay.
         let identity = self.underlying(
             self.store
@@ -2121,7 +2166,7 @@ impl Engine {
                     self.add_err(ctx.v, err.arc());
                     return None;
                 }
-                if self.underlying(self.store.deref(n.node)) == v {
+                if self.sharing_identity(n.node) == v {
                     if chain_step {
                         continue;
                     }
@@ -2157,7 +2202,7 @@ impl Engine {
                 continue;
             }
             // The same reference on the same node is equality (`x: x`).
-            if self.underlying(self.store.deref(n.node)) == v {
+            if self.sharing_identity(n.node) == v {
                 return None;
             }
             // An optional conjunct may go round once more while the vertex has other
@@ -2575,9 +2620,9 @@ impl Engine {
                         .collect();
                     let has_defaults = terms.iter().any(|t| t.1);
                     let key = origin.map_or(DisjKey::Value(w), |e| Self::disj_key(ctx, e));
-                    if let Some((i, fresh)) = self.choice(ctx.v, key) {
+                    if let Some((i, age)) = self.choice(ctx.v, key) {
                         if let Some((c, _)) = terms.into_iter().nth(i) {
-                            let counting = std::mem::replace(&mut ctx.stat.counting, fresh);
+                            let counting = std::mem::replace(&mut ctx.stat.counting, age == 0);
                             self.add_conjunct(ctx, c);
                             ctx.stat.counting = counting;
                         }

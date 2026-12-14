@@ -190,3 +190,143 @@ fn builtin_result_fields_preserve_scalar_sources() -> io::Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn validator_comparison_detects_schema_reentry() -> io::Result<()> {
+    for source in [
+        "c: matchN(1, [{d: x}])\nc: matchN(1, [{d: x}])\nc:{}\nx:c",
+        "c: matchN(1, [{d: c}])\nc: matchN(1, [{d: c}])",
+        "c: matchN(1, [{d: 1/0}])\nc: matchN(1, [{d: 1/0}])",
+        "q:[{d:1}]\nc:matchN(1,q)",
+        "_q:1\nc:matchN(_q,[{}])",
+        "c: matchN(1, [{d: c}])\nc:d:{}\nc: matchN(1, [{d: c}])\nc:{}",
+        "c: matchN(1, [{d: c}])\nc: matchN(1, [{d: c}])\nc:{}",
+        "c: matchN(1, [{d: c}])\nc: matchN(1, [{d: c}])\nc:2",
+        "c: matchN(1, [{d: c}])\nc:d:{}\nc: matchN(1, [{e: c}])",
+        "c: matchN(1, [{d: c}])\nc:d:{}\nc: matchN(2, [{d: c}])",
+        "c: matchN(1, [{d: c}])\nc:d:{}",
+    ] {
+        compare(source, false)?;
+    }
+    for source in [
+        "c: matchN(1, [{d: c}])\nc:{}",
+        "c: matchN(1, [{d?: c}])\nc: matchN(1, [{d?: c}])\nc:{}",
+        "c: matchN(1, [{d: int}])\nc: matchN(1, [{d: int}])\nc:{d:1}",
+    ] {
+        compare(source, true)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn validator_expressions_name_arguments_and_failures_show_values() -> io::Result<()> {
+    for source in [
+        "import \"list\"\nX: list.IsSorted(list.Descending)",
+        "import \"list\"\nX: list.IsSorted(list.Descending)\nX: [\"A\", \"B\", \"C\"]",
+        "import \"list\"\n_cmp:list.Descending\nX: list.IsSorted(_cmp)",
+        "import \"list\"\n_cmp:list.Descending\nX: list.IsSorted(_cmp)\nX: [\"A\", \"B\", \"C\"]",
+    ] {
+        compare(source, false)?;
+    }
+    Ok(())
+}
+
+fn compare_pair(imports: &str, fields: &str, expr: &str, value: &str) -> io::Result<()> {
+    compare(
+        &format!(
+            r#"{imports}Y: {fields}
+X: {expr}
+#X: {{
+    if Y.a == _|_ {{a:""}}
+    if Y.a != _|_ {{a:Y.a}}
+    if Y.b == _|_ {{b:""}}
+    if Y.b != _|_ {{b:Y.b}}
+}}
+Y: {{
+    if #Y.a != _|_ {{a:#Y.a}}
+    if #Y.b != _|_ {{b:#Y.b}}
+}}
+#Y: {value}
+"#,
+        ),
+        false,
+    )
+}
+
+#[test]
+fn scalar_reads_keep_errors_for_all_pending_fields() -> io::Result<()> {
+    for (fields, expr) in [
+        ("{}", "#X.a + #X.b"),
+        ("{}", "#X.b + #X.a"),
+        (r#"{a:"x"}"#, "#X.a + #X.b"),
+        (r#"{b:"y"}"#, "#X.a + #X.b"),
+    ] {
+        compare_pair(
+            "import \"regexp\"\n",
+            fields,
+            expr,
+            r#"regexp.FindNamedSubmatch("(?P<a>.)(?P<b>.)", X)"#,
+        )?;
+    }
+    Ok(())
+}
+
+#[test]
+fn guard_reads_distinguish_direct_and_indirect_cycles() -> io::Result<()> {
+    for first in ["b.n", "b.n+1", "len(b.n)", "b.n[0]"] {
+        for second in ["a.n", "a.n+1"] {
+            compare(
+                &format!("a: {{if {first} == _|_ {{n:1}}}}\nb: {{if {second} == _|_ {{n:1}}}}"),
+                false,
+            )?;
+        }
+    }
+    compare(
+        r#"Y: {}
+X: #X.a
+#X: {
+    if Y.a == _|_ {a:""}
+    if Y.a != _|_ {a:Y.a}
+}
+Y: {if #Y.a != _|_ {a:#Y.a}}
+#Y: len(X)
+"#,
+        false,
+    )
+}
+
+#[test]
+fn sibling_guards_run_before_their_arcs_are_frozen() -> io::Result<()> {
+    for value in [
+        "X",
+        r#"X+"""#,
+        "len(X)",
+        "{a:X}",
+        "{if X != _|_ {a:X}}",
+        "{[X]:1}",
+        "X.a",
+        "[X][0]",
+    ] {
+        compare_pair("", "{}", "#X.a + #X.b", value)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn lookup_waits_for_the_resolver_that_supplies_its_value() -> io::Result<()> {
+    for before in ["", "Y: {}\n"] {
+        for value in ["X", "len(X)", r#"X+"""#, "#X.a", "len(#X.a)"] {
+            compare(
+                &format!(
+                    r#"{before}X: #X.a
+#X: {{if Y.a == _|_ {{a:""}}}}
+Y: {{if #Y.a != _|_ {{a:#Y.a}}}}
+#Y: {value}
+"#,
+                ),
+                false,
+            )?;
+        }
+    }
+    Ok(())
+}

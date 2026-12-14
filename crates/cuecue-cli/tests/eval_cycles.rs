@@ -855,3 +855,47 @@ fn embedded_scalars_conflict_in_declaration_order() -> io::Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn partial_disjunctions_report_member_conflicts_before_checking_final_bounds() -> io::Result<()> {
+    for source in [
+        "a: >10\na:1|2\na:1|2",
+        "a: >10\na:1|2\na:3|4",
+        "a: (1|2)|(3|4)\na: 5|6",
+        "a: {}.z | {}.z\na: 1|2",
+        "a: {x?:1}|{x?:3}\na: {x:3}|{x:4}",
+        "a: {x:1|2}|{x:3|4}\na: {x:3}|{x:4}",
+        "a: {x:{y:3}}|{x:{y:3}}\na: {x:{y:1}}|{x:{y:2}}",
+        "#A: {d?: [...#N]}\n#B: {b: string}\n#L: [...#N]\n#N: #A | #B | #L\nt: [string]: (#A | #B) | #L\nt: {x: {d:0}, y: {d:[x]}}",
+        "a: 1|2\na: <0\na:2|1",
+        "a: (1 & >10) | (2 & >10)\na: 6|7",
+        "a: {x: 1 & 2} | {x: 3 & 4}\na: {x: 5} | {x: 6}",
+        "a: {x: 1 & 2} | {x: 3 & 4}\na: {x: 1 & 2} | {x: 3 & 4}",
+        "a: {x: {b: 1 & 2}} | {x: {b: 3 & 4}}\na: {x: 5} | {x: 6}",
+        "a: {x: 1} | {x: 3}\na: {x: 5} | {x: 6}",
+        "a: {x: 1 & 2} | {x: 3}\na: {x: 3} | {x: 6}",
+        "a: {x?: 1 & 2} | {x?: 3 & 4}\na: {y: 5} | {y: 6}",
+        "a: >1\na:1|2\na:1|2",
+    ] {
+        compare(source, &["export", "-"])?;
+    }
+    Ok(())
+}
+
+#[test]
+fn export_reports_cycles_at_each_shared_target() -> io::Result<()> {
+    for source in [
+        "#T:{d?:[...#T]}\nt:[string]:#T\nt:{a:d:[a,b],b:d:[{},{}]}",
+        "#T:{d?:[...#T]}\nt:[string]:#T\nt:{b:d:[{},{}],a:d:[a,b]}",
+        "#T:{d?:[...#T]}\nt:[string]:#T\nt:{a:d:[b,c],a:d:[g,g],b:d:[a],c:d:[a],g:{}}",
+        r#"#T: {c?:string,({c:"x"}|{c:_|_}),d?:[...#T]}
+t:[string]:#T
+t: {a:{c:"x",d:[a]}, b:{c:"x",d:[a]}}"#,
+        r#"#T: {c?:string,({c:"x"}|{c:_|_}),d?:[...#T]}
+t:[string]:#T
+t:{n0:c:"x",n1:{c:"x",d:[n0]},n2:{c:"x",d:[n1]},n3:{c:"x",d:[n2]},n2:{c:"x",d:[n3]}}"#,
+    ] {
+        compare(source, &["export", "-"])?;
+    }
+    Ok(())
+}

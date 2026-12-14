@@ -121,7 +121,7 @@ impl Engine {
 
     /// Go's derefSharedDisjunct. A shared disjunct and its target
     /// can have different closedness, so they have distinct identities.
-    fn sharing_identity(&self, mut v: VertexId) -> VertexId {
+    pub(super) fn sharing_identity(&self, mut v: VertexId) -> VertexId {
         while let Some(next) = self.store.v(v).forward {
             v = next;
             let x = self.store.v(v);

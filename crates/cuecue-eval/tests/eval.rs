@@ -398,6 +398,63 @@ fn scalar_reads_resume_delayed_constraints() {
 }
 
 #[test]
+fn shared_target_inherits_the_first_resolvers_cycle() {
+    let schema = "#T: {d?: [...#T]}\nt: [string]: #T\n";
+    for (fields, expected) in [
+        (
+            "a:d:[a,b], b:d:[{},{}]",
+            "t.a.d.0.d.0: structural cycle\nt.b.d.0: structural cycle\nt.b.d.1: structural cycle",
+        ),
+        ("b:d:[{},{}], a:d:[a,b]", "t.a.d.0.d.0: structural cycle"),
+        ("a:d:[b,a], b:d:[{},{}]", "t.a.d.1.d.1: structural cycle"),
+    ] {
+        let errors = export(&format!("{schema}t: {{{fields}}}")).unwrap_err();
+        assert_eq!(errors, expected, "{fields}");
+    }
+
+    // b is shared first and c is first read through a cycle. Both see
+    // a's first failure. Only c also gets a cycle error of its own.
+    let fields = "a:d:[b,c], a:d:[g,g], b:d:[a], c:d:[a], g:{}";
+    let (mut rt, root) = compile(&format!("{schema}t: {{{fields}}}")).unwrap();
+    let errors = rt.export_json(root).unwrap_err();
+    let paths = errors
+        .iter()
+        .map(|e| rt.path_string(&e.path))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        paths,
+        [
+            "t.a.d.0.d.0.d.0",
+            "t.a.d.0.d.0.d.1.d.0",
+            "t.a.d.1.d.0.d.0.d.0",
+            "t.a.d.1.d.0.d.1",
+            "t.c.d.0",
+        ]
+    );
+    let last = &errors[4].err;
+    assert_eq!(last.children.len(), 1);
+    assert_eq!(
+        rt.path_string(last.children[0].path.as_ref().unwrap()),
+        "t.c.d.0"
+    );
+    assert_eq!(last.children[0].msg, "structural cycle");
+}
+
+#[test]
+fn shared_cycle_does_not_repeat_a_failed_choice() {
+    let src = r#"#T: {({c:"x"}|{c:_|_}),d?:[...#T]}
+t:[string]:#T
+t: {a:{c:"x",d:[a]}, b:{c:"x",d:[a]}}"#;
+    for src in [src.to_owned(), src.replace("d?:", "c?:string,d?:")] {
+        let errors = export(&src).unwrap_err();
+        assert_eq!(
+            errors, "t.a: 2 errors in empty disjunction:\nt.b: 3 errors in empty disjunction:",
+            "{src}"
+        );
+    }
+}
+
+#[test]
 fn optional_cycle_faults_only_the_member_that_closes_it() {
     fails("D: a?: T, T: b: D", "T.b: structural cycle");
     ok("T: b: D, D: a?: T", r#"{"T":{"b":{}},"D":{}}"#);

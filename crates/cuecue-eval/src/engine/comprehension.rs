@@ -77,6 +77,10 @@ impl Engine {
         else {
             return;
         };
+        self.run_arc_producers(p, w, field_set);
+    }
+
+    pub(super) fn run_arc_producers(&mut self, p: VertexId, w: VertexId, field_set: bool) {
         let Some(i) = self.parked.iter().rposition(|c| c.v == p) else {
             return;
         };
@@ -301,6 +305,10 @@ impl Engine {
         if u.v == p {
             return !self.pending_labels(p).any(|l| l == label);
         }
+        self.guards_exclude(p, label)
+    }
+
+    pub(super) fn guards_exclude(&self, p: VertexId, label: Label) -> bool {
         let mut active = self.active_bodies(p).peekable();
         active.peek().is_some()
             && active.all(|body| {
@@ -318,8 +326,12 @@ impl Engine {
     /// Whether arc `label` of `p` is one a comprehension still waiting declares, while
     /// another one is forced: a pending arc whose parent task is blocked.
     pub(crate) fn declared_now(&mut self, p: VertexId, label: Label) -> bool {
-        let hit =
-            (self.unblocking.as_ref()).is_some_and(|u| self.pending_producer(u.v, p, label, None));
+        let hit = self.unblocking.as_ref().is_some_and(|u| {
+            self.pending_producer(u.v, p, label, None)
+                || self
+                    .yielding_guard
+                    .is_some_and(|(owner, body)| owner == p && self.produces(body, &[label], false))
+        });
         if hit {
             self.pending_hits += 1;
         }

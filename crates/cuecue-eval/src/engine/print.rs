@@ -35,11 +35,29 @@ impl Engine {
         }
     }
 
-    pub(super) fn write_validator_args(&mut self, s: &mut String, args: &[Value], depth: u32) {
+    pub(super) fn write_validator_args(
+        &mut self,
+        s: &mut String,
+        args: &[Value],
+        depth: u32,
+        name_vertices: bool,
+    ) {
         s.push('(');
         for (i, a) in args.iter().enumerate() {
             if i > 0 {
                 s.push_str(", ");
+            }
+            // Go's printer.arg writes a named vertex as its path. An
+            // anonymous argument has the base value left by finalization.
+            if let Value::Vertex(w) = a {
+                if name_vertices && !self.anonymous_target(*w) {
+                    self.write_debug_path(s, *w);
+                    continue;
+                }
+                if let Some(err) = self.finalized_fault(*w) {
+                    self.write_bottom(s, &err, None);
+                    continue;
+                }
             }
             self.write_value(s, a, depth + 1);
         }
@@ -81,7 +99,7 @@ impl Engine {
             }
             Value::Validator(vd) => {
                 self.write_builtin(s, vd.func);
-                self.write_validator_args(s, &vd.args, depth);
+                self.write_validator_args(s, &vd.args, depth, true);
             }
             Value::Func(f, _) => self.write_builtin(s, *f),
             Value::Fn(f) => self.write_func_value(s, f, true),

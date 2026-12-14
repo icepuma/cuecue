@@ -532,7 +532,7 @@ impl Engine {
                     return;
                 }
             }
-            if self.same_constraint(e, &c) {
+            if self.same_constraint(v, &c, e) {
                 // Go's SimplifyValidator finalizes both arguments. Re-entering
                 // an ancestor runs the scalar's installed check before it can
                 // be replaced. Our finalizer stops at an active ancestor, so
@@ -570,23 +570,30 @@ impl Engine {
         self.store.vm(v).checks_mut().constraints.push((c, pos));
     }
 
-    fn same_constraint(&mut self, a: &Value, b: &Value) -> bool {
+    fn same_constraint(&mut self, owner: VertexId, a: &Value, b: &Value) -> bool {
         match (a, b) {
             (Value::Validator(x), Value::Validator(y)) => {
                 // Go's SimplifyValidator finalizes each argument before structural comparison.
                 if Arc::ptr_eq(x, y) {
                     return true;
                 }
-                x.func == y.func
-                    && x.args.len() == y.args.len()
-                    && x.args.iter().zip(&y.args).all(|(p, q)| {
-                        for arg in [p, q] {
-                            if let Value::Vertex(w) = arg {
-                                self.finalize(*w);
-                            }
+                if x.func != y.func || x.args.len() != y.args.len() {
+                    return false;
+                }
+                // Compare in order. A mismatch must not start any later
+                // schema or force it to read the active constraint.
+                // Go calls SimplifyValidator with the incoming check first.
+                self.comparing_validators.push((owner, x.src));
+                let same = x.args.iter().zip(&y.args).all(|(p, q)| {
+                    for arg in [p, q] {
+                        if let Value::Vertex(w) = arg {
+                            self.finalize(*w);
                         }
-                        self.same_value(p, q)
-                    })
+                    }
+                    self.same_value(p, q)
+                });
+                self.comparing_validators.pop();
+                same
             }
             (Value::Bound(o1, v1, ..), Value::Bound(o2, v2, ..)) => {
                 // SimplifyBounds uses CUE equality, including across numeric kinds.
@@ -634,6 +641,17 @@ impl Engine {
             }
             return;
         };
+        // An intermediate cross product has not received all its
+        // conjuncts. Go runs validateValue once the node is complete.
+        if self
+            .store
+            .v(v)
+            .extra
+            .as_ref()
+            .is_some_and(|e| e.attempt_only)
+        {
+            return;
+        }
         for i in indices.into_iter().flatten() {
             let (c, pos) = self.store.v(v).constraints()[i].clone();
             if let Err(b) = self.check_constraint(&value, &c, pos) {

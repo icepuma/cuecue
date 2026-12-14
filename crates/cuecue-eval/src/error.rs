@@ -68,6 +68,10 @@ pub(crate) struct Deferred {
     pub lookup_node: Option<crate::store::VertexId>,
     /// A read of an active disjunction stays cyclic until that choice finishes.
     pub disjunction: Option<crate::store::VertexId>,
+    /// An operand read that requires a concrete scalar.
+    pub concrete_cycle: bool,
+    /// Resolver that can still supply the value for a field-set read.
+    pub value_wait: Option<crate::store::VertexId>,
     /// The path in a function result, relative to the call site.
     pub relative: Option<Vec<Label>>,
     pub message: Option<Message>,

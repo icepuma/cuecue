@@ -147,7 +147,18 @@ impl Engine {
         {
             ex.scheduled = None;
         }
-        if t != v && self.store.v(v).shared && self.store.v(t).status == Status::Finalizing {
+        // SimplifyValidator can finalize a schema before its owner's
+        // regular fields. A reference back to that owner is a cycle in
+        // the schema, not a request to run the owner's checks early.
+        let comparing = self
+            .comparing_validators
+            .iter()
+            .rev()
+            .find_map(|&(owner, src)| (owner == t).then_some(src));
+        if t != v
+            && self.store.v(v).shared
+            && (self.store.v(t).status == Status::Finalizing || comparing.is_some())
+        {
             // Go finalizes each shared reference in order. The direct
             // reference back to the active value owns the cycle.
             let mut v = v;
@@ -160,10 +171,10 @@ impl Engine {
                 crate::error::ErrCode::StructuralCycle,
                 "structural cycle",
             );
-            // Go's `reportCycleError` while finalizing: no position (`Newf` without a source),
-            // and the error is the vertex's own (`Node`), named by its path wherever a value
-            // sharing it is reached.
-            self.add_err(v, b.arc());
+            // reportCycleError uses the active expression, if any.
+            // Ordinary finalization has no source of its own.
+            let source = comparing.unwrap_or(crate::ir::Pos::NONE);
+            self.add_err(v, b.at(source).primary_if_placed().arc());
             self.store.vm(v).status = Status::Final;
             return;
         }
@@ -374,10 +385,22 @@ impl Engine {
         let node = self.store.v(v);
         if node.err.as_ref().is_none_or(|b| b.close_check)
             && let Some(ex) = &node.extra
-            && ex.child_err.as_ref().is_none_or(|(_, b)| b.close_check)
             && let Some(checks) = &ex.checks
             && let Some((a, b)) = checks.close_errs.first()
         {
+            // Go's AddChildError keeps the first non-closedness message
+            // but adopts the more severe code of a later typo.
+            if let Some((_, child)) = &ex.child_err
+                && !child.close_check
+            {
+                let code = b.code;
+                if child.code > code
+                    && let Some((_, err)) = &mut self.store.vm(v).extra().child_err
+                {
+                    std::sync::Arc::make_mut(err).code = code;
+                }
+                return;
+            }
             let mut err = b.clone();
             if checks.close_errs.len() > 1 {
                 std::sync::Arc::make_mut(&mut err)

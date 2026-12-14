@@ -338,10 +338,26 @@ impl Engine {
                         {
                             reader.operand_waits.push((self.store.deref(w), pos, mode));
                         }
+                        // The comparison finalizes the selected member. A
+                        // failed lookup inside it keeps its own source,
+                        // even when that member shares its value.
+                        if mode == ReadMode::BottomCheck
+                            && b.deferred.as_ref().is_some_and(|d| d.lookup_node.is_some())
+                        {
+                            let mut err = b;
+                            Arc::make_mut(&mut err).path = Some(self.err_path(w));
+                            return Value::Bottom(err);
+                        }
                         // An alias can reach a live schema only after
                         // read_operand has started the alias's resolver.
                         if mode == ReadMode::Schema {
-                            return Value::Vertex(w);
+                            // A pending filter can use the schema while its
+                            // resolver still runs. A suspended failure is
+                            // part of the pattern constraint itself.
+                            if self.store.v(self.store.deref(w)).status == Status::Expanding {
+                                return Value::Vertex(w);
+                            }
+                            return Value::Bottom(b);
                         }
                         let mut cycle = Bottom::new(
                             crate::error::ErrCode::Cycle,
@@ -350,6 +366,11 @@ impl Engine {
                         .at(pos)
                         .primary_if_placed();
                         cycle.path = self.parked.last().map(|c| self.err_path(c.v));
+                        if mode == ReadMode::Concrete {
+                            cycle.deferred().concrete_cycle = true;
+                        } else if mode == ReadMode::FieldSet && self.resolver_running(w) {
+                            cycle.deferred().value_wait = Some(w);
+                        }
                         if self.store.v(self.store.deref(w)).failed_cycle() {
                             cycle.children.push(b);
                         }

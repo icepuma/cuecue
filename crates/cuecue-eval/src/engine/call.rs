@@ -924,7 +924,9 @@ impl Engine {
         if let Some(f) = self.registry.func(vd.func) {
             shown.push_str(&f.name);
             if !f.raw && !vd.args.is_empty() {
-                self.write_validator_args(&mut shown, &vd.args, 0);
+                // validateWithBuiltin calls c.String on each argument,
+                // expanding named values in the failed check.
+                self.write_validator_args(&mut shown, &vd.args, 0, false);
             }
         }
         match self.call_func_as(

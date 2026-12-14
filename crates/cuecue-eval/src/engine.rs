@@ -172,6 +172,8 @@ pub struct Engine {
     pub(crate) next_comp: u32,
     /// The running comprehension and its position if the scheduler forced it.
     running_comp: Option<(VertexId, Pos, crate::ir::ExprId)>,
+    /// Guard waiting on a selector used inside a concrete operand.
+    yielding_guard: Option<(VertexId, crate::ir::ExprId)>,
     /// Readers keep their original field set across live updates. The
     /// store reuses the same arc IDs when expanding a parent again.
     frozen_fields: FxMap<VertexId, fields::FrozenFields>,
@@ -232,6 +234,9 @@ pub struct Engine {
     pub(crate) next_call: u32,
     /// Successful calls, shared by re-evaluations in the same environment.
     call_results: FxMap<(ExprId, EnvId, std::sync::Arc<crate::value::FuncValue>), Value>,
+    /// Vertices whose validators are finalizing arguments for comparison.
+    /// A shared reference back to one of them crosses an active check.
+    comparing_validators: Vec<(VertexId, Pos)>,
     /// The validator call being run (Go's `OpContext.src` in `validateWithBuiltin`): where
     /// the errors its `Validate` makes are.
     pub(crate) validator_src: crate::ir::Pos,
@@ -285,6 +290,7 @@ impl Engine {
             defs: vec![(0, crate::ir::Pos::NONE)],
             next_comp: 0,
             running_comp: None,
+            yielding_guard: None,
             frozen_fields: FxMap::default(),
             trials: Vec::new(),
             waits: 0,
@@ -329,6 +335,7 @@ impl Engine {
             stop_error: None,
             next_call: 0,
             call_results: FxMap::default(),
+            comparing_validators: Vec::new(),
             validator_src: crate::ir::Pos::NONE,
             operand_source: None,
             in_bottom_check: false,

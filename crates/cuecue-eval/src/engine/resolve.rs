@@ -93,7 +93,7 @@ impl Engine {
                     self.record_read(p, Some(label));
                     return Ok(Some(self.lookup_target(a, mode)));
                 }
-                self.lookup_ref(e, p, label, pos, mode).map(Some)
+                self.lookup_ref(e, p, label, pos, mode, None).map(Some)
             }
             Ir::LetRef { up, id, .. } => {
                 let env = self.env_up(env, up);
@@ -132,7 +132,7 @@ impl Engine {
                 let w = self.resolve_vertex(x, env)?;
                 self.operand_node(e, x, w, label.is_data())?;
                 // Go reports selector errors at the selector (`b` of `x.b`).
-                self.lookup_ref(e, w, label, self.prog.sel_pos(x), mode)
+                self.lookup_ref(e, w, label, self.prog.sel_pos(x), mode, Some(env))
                     .map(Some)
             }
             Ir::Index { x, index } => {
@@ -144,7 +144,7 @@ impl Engine {
                 };
                 let label = self.index_label(index, &raw, env, pos)?;
                 // Go reports at the index (`x.Src.Index.Pos()`).
-                self.lookup_ref(e, w, label, self.prog.pos(index), mode)
+                self.lookup_ref(e, w, label, self.prog.pos(index), mode, Some(env))
                     .map(Some)
             }
             _ => Ok(None),
@@ -160,8 +160,21 @@ impl Engine {
         label: Label,
         pos: Pos,
         mode: Option<ReadMode>,
+        env: Option<EnvId>,
     ) -> EvalResult<VertexId> {
+        // A direct bottom check finalizes the arc. A nested operand
+        // yields instead, so the guard supplying it can detect the
+        // pending parent task when unblockTasks freezes its input.
+        let prior = self.yielding_guard;
+        if matches!(mode, Some(ReadMode::Concrete) | None)
+            && let Some((owner, _, body)) = self.running_comp
+            && env.is_some_and(|e| self.store.env(e).vertex == owner)
+            && self.selector_pending(self.store.deref(base))
+        {
+            self.yielding_guard = Some((owner, body));
+        }
         let result = self.lookup(base, label, pos, mode);
+        self.yielding_guard = prior;
         if self.trials.is_empty() || !result.as_ref().is_err_and(|e| e.is_incomplete()) {
             return result;
         }
@@ -616,6 +629,16 @@ impl Engine {
         let prior = deferred.then(|| self.foreign_lookup_error(owner)).flatten();
         self.expand_to(p, deferred.then_some(ReadMode::Lookup(label)));
         let mut p = self.start_lookup_tasks(p, pos);
+        // Vertex.lookup runs the parent tasks of a reserved arc even
+        // when the selector belongs to a guard on a different struct.
+        if self.store.v(p).status == Status::Expanding
+            && self.running_comp.is_some_and(|(owner, ..)| owner != p)
+            && let Some(a) = self.store.arc(p, label)
+            && self.store.v(a).arc_type == ArcType::NotPresent
+            && self.has_ready_producer(p, label)
+        {
+            self.run_arc_producers(p, a, false);
+        }
         // Selecting into a disjunction uses its default, a vertex without conjuncts of its
         // own in Go.
         let disjunct = self.store.v(p).is_disjunction;
@@ -696,7 +719,11 @@ impl Engine {
                 .and_then(|x| x.blocked_err.as_ref())
                 .zip(px.err.as_ref())
                 .is_some_and(|(task, err)| std::sync::Arc::ptr_eq(task, err));
+        // A producer can be waiting on a sibling whose task is still
+        // ready. Such a guard has no blocked target yet, but its own
+        // pending arc is still part of the wait.
         let unrelated = blocked
+            && !self.pending_producer(p, p, label, None)
             && px.comps().is_some_and(|x| {
                 !x.blocked.is_empty() && x.blocked.iter().all(|(_, _, ls)| !ls.contains(&label))
             });
@@ -715,9 +742,12 @@ impl Engine {
         // A pattern filter can read its owner after its field set is
         // fixed. A missing field then has no producer left to wait for.
         let expanding = px.status == Status::Expanding
-            && !px.fields_known
+            && (!px.fields_known
+                || (mode == Some(ReadMode::BottomCheck)
+                    && px.checks().is_some_and(|c| !c.patterns.is_empty())))
             && !deferred
-            && !self.absent_now(p, label);
+            && !self.absent_now(p, label)
+            && !self.guards_exclude(p, label);
         let scalar = px.scalar.clone();
         match arc {
             Some(a) => {
@@ -776,7 +806,13 @@ impl Engine {
                 }
                 Err(b)
             }
-            None if self.declared_now(p, label) || self.blocked_arc(p, label) => {
+            // Vertex.lookup in yield mode waits for arcTypeKnown. When
+            // unblockTasks freezes the arc, an expression reads an absent
+            // field. A guard finalizing it directly still sees ArcPending.
+            None if self.declared_now(p, label)
+                || (matches!(mode, Some(ReadMode::BottomCheck | ReadMode::FieldSet))
+                    && self.blocked_arc(p, label)) =>
+            {
                 let n = label.selector(&self.int);
                 Err(
                     Bottom::new(ErrCode::Cycle, format!("cyclic reference to field {n}"))
@@ -899,7 +935,11 @@ impl Engine {
         let code = if partial && label.is_regular() && !kind.overlaps(Kind::STRUCT) {
             ErrCode::Eval
         } else if !unrelated && let Some(e) = &self.store.v(p).err {
-            e.code
+            if self.resolver_finished(e) {
+                ErrCode::Incomplete
+            } else {
+                e.code
+            }
         } else if self.accepts(p, label) {
             ErrCode::Incomplete
         } else {
@@ -911,10 +951,19 @@ impl Engine {
         {
             err.deferred().suggestion = Some(candidate.selector(&self.int));
         }
-        if code == ErrCode::Incomplete {
+        if matches!(code, ErrCode::Incomplete | ErrCode::Cycle) {
             err.deferred().lookup_node = Some(p);
         }
-        let err = err.at(pos).at_all(&decls).primary().arc();
+        let mut err = err.at(pos).at_all(&decls).primary().arc();
+        // A scalar expression that cannot supply its concrete operand
+        // has an evaluation error of its own. Preserve it alongside the
+        // failed lookup, even if the expression is a hidden definition.
+        if code == ErrCode::Cycle
+            && let Some(b) = &self.store.v(p).err
+            && b.deferred.as_ref().is_some_and(|d| d.concrete_cycle)
+        {
+            err = crate::error::combine(err, b.clone());
+        }
         if let Some(other) = foreign {
             return Err(crate::error::combine(err, other));
         }
@@ -1043,11 +1092,36 @@ impl Engine {
         if !self.has_ready_producer(p, label) {
             self.wait_target = Some(p);
         }
-        Bottom::new(ErrCode::Cycle, self.missing_field(p, label))
+        let mut b = Bottom::new(ErrCode::Cycle, self.missing_field(p, label))
             .at(pos)
             .at_all(&self.decl_positions(p))
-            .primary()
-            .arc()
+            .primary();
+        // A resolver copied from another vertex can be reading the
+        // same pending arc as the original resolver.
+        if let Some((expr, refs)) = self.parked.last().and_then(|c| c.resolver)
+            && refs.0 != 0
+        {
+            let source = self.refs[refs.0 as usize].arc;
+            if self
+                .parked
+                .iter()
+                .any(|c| c.v == source && c.resolver.is_some_and(|(e, _)| e == expr))
+            {
+                b.deferred().value_wait = Some(source);
+            }
+        }
+        b.arc()
+    }
+
+    pub(super) fn resolver_running(&self, v: VertexId) -> bool {
+        self.parked.iter().any(|c| c.v == v && c.resolver.is_some())
+    }
+
+    pub(super) fn resolver_finished(&self, err: &Bottom) -> bool {
+        err.deferred
+            .as_ref()
+            .and_then(|d| d.value_wait)
+            .is_some_and(|v| self.store.v(v).status == Status::Final)
     }
 
     /// The arc a field reference or selector `e` names, before following structure sharing

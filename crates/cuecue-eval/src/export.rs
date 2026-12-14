@@ -356,7 +356,10 @@ impl Exporter<'_> {
     }
 
     fn push_err(&mut self, err: Arc<Bottom>, made: bool) {
-        if self.muted > 0 {
+        // A resolver can propagate the same failure to a different
+        // vertex. ValidateAll counts that Bottom once, even when both
+        // vertices are exported. Independent failures keep their paths.
+        if self.muted > 0 || (!made && self.errs.iter().any(|e| Arc::ptr_eq(&e.err, &err))) {
             return;
         }
         let path = err

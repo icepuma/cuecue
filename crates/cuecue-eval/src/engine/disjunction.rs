@@ -11,7 +11,7 @@ use crate::engine::Engine;
 use crate::engine::expr::ReadMode;
 use crate::engine::unify::NodeCtx;
 use crate::error::{Bottom, ErrCode};
-use crate::ir::{ArcType, BoundOp, Decl, ExprId, Ir, Pos};
+use crate::ir::{ArcType, BoundOp, ExprId, Ir, Pos};
 use crate::kind::{DefaultMode, Kind};
 use crate::store::{ConjExpr, Conjunct, DisjKey, Disjunct, EnvId, PatternFilter, Status, VertexId};
 use crate::value::Value;
@@ -47,14 +47,23 @@ fn combine_default2(a: DefaultMode, b: DefaultMode, drop_a: bool, drop_b: bool) 
     a.unify(b)
 }
 
-/// See [`Engine::inserted`].
-struct Inserted {
-    kind: Kind,
-    has_top: bool,
-    scalars: Vec<Value>,
-    checks: Vec<Value>,
-    tasks: Vec<(u8, u32)>,
-    fields: crate::hash::FxMap<crate::label::Label, (ArcType, Vec<Conjunct>)>,
+// Go's equalTasks compares the expressions of ready tasks in both
+// directions. A disjunction task has no expression of its own.
+fn equal_tasks(x: &NodeCtx, y: &NodeCtx) -> bool {
+    use crate::engine::sched::Task;
+    let same = |a: &Task, b: &Task| match (a, b) {
+        (Task::Disjunctions, Task::Disjunctions) => true,
+        (Task::Expr { e: a, .. }, Task::Expr { e: b, .. }) => a == b,
+        (Task::ListVertex(a, _), Task::ListVertex(b, _)) => a == b,
+        (Task::Pattern(a), Task::Pattern(b)) => a.filter == b.filter && a.value == b.value,
+        (Task::Dynamic { sid: a, idx: i, .. }, Task::Dynamic { sid: b, idx: j, .. }) => {
+            a == b && i == j
+        }
+        _ => false,
+    };
+    let subset =
+        |a: &NodeCtx, b: &NodeCtx| a.queue.iter().all(|t| b.queue.iter().any(|u| same(t, u)));
+    subset(x, y) && subset(y, x)
 }
 
 impl Engine {
@@ -192,11 +201,7 @@ impl Engine {
                     let err = if last {
                         self.hard_error(dv)
                     } else {
-                        self.store
-                            .v(dv)
-                            .err
-                            .clone()
-                            .filter(|e| !e.is_incomplete() && e.code != ErrCode::Cycle)
+                        self.partial_error(dv)
                     };
                     if let Some(e) = err {
                         if e.code == ErrCode::User {
@@ -475,15 +480,21 @@ impl Engine {
         {
             return false;
         }
-        // An unevaluated vertex: compare what Go would have inserted by now (its values
-        // and the expressions still to evaluate), not how it was written.
+        // getErrorAll initialized the member fields up to the first
+        // optional field. Compare their actual scheduled work. Untouched
+        // fields have no node state or inserted values to distinguish.
         if xs.status == Status::Unprocessed || ys.status == Status::Unprocessed {
             if xs.status != ys.status {
                 return false;
             }
-            let (a, b) = (xs.conjuncts.clone(), ys.conjuncts.clone());
-            let (px, py) = (self.inserted(a), self.inserted(b));
-            return self.same_inserted(&px, &py);
+            match (
+                xs.extra.as_ref().and_then(|e| e.scheduled.as_ref()),
+                ys.extra.as_ref().and_then(|e| e.scheduled.as_ref()),
+            ) {
+                (Some((_, a)), Some((_, b))) if a.has_top == b.has_top && equal_tasks(a, b) => {}
+                (None, None) => return true,
+                _ => return false,
+            }
         }
         let (ax, ay) = (xs.arcs.clone(), ys.arcs.clone());
         match (xs.scalar.clone(), ys.scalar.clone()) {
@@ -523,109 +534,28 @@ impl Engine {
         true
     }
 
-    /// Go's view of an unevaluated vertex in `equalPartialNode`: the literal values
-    /// inserted at once and the expressions scheduled as tasks (`equalTasks` compares those
-    /// by expression only).
-    fn inserted(&mut self, conjuncts: Vec<Conjunct>) -> Inserted {
-        let mut r = Inserted {
-            kind: Kind::TOP,
-            has_top: false,
-            scalars: Vec::new(),
-            checks: Vec::new(),
-            tasks: Vec::new(),
-            fields: crate::hash::FxMap::default(),
-        };
-        let mut operands = Vec::new();
-        for c in conjuncts {
-            match c.expr {
-                ConjExpr::Expr(e) => {
-                    self.and_operands(e, &mut operands);
-                    for e in operands.drain(..) {
-                        match self.prog.ir(e).clone() {
-                            Ir::Top => r.has_top = true,
-                            Ir::Bottom(_) => r.kind = Kind::BOTTOM,
-                            Ir::Struct(s) => {
-                                if !self.prog.strukt(s).has_embed() {
-                                    r.kind = r.kind & Kind::STRUCT;
-                                }
-                                // initArcs merges repeated labels, including
-                                // fields from separate struct conjuncts.
-                                for decl in &self.prog.strukt(s).decls {
-                                    if let Decl::Field { label, arc, value } = *decl {
-                                        let (at, terms) = r
-                                            .fields
-                                            .entry(label)
-                                            .or_insert_with(|| (arc, Vec::new()));
-                                        *at = at.unify(arc);
-                                        terms.push(Conjunct {
-                                            expr: ConjExpr::Expr(value),
-                                            ..c
-                                        });
-                                    }
-                                }
-                                r.tasks.push((0, e.0));
-                            }
-                            Ir::Basic(k) => r.kind = r.kind & k,
-                            Ir::Null | Ir::Bool(_) | Ir::Num(_) | Ir::Str(_) | Ir::Bytes(_) => {
-                                let val = self.eval_expr(e, c.env);
-                                r.kind = r.kind & val.scalar_kind();
-                                r.scalars.push(val);
-                            }
-                            Ir::Bound { x, .. } if !self.is_task_expr(x) => {
-                                let val = self.eval_expr(e, c.env);
-                                r.checks.push(val);
-                            }
-                            _ => r.tasks.push((0, e.0)),
-                        }
-                    }
-                }
-                ConjExpr::Value(Value::Vertex(w), _) => {
-                    r.tasks.push((1, w.0));
-                }
-                ConjExpr::Value(val, _) => {
-                    r.kind = r.kind & val.scalar_kind();
-                    r.scalars.push(val);
-                }
+    /// Go's getErrorAll initializes member fields even for an unfinished
+    /// product. Detect literal conflicts without running pending tasks.
+    fn partial_error(&mut self, v: VertexId) -> Option<Arc<Bottom>> {
+        let mut pending = vec![v];
+        while let Some(w) = pending.pop() {
+            if w != v {
+                self.schedule_arc(w);
             }
+            let x = self.store.v(w);
+            if let Some(e) = &x.err
+                && e.code != ErrCode::Cycle
+            {
+                return self.hard_error(w);
+            }
+            let end = x
+                .arcs
+                .iter()
+                .take_while(|&&a| self.store.v(a).arc_type <= ArcType::Required)
+                .count();
+            pending.extend(x.arcs[..end].iter().rev().copied());
         }
-        r.tasks.sort_unstable();
-        r.tasks.dedup();
-        r
-    }
-
-    /// Whether an expression is evaluated (Go schedules it as a task) rather than a literal.
-    fn is_task_expr(&self, e: crate::ir::ExprId) -> bool {
-        !matches!(
-            self.prog.ir(e),
-            Ir::Top
-                | Ir::Null
-                | Ir::Bool(_)
-                | Ir::Num(_)
-                | Ir::Str(_)
-                | Ir::Bytes(_)
-                | Ir::Basic(_)
-        )
-    }
-
-    fn same_inserted(&mut self, x: &Inserted, y: &Inserted) -> bool {
-        if x.kind != y.kind
-            || x.has_top != y.has_top
-            || x.tasks != y.tasks
-            || x.checks.len() != y.checks.len()
-        {
-            return false;
-        }
-        // Each side's literals unify to one scalar in Go; equal literals are one value.
-        let all_same = |e: &mut Self, a: &[Value], b: &[Value]| {
-            a.iter().all(|p| b.iter().any(|q| e.same_value(p, q)))
-        };
-        if !all_same(self, &x.scalars, &y.scalars) || !all_same(self, &y.scalars, &x.scalars) {
-            return false;
-        }
-        x.checks
-            .iter()
-            .zip(&y.checks)
-            .all(|(a, b)| self.same_value(a, b))
+        None
     }
 
     /// Initialize arcs before making overlays. A failed member prevents the
