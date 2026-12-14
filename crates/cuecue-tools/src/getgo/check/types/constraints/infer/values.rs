@@ -140,6 +140,35 @@ impl<'a> Ty<'a> {
         result
     }
 
+    // A receive, map index or assertion supplies a second, untyped bool
+    // only in two-result assignments. The bound variable gets type bool.
+    pub(super) fn assignment_values(
+        &self,
+        x: &'a Expr,
+        seen: &mut BTreeSet<*const Expr>,
+        comma_ok: bool,
+    ) -> Option<Vec<Actual<'a>>> {
+        let mut vals = self.values(seen)?;
+        let tuple = vals.len() > 1;
+        for (i, arg) in vals.iter_mut().enumerate() {
+            arg.x = x;
+            if tuple {
+                arg.mode = Mode::FunctionResult(i);
+            }
+        }
+        if comma_ok
+            && matches!(vals.as_slice(),[arg] if matches!(arg.mode,Mode::CommaOk|Mode::MapIndex))
+        {
+            vals.push(Actual {
+                x,
+                ty: self.at(basic("bool").expect("predeclared bool type")),
+                untyped: Some("bool"),
+                mode: Mode::OkValue,
+            });
+        }
+        Some(vals)
+    }
+
     pub(in crate::getgo) fn untyped_kind(&self) -> Option<&'static str> {
         self.single(&mut BTreeSet::new())?.untyped
     }
@@ -262,7 +291,7 @@ impl<'a> Ty<'a> {
                                 return None;
                             }
                         }
-                        init.values(seen)?
+                        init.assignment_values(expr, seen, v.result_index.is_some())?
                             .into_iter()
                             .nth(v.result_index.unwrap_or(0))?
                     };

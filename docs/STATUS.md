@@ -584,6 +584,10 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 - [x] Check constants used in array bounds before their dependents.
       Preserve types after overflow and report invalid initializers at the
       declaration. Compare 36 regression cases with Go CUE.
+- [x] Check both results of map access, channel receives and type assertions.
+      Resolve aliases for interface checks. Preserve the declared names in
+      assignment errors. Check parenthesized builtins and the Go 1.21
+      requirement for `clear` in statements, including `go` and `defer`.
 - [ ] Complete Go type checking and constant evaluation in `get go`, including
       builtin calls and diagnostics for invalid expressions.
 - [x] Compare 57 import commands with Go CUE. Check mode selection,

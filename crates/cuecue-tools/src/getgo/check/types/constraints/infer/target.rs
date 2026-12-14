@@ -159,7 +159,7 @@ impl Context<'_> {
             return;
         }
         let site = self.ty(x);
-        let Some(mut vals) = site.values(&mut BTreeSet::new()) else {
+        let Some(vals) = site.assignment_values(x, &mut BTreeSet::new(), count == 2) else {
             return;
         };
         let constant = tok == Token::Const;
@@ -174,23 +174,28 @@ impl Context<'_> {
                 );
             }
             if matches!(x.unparen(), Expr::Index { .. } | Expr::IndexList { .. })
-                && !(count == 2 && matches!(vals.as_slice(), [arg] if arg.mode == Mode::MapIndex))
+                && vals.len() != count
             {
                 return self.error(
                     x.pos(),
                     format!("assignment mismatch: {count} variables but 1 value"),
                 );
             }
-            if let Some(t) = typ {
+            if let Some(t) = typ
+                && vals.len() == count
+            {
                 let target = site.at(t);
-                for (pos, msg) in site.multi_assignment(&vals, &target, count) {
-                    self.error(pos, msg);
+                for arg in &vals {
+                    match assign::check_value(&site, arg, &target, || "multiple assignment".into())
+                    {
+                        Ok(issues) => self.report(issues),
+                        Err((pos, msg)) => self.error(pos, msg),
+                    }
                 }
             }
             return;
         }
-        let [arg] = vals.as_mut_slice() else { return };
-        arg.x = x;
+        let [arg] = vals.as_slice() else { return };
         // Generic functions get their type arguments from the destination
         // signature in the preceding inference pass.
         if arg.mode != Mode::Variable && arg.ty.signature.is_some_and(|s| s.type_params.is_some()) {
@@ -233,44 +238,5 @@ impl Context<'_> {
             Ok(errors) => self.report(errors),
             Err((pos, msg)) => self.error(pos, msg),
         }
-    }
-}
-
-impl Ty<'_> {
-    fn multi_assignment(
-        &self,
-        vals: &[super::Actual<'_>],
-        dest: &Ty<'_>,
-        count: usize,
-    ) -> Vec<super::Diagnostic> {
-        let mut errors = Vec::new();
-        if let [arg] = vals
-            && count == 2
-            && matches!(arg.mode, Mode::CommaOk | Mode::MapIndex)
-        {
-            match assign::check_value(self, arg, dest, || "multiple assignment".into()) {
-                Ok(issues) => errors.extend(issues),
-                Err(err) => errors.push(err),
-            }
-            let base = dest.underlying();
-            if base.key() != "bool" && !base.interface() {
-                errors.push((self.x.pos(),format!("cannot use ok value of (comma, ok) expression (untyped bool value) as {} value in multiple assignment",dest.text())));
-            }
-        } else if vals.len() == count {
-            for (i, arg) in vals.iter().enumerate() {
-                if let Some(cause) = assign::failure(&arg.ty, dest) {
-                    let result = super::function_result(i);
-                    errors.push((
-                        self.x.pos(),
-                        format!(
-                            "cannot use {result} ({}) as {} value in multiple assignment{cause}",
-                            arg.description(),
-                            dest.text()
-                        ),
-                    ));
-                }
-            }
-        }
-        errors
     }
 }

@@ -145,6 +145,9 @@ impl Context<'_> {
             name,
             "clear" | "close" | "delete" | "panic" | "print" | "println"
         ) {
+            if name == "clear" && self.file.go_minor(self.pkg).is_some_and(|v| v < 21) {
+                self.error(fun.pos(), "clear requires go1.21 or later");
+            }
             let (pos, msg) = match site.statement(name, &actual) {
                 Err(err) => err,
                 Ok(errors) => {
@@ -158,9 +161,6 @@ impl Context<'_> {
                     )
                 }
             };
-            if name == "clear" && self.file.go_minor(self.pkg).is_some_and(|v| v < 21) {
-                self.error(fun.pos(), "clear requires go1.21 or later");
-            }
             self.error(pos, msg);
             return false;
         }
@@ -213,7 +213,10 @@ impl<'a> Ty<'a> {
                         ));
                     }
                 } else {
-                    errors.extend(assign::check(self, arg, &arg.ty)?);
+                    errors.extend(assign::check_value(self, arg, &arg.ty, || match name {
+                        "panic" => "argument to panic".into(),
+                        _ => format!("argument to built-in {name}"),
+                    })?);
                 }
             }
             return Ok(errors);
@@ -254,7 +257,7 @@ impl<'a> Ty<'a> {
             return Err((arg.x.pos(), error));
         }
         if let Some(key) = map_key {
-            return assign::check(self, &args[1], &key);
+            return assign::check_value(self, &args[1], &key, || "argument to delete".into());
         }
         Ok(errors)
     }

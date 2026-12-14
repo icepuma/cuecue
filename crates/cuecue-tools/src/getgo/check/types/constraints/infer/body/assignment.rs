@@ -1,5 +1,4 @@
 //! Local assignments and short declarations (go/types/assignments.go).
-use super::super::values;
 use super::{Actual, BTreeSet, Body, Context, Expr, Local, Mode, Token, assign};
 
 impl<'a> Body<'a> {
@@ -54,30 +53,15 @@ impl<'a> Body<'a> {
         x: &'a Expr,
         comma_ok: bool,
     ) -> Option<Vec<Actual<'a>>> {
-        let mut vals = c.ty(x).values(&mut BTreeSet::new())?;
+        let vals = c
+            .ty(x)
+            .assignment_values(x, &mut BTreeSet::new(), comma_ok)?;
         if vals.is_empty() {
             c.error(
                 x.pos(),
                 format!("{} (no value) used as value", c.file.operand_text(x)),
             );
             return None;
-        }
-        let tuple = vals.len() > 1;
-        for (i, arg) in vals.iter_mut().enumerate() {
-            arg.x = x;
-            if tuple {
-                arg.mode = Mode::FunctionResult(i);
-            }
-        }
-        if comma_ok
-            && matches!(vals.as_slice(),[arg] if matches!(arg.mode,Mode::CommaOk|Mode::MapIndex))
-        {
-            vals.push(Actual {
-                x,
-                ty: c.ty(values::basic("bool").expect("predeclared bool type")),
-                untyped: Some("bool"),
-                mode: Mode::OkValue,
-            });
         }
         Some(vals)
     }

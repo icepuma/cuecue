@@ -18,19 +18,16 @@ pub(super) fn nilable(ty: &Ty<'_>) -> bool {
 
 // None means assignable. Interface mismatches include a method diagnostic.
 pub(super) fn failure(actual: &Ty<'_>, want: &Ty<'_>) -> Option<String> {
-    if want.underlying().interface() {
-        return actual
-            .mismatch(want, "implement")
-            .map(|msg| format!(": {msg}"));
-    }
-    if actual.underlying().interface()
-        && actual.bound().is_none()
-        && want.mismatch(actual, "implement").is_none()
-    {
-        return Some(": need type assertion".into());
-    }
+    // go/types checks interface implementation after resolving aliases.
+    // The enclosing assignment diagnostic still names the declared types.
     let a = actual.expand(true);
     let b = want.expand(true);
+    if b.underlying().interface() {
+        return a.mismatch(&b, "implement").map(|msg| format!(": {msg}"));
+    }
+    if a.underlying().interface() && a.bound().is_none() && b.mismatch(&a, "implement").is_none() {
+        return Some(": need type assertion".into());
+    }
     // go/types.operand.assignableTo checks every specific term when
     // the opposite operand has no name. Keep the first failing term.
     let (bound, from_param) = match (a.bound(), b.bound()) {
@@ -101,11 +98,7 @@ pub(super) fn check(
         unreachable!("assignment requires a call")
     };
     check_value(call, arg, want, || {
-        let name = match call.pkg.builtin(fun) {
-            Some(name @ ("print" | "println")) => format!("built-in {name}"),
-            _ => call.file.operand_text(fun),
-        };
-        format!("argument to {name}")
+        format!("argument to {}", call.file.operand_text(fun))
     })
 }
 
@@ -225,6 +218,8 @@ pub(super) fn check_value(
         value.or_else(|| call.e.argument_constant(call, arg.x, None).map(|p| p.0))
     {
         constant(&s, &text, kind, actual)
+    } else if u.interface() && arg.untyped.is_some() {
+        format!("{s} (value of {})", actual.described_type())
     } else {
         format!("{s} ({})", arg.description())
     };

@@ -20,7 +20,7 @@ impl Context<'_> {
             self.error(arg.pos(), "use of untyped nil in argument to new");
             return false;
         }
-        match assign::check(&ty, &value, &value.ty) {
+        match assign::check_value(&ty, &value, &value.ty, || "argument to new".into()) {
             Ok(errors) => self.report(errors),
             Err((pos, msg)) => {
                 self.error(pos, msg);
