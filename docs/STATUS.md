@@ -260,6 +260,20 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       source of selected defaults and report reserved fields in messages.
 - [x] Print typed node and runtime references for `%#v` on an
       `adt.Formatter`. Check repeated arguments and transferred values.
+- [x] Use Go regular expressions for operators, bounds and field patterns.
+      Preserve operand positions across references. Keep closed scalar types
+      and incomplete values in debug output.
+- [x] Compare 2,319 scalar bound cases and 1,044 cases with references and
+      validators. Check numeric equality, range order and implied types.
+- [x] Convert syntax labels into typed paths. Preserve hidden package names,
+      required and optional fields, and errors at each selector. Check
+      `Allows` for explicit ellipses and scalar conflicts.
+- [x] Read exact decimal values and byte streams from a host. Apply the
+      current limits to cached values and values transferred between contexts.
+- [x] Preserve each source position in grouped loader errors. See
+      [the constructor change](FEATURES.md#loader-diagnostics).
+- [x] Validate a module path against its supplied version. Check local and
+      main modules, version ordering and the path in version errors.
 - [ ] Compare unsupported debug directives that expose Go field layouts.
       See SHORTCUTS.md for the limits of these comparisons.
 - [x] Match `cue/benchmarks/issue3517`. Retry pending reads when a conflict
@@ -646,6 +660,12 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
       Check the source of a structural cycle through an inline list argument.
 - [x] Support strict and lenient export for whole values and selected paths.
       Report conflicts, missing selections and cancellation in both modes.
+- [x] Check pointer assignments, recursive type sets and map key constraints.
+      Preserve interface method results and untyped shifts in size calculations.
+- [x] Keep earlier type errors during built-in calls and constant checks.
+      Check shifts in local assignments and report the underlying integer type.
+- [x] Preserve initializer scope for nested functions in conditions, switch
+      expressions and cases. Compare 115 inputs with Go CUE.
 - [ ] Complete Go type checking and constant evaluation in `get go`, including
       builtin calls and diagnostics for invalid expressions.
 - [x] Compare 57 import commands with Go CUE. Check mode selection,
@@ -790,8 +810,9 @@ standard output and standard error for both additional timeouts. Issue
 4531 large produced 2,257,823 bytes (Rust 13.65 s, Go 3.71 s). Issue 4540
 medium produced 12,895 bytes (Rust 0.02 s, Go 11.12 s).
 
-At `93b07451` and `d547090c`, Rust completed all 2,363 inputs within the ten-second
-limit per input. Exit status, stdout and stderr matched for 2,359 inputs.
+At `93b07451`, `d547090c` and `4fd12779`, Rust completed all 2,363 inputs
+within the ten-second limit per input. Exit status, stdout and stderr
+matched for 2,359 inputs.
 Go timed out on `4603`, `4603-helm`, `4603-list` and
 `4540-inline-union.large`. The four timeouts still count as failures.
 
