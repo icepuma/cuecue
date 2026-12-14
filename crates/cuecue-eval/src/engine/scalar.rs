@@ -17,7 +17,7 @@ fn immediate_bound(c: &Value) -> bool {
         c,
         Value::Bound(
             BoundOp::Eq | BoundOp::Ne | BoundOp::Match | BoundOp::NotMatch,
-            _
+            ..
         )
     )
 }
@@ -31,7 +31,7 @@ impl Engine {
         let mut lo = None;
         let mut hi = None;
         for (i, (c, p)) in cs.iter().enumerate() {
-            if let Value::Bound(op, x) = c {
+            if let Value::Bound(op, x, ..) = c {
                 match op {
                     BoundOp::Gt | BoundOp::Ge => lo = Some((i, x.as_ref(), *op, *p)),
                     BoundOp::Lt | BoundOp::Le => hi = Some((i, x.as_ref(), *op, *p)),
@@ -98,7 +98,7 @@ impl Engine {
                     && immediate_bound(&val)
                     && let Some(s) = self.store.v(v).scalar.clone()
                 {
-                    if let Err(b) = self.check_constraint(&s, &val) {
+                    if let Err(b) = self.check_constraint(&s, &val, pos) {
                         let ps = self.scalar_positions(v);
                         let b = self.constraint_error(v, b, &val, pos, &ps);
                         self.add_err(v, b.arc());
@@ -140,7 +140,7 @@ impl Engine {
                 for (c, cp) in &constraints {
                     if !self.store.v(v).dynamic_binding
                         && immediate_bound(c)
-                        && let Err(b) = self.check_constraint(&concrete, c)
+                        && let Err(b) = self.check_constraint(&concrete, c, *cp)
                     {
                         let b = self.constraint_error(v, b, c, *cp, &[pos]);
                         self.add_err(v, b.arc());
@@ -242,6 +242,10 @@ impl Engine {
         cp: Pos,
         vals: &[Pos],
     ) -> Bottom {
+        // A regexp compilation error belongs to the pattern alone.
+        if matches!(c, Value::Bound(..)) && b.primary {
+            return b;
+        }
         let mut rest = vals.to_vec();
         rest.extend(self.check_positions(v, c));
         bound_first(b, c, cp, &rest)
@@ -253,7 +257,15 @@ impl Engine {
     /// scalar in `validateValue` and adds none.
     fn check_positions(&self, v: VertexId, c: &Value) -> Vec<Pos> {
         match c {
-            Value::Bound(BoundOp::Lt | BoundOp::Le | BoundOp::Gt | BoundOp::Ge, _) => Vec::new(),
+            Value::Bound(BoundOp::Lt | BoundOp::Le | BoundOp::Gt | BoundOp::Ge, ..) => Vec::new(),
+            // BinOp reports a type error on the scalar itself. Only a
+            // successful string conversion can lead to an out-of-bound error
+            // with all the positions of the enclosing vertex.
+            Value::Bound(BoundOp::Match | BoundOp::NotMatch, arg, ..)
+                if !matches!(arg.as_ref(), Value::Str(_)) =>
+            {
+                Vec::new()
+            }
             Value::Bound(..) => self
                 .conjunct_positions(v)
                 .into_iter()
@@ -308,7 +320,7 @@ impl Engine {
                 .func(f.func)
                 .and_then(|f| f.params.first().copied())
                 .unwrap_or(Kind::TOP),
-            Value::Bound(BoundOp::Eq | BoundOp::Ne, arg) => match arg.as_ref() {
+            Value::Bound(BoundOp::Eq | BoundOp::Ne, arg, ..) => match arg.as_ref() {
                 Value::Vertex(w) => self.store.v(self.store.deref(*w)).kind,
                 _ => val.scalar_kind(),
             },
@@ -489,7 +501,7 @@ impl Engine {
     fn add_constraint(&mut self, v: VertexId, c: Value, pos: Pos) {
         let existing = self.store.v(v).constraints().to_vec();
         for (i, (e, _)) in existing.iter().enumerate() {
-            if let (Value::Bound(eo, ev), Value::Bound(co, cv)) = (e, &c) {
+            if let (Value::Bound(eo, ev, ..), Value::Bound(co, cv, ..)) = (e, &c) {
                 // Go SimplifyBounds compares the incoming bound to the old one.
                 // For equal endpoints a strict incoming bound wins the tie.
                 let cmp = match (eo, co) {
@@ -530,7 +542,7 @@ impl Engine {
             }
             // Go's SimplifyBounds: `!=a` is implied by a bound of another kind that `a`
             // does not satisfy (`!="b" & =~"c"` is `=~"c"`).
-            if let (Value::Bound(eo, ev), Value::Bound(co, cv)) = (e, &c)
+            if let (Value::Bound(eo, ev, ..), Value::Bound(co, cv, ..)) = (e, &c)
                 && (*eo == BoundOp::Ne) != (*co == BoundOp::Ne)
             {
                 if *eo == BoundOp::Ne {
@@ -564,7 +576,7 @@ impl Engine {
                         self.same_value(p, q)
                     })
             }
-            (Value::Bound(o1, v1), Value::Bound(o2, v2)) => {
+            (Value::Bound(o1, v1, ..), Value::Bound(o2, v2, ..)) => {
                 o1 == o2 && scalar_eq(v1, v2) && v1.scalar_kind() == v2.scalar_kind()
             }
             _ => false,
@@ -589,7 +601,7 @@ impl Engine {
         };
         for i in indices.into_iter().flatten() {
             let (c, pos) = self.store.v(v).constraints()[i].clone();
-            if let Err(b) = self.check_constraint(&value, &c) {
+            if let Err(b) = self.check_constraint(&value, &c, pos) {
                 let b = self.constraint_error(v, b, &c, pos, &self.scalar_positions(v));
                 self.add_err(v, b.arc());
             }
@@ -625,8 +637,12 @@ impl Engine {
         } else {
             return None;
         };
-        let upper = Value::Bound(hop, Arc::new(h.clone()));
-        let fl = self.fmt_value(&Value::Bound(lop, Arc::new(l.clone())));
+        let upper = Value::Bound(hop, Arc::new(h.clone()), crate::ir::Pos::NONE);
+        let fl = self.fmt_value(&Value::Bound(
+            lop,
+            Arc::new(l.clone()),
+            crate::ir::Pos::NONE,
+        ));
         let fh = self.fmt_value(&upper);
         let msg = msg.replace("{lo}", &fl).replace("{hi}", &fh);
         Some(Bottom::eval(msg).at(newest).primary().at(other))
@@ -681,10 +697,45 @@ impl Engine {
     }
 
     /// Checks a concrete value against a bound or validator.
-    pub(crate) fn check_constraint(&mut self, val: &Value, c: &Value) -> Result<(), Bottom> {
+    pub(crate) fn check_constraint(
+        &mut self,
+        val: &Value,
+        c: &Value,
+        pos: Pos,
+    ) -> Result<(), Bottom> {
         match c {
-            Value::Bound(op, b) => {
-                if self.bound_holds(*op, val, b)? {
+            Value::Bound(op, b, src) => {
+                if matches!(op, BoundOp::Match | BoundOp::NotMatch) && !matches!(val, Value::Str(_))
+                {
+                    let mut err = Bottom::eval(format!(
+                        "cannot use {} (type {}) as type string in {}",
+                        self.fmt_value(val),
+                        self.kind_of(val).name(),
+                        op.token()
+                    ));
+                    // BinOp checks the pattern even if the text is invalid.
+                    let pattern_error = match b.as_ref() {
+                        Value::Bytes(_) | Value::Str(_) => {
+                            Self::regexp_operand(b).err().map(Bottom::eval)
+                        }
+                        _ => Some(
+                            Bottom::eval(format!(
+                                "cannot use {} (type {}) as type (string|bytes)",
+                                self.fmt_value(b),
+                                self.kind_of(b).name()
+                            ))
+                            .at(*src),
+                        ),
+                    };
+                    if let Some(e) = pattern_error {
+                        err.children.push(e.first_at(pos).primary_if_placed().arc());
+                    }
+                    return Err(err);
+                }
+                if self
+                    .bound_holds(*op, val, b)
+                    .map_err(|e| e.at(pos).primary_if_placed())?
+                {
                     Ok(())
                 } else {
                     Err(Bottom::eval(format!(
@@ -735,8 +786,7 @@ impl Engine {
                 let (Value::Str(s), Value::Str(re)) = (val, b) else {
                     return Ok(false);
                 };
-                let re = re.clone();
-                let m = self.regex(&re).map_err(Bottom::eval)?.is_match(s);
+                let m = super::regexp(re).map_err(Bottom::eval)?.is_match(s);
                 m == (op == BoundOp::Match)
             }
         })
@@ -752,7 +802,7 @@ impl Engine {
             Value::Bound(..) | Value::Validator(_) => {
                 !matches!(val, Value::Basic(_))
                     && self.constraint_kind(filter).overlaps(val.scalar_kind())
-                    && self.check_constraint(val, filter).is_ok()
+                    && self.check_constraint(val, filter, Pos::NONE).is_ok()
             }
             Value::Vertex(w) => {
                 let w = *w;

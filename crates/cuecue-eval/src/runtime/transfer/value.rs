@@ -28,7 +28,10 @@ impl Transfer<'_> {
         match &mut value {
             Value::Vertex(id) => *id = self.vertex(*id),
             Value::Bottom(err) => *err = self.bottom(err.clone()),
-            Value::Bound(_, inner) => *inner = Arc::new(self.value((**inner).clone())),
+            Value::Bound(_, inner, src) => {
+                *src = self.pos(*src);
+                *inner = Arc::new(self.value((**inner).clone()));
+            }
             Value::Validator(v) => {
                 let v = Arc::make_mut(v);
                 v.func = self.builtin(v.func);

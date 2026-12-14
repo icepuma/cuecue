@@ -211,7 +211,7 @@ impl Runtime {
         // list.MinItems(1)` is the list itself).
         if cs.is_empty() || x.is_struct || x.is_list {
             return match self.eng.value_of(w) {
-                Value::Bound(op, b) => {
+                Value::Bound(op, b, ..) => {
                     let b = self.eng.value_vertex((*b).clone());
                     (bound_op(op), vec![b])
                 }
@@ -223,7 +223,7 @@ impl Runtime {
         let nk = self.incomplete_kind(w);
         let kind = cs.iter().fold(Kind::TOP, |k, c| {
             k & match c {
-                Value::Bound(op, b) => crate::value::bound_kind(*op, b),
+                Value::Bound(op, b, ..) => crate::value::bound_kind(*op, b),
                 Value::Validator(vd) => self
                     .eng
                     .registry
@@ -238,7 +238,7 @@ impl Runtime {
             a.push(Value::Basic(nk));
         }
         match a.as_slice() {
-            [Value::Bound(op, b)] => {
+            [Value::Bound(op, b, ..)] => {
                 let b = self.eng.value_vertex((**b).clone());
                 (bound_op(*op), vec![b])
             }
@@ -300,7 +300,7 @@ impl Runtime {
     fn conjunct_expr(&mut self, v: VertexId, c: &Conjunct) -> (Op, Vec<VertexId>) {
         let e = match &c.expr {
             ConjExpr::Expr(e) => *e,
-            ConjExpr::Value(Value::Bound(op, x), _) => {
+            ConjExpr::Value(Value::Bound(op, x, ..), _) => {
                 let x = self.remake_value((**x).clone());
                 return (bound_op(*op), vec![x]);
             }

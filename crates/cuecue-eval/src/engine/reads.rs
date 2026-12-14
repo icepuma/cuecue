@@ -476,7 +476,7 @@ impl Engine {
                 let Some((bound, pos)) = src
                     .constraints()
                     .iter()
-                    .find(|(v, _)| matches!(v, Value::Bound(_, inner) if primitive(inner)))
+                    .find(|(v, _)| matches!(v, Value::Bound(_, inner, ..) if primitive(inner)))
                 else {
                     return;
                 };
@@ -507,7 +507,7 @@ impl Engine {
                     | (_, Ir::Unify(..) | Ir::Disjunction { .. }) => return,
                     (a, b) if self.prog.pos(x) == pos => {
                         let direct = match value {
-                            Value::Bound(op, _) => matches!((a, b),
+                            Value::Bound(op, ..) => matches!((a, b),
                                 (Ir::Bound { op: left, .. }, Ir::Bound { op: right, .. })
                                     if left == op && right == op),
                             _ => {
@@ -552,7 +552,7 @@ impl Engine {
         let t = self.tracking.as_mut()?;
         let (label, value) = t.tasks.remove(&(v, e, env))?;
         t.reads.reused_fields.insert(label);
-        if let Value::Bound(_, inner) = &value
+        if let Value::Bound(_, inner, ..) = &value
             && let Err(err) = self.check_scalar_size(inner)
         {
             return Some(Value::Bottom(err));

@@ -1548,7 +1548,8 @@ impl Engine {
         pos: crate::ir::Pos,
     ) -> Value {
         use crate::ir::BoundOp;
-        let xv = self.eval_scalar(x, env);
+        let mut source = None;
+        let xv = self.eval_with_source(x, env, ReadMode::Scalar, &mut source);
         let c = self.concrete(&xv);
         if let Value::Bottom(_) = c {
             return c;
@@ -1623,7 +1624,11 @@ impl Engine {
             }
             return non_concrete(self);
         }
-        Value::Bound(op, Arc::new(c))
+        let operand_pos = source
+            .map(|v| self.store.v(self.store.deref(v)).scalar_pos)
+            .filter(|pos| !pos.is_none())
+            .unwrap_or(at);
+        Value::Bound(op, Arc::new(c), operand_pos)
     }
 
     /// The non-interpolated form of Go's `errorBuiltin` uses `ToString` on its

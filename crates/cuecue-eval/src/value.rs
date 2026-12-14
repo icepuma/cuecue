@@ -23,7 +23,8 @@ pub(crate) enum Value {
     /// A kind constraint such as `int` or `string`.
     Basic(Kind),
     /// `<5`, `!="x"`, `=~"^a"`.
-    Bound(BoundOp, Arc<Value>),
+    /// The bound operand keeps its source separately from the operator.
+    Bound(BoundOp, Arc<Value>, Pos),
     /// A builtin used as a validator, with its extra arguments: `strings.MinRunes(3)`.
     Validator(Arc<Validator>),
     /// A builtin function value, with the function types it was unified with (Go's
@@ -122,7 +123,7 @@ impl Value {
             Value::Str(_) => Kind::STRING,
             Value::Bytes(_) => Kind::BYTES,
             Value::Basic(k) => *k,
-            Value::Bound(op, v) => bound_kind(*op, v),
+            Value::Bound(op, v, ..) => bound_kind(*op, v),
             Value::Validator(_) => Kind::TOP,
             Value::Func(..) | Value::Fn(_) => Kind::FUNC,
             Value::Vertex(_) => Kind::TOP,
@@ -147,20 +148,11 @@ impl Value {
 
 /// The kinds a bound admits.
 pub(crate) fn bound_kind(op: BoundOp, v: &Value) -> Kind {
-    match op {
-        BoundOp::Lt | BoundOp::Le | BoundOp::Gt | BoundOp::Ge => match v {
-            Value::Num(..) => Kind::NUMBER,
-            Value::Str(_) => Kind::STRING,
-            Value::Bytes(_) => Kind::BYTES,
-            _ => Kind::NUMBER | Kind::STRING | Kind::BYTES,
-        },
-        BoundOp::Match | BoundOp::NotMatch => Kind::STRING,
-        // Like Go: `!=null` admits everything but null; otherwise the value's kind.
-        BoundOp::Ne | BoundOp::Eq => match v {
-            Value::Null if op == BoundOp::Ne => Kind::NOT_NULL,
-            Value::Num(..) => Kind::NUMBER,
-            other => other.scalar_kind(),
-        },
+    // Go's BoundValue.Kind widens numeric operands for all operators.
+    match v {
+        Value::Null if op == BoundOp::Ne => Kind::NOT_NULL,
+        Value::Num(..) => Kind::NUMBER,
+        other => other.scalar_kind(),
     }
 }
 

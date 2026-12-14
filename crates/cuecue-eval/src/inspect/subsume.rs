@@ -59,7 +59,7 @@ impl Sub {
 /// Whether bound `b` (of the subsumed value) implies bound `a`.
 fn implies(b: &Value, a: &Value) -> bool {
     use BoundOp::{Ge, Gt, Le, Lt, Ne};
-    let (Value::Bound(ao, av), Value::Bound(bo, bv)) = (a, b) else {
+    let (Value::Bound(ao, av, ..), Value::Bound(bo, bv, ..)) = (a, b) else {
         return false;
     };
     if ao == bo && scalar_eq(av, bv) {
@@ -332,7 +332,7 @@ impl Runtime {
                         return s.fail(Failure::Validator(Box::new((**err).clone())));
                     }
                 }
-                Value::Bound(op, limit) => {
+                Value::Bound(op, limit, ..) => {
                     // Go's subsumer.bound compares concrete numbers, strings
                     // and booleans. Other bounds require an implication.
                     let holds = if matches!(right, Value::Num(_) | Value::Str(_) | Value::Bool(_)) {

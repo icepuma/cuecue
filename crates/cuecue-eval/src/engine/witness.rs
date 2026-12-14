@@ -199,7 +199,7 @@ impl Engine {
     fn mention_value(v: &Value, out: &mut Vec<Value>) {
         match v {
             Value::Num(_) | Value::Str(_) | Value::Bytes(_) => out.push(v.clone()),
-            Value::Bound(_, x) => Self::mention_value(x, out),
+            Value::Bound(_, x, ..) => Self::mention_value(x, out),
             Value::Validator(vd) => {
                 for a in vd.args.clone() {
                     Self::mention_value(&a, out);

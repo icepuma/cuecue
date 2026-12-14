@@ -299,7 +299,7 @@ impl Engine {
                 errors.push(err);
             }
             if op != BinOp::Sub && matches!(b, Value::Str(_) | Value::Bytes(_)) {
-                match self.regexp_operand(&b) {
+                match Self::regexp_operand(&b) {
                     Ok(re) => {
                         if let Value::Str(text) = &a {
                             return Value::Bool(re.is_match(text) == (op == BinOp::Match));
@@ -423,15 +423,17 @@ impl Engine {
         }
     }
 
-    fn regexp_operand(&mut self, value: &Value) -> Result<&regex::Regex, String> {
+    pub(super) fn regexp_operand(
+        value: &Value,
+    ) -> Result<Arc<cuecue_stdlib::text::regexp::Regexp>, String> {
         match value {
-            Value::Str(pattern) => self.regex(pattern),
+            Value::Str(pattern) => super::regexp(pattern),
             Value::Bytes(bytes) => {
                 let pattern = std::str::from_utf8(bytes).map_err(|e| {
                     let bad = String::from_utf8_lossy(&bytes[e.valid_up_to()..]);
                     format!("invalid regexp: error parsing regexp: invalid UTF-8: `{bad}`")
                 })?;
-                self.regex(&Arc::from(pattern))
+                super::regexp(pattern)
             }
             _ => unreachable!("checked the pattern kind"),
         }

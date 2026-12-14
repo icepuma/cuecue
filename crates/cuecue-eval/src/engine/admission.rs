@@ -554,7 +554,7 @@ impl Engine {
                 });
             }
             A::Cons(_, _, cs) if cs.len() == 1 => match &cs[0] {
-                Value::Bound(op, x)
+                Value::Bound(op, x, ..)
                     if !matches!(op, crate::ir::BoundOp::Match | crate::ir::BoundOp::NotMatch)
                         && !x.scalar_kind().overlaps(Kind::STRING | Kind::BYTES) =>
                 {

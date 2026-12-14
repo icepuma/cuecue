@@ -153,7 +153,6 @@ pub struct Engine {
     let_cache: FxMap<VertexId, (VertexId, bool)>,
     /// The vertices of `let` declarations (Go's let labels, `Feature.IsLet`).
     pub(crate) let_vertices: crate::hash::FxSet<VertexId>,
-    regexes: FxMap<Arc<str>, Result<regex::Regex, String>>,
     pub(crate) limits: Limits,
     pub(crate) size_limits: SizeLimits,
     pub(crate) cancellation: Option<crate::CancelToken>,
@@ -316,7 +315,6 @@ impl Engine {
             let_memo: FxMap::default(),
             let_cache: FxMap::default(),
             let_vertices: crate::hash::FxSet::default(),
-            regexes: FxMap::default(),
             limits: Limits::default(),
             size_limits: SizeLimits::default(),
             cancellation: None,
@@ -591,19 +589,6 @@ impl Engine {
             return self.new_env(None, v);
         }
         EnvId(0)
-    }
-
-    /// Returns a compiled regular expression (cached).
-    pub(crate) fn regex(&mut self, pattern: &Arc<str>) -> Result<&regex::Regex, String> {
-        if !self.regexes.contains_key(pattern) {
-            let r = regex::Regex::new(pattern).map_err(|e| regex_error(pattern, &e.to_string()));
-            self.regexes.insert(pattern.clone(), r);
-        }
-        match self.regexes.get(pattern) {
-            Some(Ok(r)) => Ok(r),
-            Some(Err(e)) => Err(e.clone()),
-            None => Err("regex cache".into()),
-        }
     }
 
     /// The path of labels from the package root to `v`, skipping disjunct and let vertices.
@@ -887,54 +872,16 @@ impl Engine {
     }
 }
 
-/// Go's text for an invalid regular expression (`invalid regexp: error parsing regexp: ...`),
-/// from the regex crate's message (pattern, caret line, `error: ...`).
-fn regex_error(pattern: &str, rust: &str) -> String {
-    let lines: Vec<&str> = rust.lines().collect();
-    let what = lines.last().map_or(rust, |l| l.trim());
-    let what = what.strip_prefix("error: ").unwrap_or(what);
-    // The caret line marks the offending part of the pattern (indented like the pattern).
-    let at = lines
-        .iter()
-        .position(|l| l.trim_start().starts_with('^'))
-        .and_then(|i| {
-            let indent = lines.get(i - 1)?.len() - lines.get(i - 1)?.trim_start().len();
-            let start = lines[i].find('^')?.checked_sub(indent)?;
-            let len = lines[i].matches('^').count();
-            pattern.get(start..start + len)
-        });
-    let go = match what {
-        "unopened group" => format!("unexpected ): `{pattern}`"),
-        "unclosed group" => format!("missing closing ): `{pattern}`"),
-        "unclosed character class" => {
-            let from = pattern.rfind('[').unwrap_or(0);
-            format!("missing closing ]: `{}`", &pattern[from..])
-        }
-        "repetition operator missing expression" => {
-            format!(
-                "missing argument to repetition operator: `{}`",
-                at.unwrap_or(pattern)
-            )
-        }
-        "invalid character class range" => {
-            format!("invalid character class range: `{}`", at.unwrap_or(pattern))
-        }
-        _ if what.contains("escape") => {
-            format!("invalid escape sequence: `{}`", at.unwrap_or(pattern))
-        }
-        _ => return format!("invalid regexp: {what}"),
-    };
-    format!("invalid regexp: error parsing regexp: {go}")
+/// Operators, bounds and field patterns use the same Go regexp dialect
+/// and cache as the CUE regexp package.
+fn regexp(pattern: &str) -> Result<Arc<cuecue_stdlib::text::regexp::Regexp>, String> {
+    cuecue_stdlib::text::regexp::compile_cached(pattern).map_err(|e| format!("invalid regexp: {e}"))
 }
 
 #[cfg(test)]
 mod regex_error_tests {
     fn go_text(pattern: &str) -> String {
-        let pattern = pattern.to_owned();
-        let e = regex::Regex::new(&pattern)
-            .err()
-            .map_or_else(String::new, |e| e.to_string());
-        super::regex_error(&pattern, &e)
+        super::regexp(pattern).expect_err("invalid Go pattern")
     }
 
     #[test]

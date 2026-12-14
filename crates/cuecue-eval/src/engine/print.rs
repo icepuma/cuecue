@@ -75,7 +75,7 @@ impl Engine {
             Value::Str(x) => s.push_str(&quote(x)),
             Value::Bytes(b) => s.push_str(&quote_bytes(b, None)),
             Value::Basic(k) => s.push_str(&k.name()),
-            Value::Bound(op, x) => {
+            Value::Bound(op, x, ..) => {
                 s.push_str(op.token());
                 self.write_value(s, x, depth + 1);
             }
@@ -645,8 +645,8 @@ impl Engine {
         let mut cs = x.constraints().to_vec();
         // Go's getValidators: the lower bound, the upper bound, then the other checks.
         cs.sort_by_key(|(c, _)| match c {
-            Value::Bound(crate::ir::BoundOp::Gt | crate::ir::BoundOp::Ge, _) => 0,
-            Value::Bound(crate::ir::BoundOp::Lt | crate::ir::BoundOp::Le, _) => 1,
+            Value::Bound(crate::ir::BoundOp::Gt | crate::ir::BoundOp::Ge, ..) => 0,
+            Value::Bound(crate::ir::BoundOp::Lt | crate::ir::BoundOp::Le, ..) => 1,
             _ => 2,
         });
         let mut implied = Kind::TOP;

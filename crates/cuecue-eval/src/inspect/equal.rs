@@ -152,8 +152,8 @@ impl Runtime {
         }
         // In Go's `getValidators` order: the lower bound, the upper bound, then the checks.
         let order = |c: &Value| match c {
-            Value::Bound(BoundOp::Gt | BoundOp::Ge, _) => 0,
-            Value::Bound(BoundOp::Lt | BoundOp::Le, _) => 1,
+            Value::Bound(BoundOp::Gt | BoundOp::Ge, ..) => 0,
+            Value::Bound(BoundOp::Lt | BoundOp::Le, ..) => 1,
             _ => 2,
         };
         let mut cx: Vec<Value> = self
@@ -201,7 +201,9 @@ impl Runtime {
             (Value::Vertex(x), Value::Vertex(y)) => self.equal_vertex(*x, *y, seen),
             (Value::Top, Value::Top) | (Value::Bottom(_), Value::Bottom(_)) => true,
             (Value::Basic(x), Value::Basic(y)) => x == y,
-            (Value::Bound(o, x), Value::Bound(p, y)) => o == p && self.equal_value(x, y, seen),
+            (Value::Bound(o, x, ..), Value::Bound(p, y, ..)) => {
+                o == p && self.equal_value(x, y, seen)
+            }
             (Value::Validator(x), Value::Validator(y)) => {
                 let outer = std::mem::replace(&mut seen.validator_argument, true);
                 let equal = x.func == y.func

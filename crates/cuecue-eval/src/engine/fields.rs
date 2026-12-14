@@ -866,9 +866,9 @@ impl Engine {
                 other => vec![other],
             };
             for b in bounds {
-                if let Value::Bound(BoundOp::Match | BoundOp::NotMatch, re) = &b
+                if let Value::Bound(BoundOp::Match | BoundOp::NotMatch, re, ..) = &b
                     && let Value::Str(re) = &**re
-                    && let Err(msg) = self.regex(re)
+                    && let Err(msg) = super::regexp(re)
                 {
                     let pos = self.prog.pos(p.value);
                     self.add_err(v, Bottom::eval(msg).at(pos).arc());

@@ -23,10 +23,10 @@ impl Engine {
         let mut pending = Vec::new();
         for (c, p) in x.constraints().to_vec() {
             let Value::Validator(vd) = c else {
-                if composite && let Value::Bound(op @ (BoundOp::Eq | BoundOp::Ne), rhs) = &c {
+                if composite && let Value::Bound(op @ (BoundOp::Eq | BoundOp::Ne), rhs, ..) = &c {
                     if let Some(err) = self.invalid_operands(&value, rhs, op.token(), true) {
                         errs.push(err.at(p).primary_if_placed().arc());
-                    } else if let Err(b) = self.check_constraint(&value, &c) {
+                    } else if let Err(b) = self.check_constraint(&value, &c, p) {
                         errs.push(self.constraint_error(v, b, &c, p, &[]).arc());
                     }
                 }

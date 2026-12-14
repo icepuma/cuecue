@@ -289,3 +289,55 @@ fn matches_check_the_text_and_pattern_independently() -> io::Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn patterns_use_go_syntax_in_operators_bounds_and_fields() -> io::Result<()> {
+    for pattern in [
+        r#""\\w""#,
+        r#""\\d""#,
+        r#""\\s""#,
+        r#""\\bπ\\b""#,
+        r#""\\141""#,
+        r#""\\Q(a)+\\E""#,
+        r#""a{1001}""#,
+        r#""[a&&b]""#,
+        r#""(?=a)""#,
+        r#""[z-a]""#,
+        r#""[""#,
+        r#""a**""#,
+        r#""a{""#,
+        r#""(?x)abc""#,
+    ] {
+        for op in ["=~", "!~"] {
+            for text in [r#""a""#, r#""π""#, r#""١""#, r#""\u2000""#, r#""(a)+""#] {
+                for expr in [
+                    format!("{text} {op} {pattern}"),
+                    format!("{text} & {op}{pattern}"),
+                ] {
+                    compare(&format!("x: {expr}"), &["export", "-"])?;
+                }
+            }
+            compare(
+                &format!("x: {{[{op}{pattern}]: int, a: 1}}"),
+                &["export", "-"],
+            )?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn pattern_bounds_preserve_operand_kinds_and_error_sources() -> io::Result<()> {
+    for source in [
+        "x: 'a' & =~'a'",
+        "x: !~'[' & 'a'",
+        "x: \"a\" & =~'a'",
+        "x: 1 & =~  2",
+        "x: =~(1+1) & 1",
+        "a: 2, x: =~a & 1",
+        "a: =~2, x: a & 1",
+    ] {
+        compare(source, &["export", "-"])?;
+    }
+    Ok(())
+}

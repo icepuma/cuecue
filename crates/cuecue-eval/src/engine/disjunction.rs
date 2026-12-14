@@ -773,7 +773,7 @@ impl Engine {
             }
             (Value::Top, Value::Top) | (Value::Bottom(_), Value::Bottom(_)) => true,
             (Value::Basic(x), Value::Basic(y)) => x == y,
-            (Value::Bound(op, x), Value::Bound(other, y)) => {
+            (Value::Bound(op, x, ..), Value::Bound(other, y, ..)) => {
                 op == other && self.equal_structural(x, y, cmp)
             }
             (Value::Validator(x), Value::Validator(y)) => {
@@ -894,9 +894,11 @@ impl Engine {
         for (filter, expr, env, _) in patterns {
             let filter = match filter {
                 PatternFilter::Field(e) => self.eval_expr(e, env),
-                PatternFilter::List(start) => {
-                    Value::Bound(BoundOp::Ge, Arc::new(Value::int(i64::from(start))))
-                }
+                PatternFilter::List(start) => Value::Bound(
+                    BoundOp::Ge,
+                    Arc::new(Value::int(i64::from(start))),
+                    crate::ir::Pos::NONE,
+                ),
             };
             if let Some(group) = groups
                 .iter_mut()

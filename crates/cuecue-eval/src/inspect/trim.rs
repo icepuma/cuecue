@@ -344,6 +344,7 @@ impl Runtime {
                 PatternFilter::List(n) => ConjExpr::value(Value::Bound(
                     crate::ir::BoundOp::Ge,
                     Value::int(i64::from(n)).into(),
+                    crate::ir::Pos::NONE,
                 )),
             };
             let f = self.eng.temp_vertex(filter, env);

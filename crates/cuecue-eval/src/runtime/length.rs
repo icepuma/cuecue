@@ -33,7 +33,11 @@ impl Runtime {
             let out = self.eng.value_vertex(Value::Basic(Kind::INT));
             let env = self.eng.root_env();
             self.eng.store.vm(out).conjuncts.push(Conjunct {
-                expr: ConjExpr::value(Value::Bound(BoundOp::Ge, value.into())),
+                expr: ConjExpr::value(Value::Bound(
+                    BoundOp::Ge,
+                    value.into(),
+                    crate::ir::Pos::NONE,
+                )),
                 env,
                 close: CloseCtx::default(),
             });

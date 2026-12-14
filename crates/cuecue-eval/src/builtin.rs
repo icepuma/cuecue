@@ -1291,7 +1291,11 @@ impl Call<'_> {
             "!~" => B::NotMatch,
             _ => return Val::top(),
         };
-        Val(Value::Bound(op, Arc::new(v.0.clone())))
+        Val(Value::Bound(
+            op,
+            Arc::new(v.0.clone()),
+            crate::ir::Pos::NONE,
+        ))
     }
 
     /// Unify each value in an independent scope, as in Go's adt.Unify.

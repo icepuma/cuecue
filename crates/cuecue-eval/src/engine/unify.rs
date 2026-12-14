@@ -2512,7 +2512,7 @@ impl Engine {
                 // Go's `insertValueConjunct`: `!=null` and validators of any kind are
                 // top-like, so an enclosing literal with embeddings is not made a struct.
                 if match &other {
-                    Value::Bound(BoundOp::Ne, x) => matches!(**x, Value::Null),
+                    Value::Bound(BoundOp::Ne, x, ..) => matches!(**x, Value::Null),
                     // Go's `BuiltinValidator.Kind`: the kind of its first parameter.
                     Value::Validator(vd) => self
                         .registry

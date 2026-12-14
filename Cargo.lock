@@ -411,7 +411,6 @@ dependencies = [
  "cuecue-num",
  "cuecue-stdlib",
  "cuecue-syntax",
- "regex",
  "stacker",
 ]
 

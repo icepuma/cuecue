@@ -490,7 +490,9 @@ pub(crate) fn builtin_range_name(cs: &[&Value], has_int: bool) -> Option<&'stati
     use std::cmp::Ordering;
     let (mut lo, mut hi) = (None, None);
     for c in cs {
-        let Value::Bound(op, v) = c else { return None };
+        let Value::Bound(op, v, ..) = c else {
+            return None;
+        };
         let Value::Num(n) = &**v else { return None };
         let slot = match op {
             BoundOp::Ge => &mut lo,

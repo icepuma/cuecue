@@ -538,7 +538,7 @@ impl Runtime {
         let mut out = Vec::new();
         for (c, _) in cs {
             match c {
-                Value::Bound(op, b) => {
+                Value::Bound(op, b, ..) => {
                     if let Some(value) = literal(&b) {
                         out.push(Constraint::Bound {
                             op: op.token(),
