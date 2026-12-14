@@ -638,6 +638,13 @@ impl<'a> Writer<'a> {
         origin: &mut Option<(*const Expr, usize)>,
     ) -> Option<(Constant, Option<ConstantType<'a>>)> {
         use Constant::{Bool, Num, Str};
+        if let Some(local) = self.binding(x) {
+            let value = local.constant.as_ref()?.value.as_deref().cloned();
+            if value.is_none() {
+                self.constant_failure = Some(ConstantFailure::UnknownBinding);
+            }
+            return value;
+        }
         match x {
             Expr::BasicLit(lit) => {
                 let val = match lit.kind {
@@ -977,18 +984,37 @@ pub(in crate::getgo) enum MapKey {
     Complex((IBig, IBig), (IBig, IBig)),
 }
 
+// A repeated const specification has the same syntax but a distinct iota
+// and scope. Store its value when the declaration is checked.
+#[derive(Clone, Default)]
+pub(in crate::getgo) struct LocalConstant<'a> {
+    pub(in crate::getgo) untyped: Option<&'static str>,
+    value: Option<std::rc::Rc<(Constant, Option<ConstantType<'a>>)>>,
+}
+
+impl<'a> Writer<'a> {
+    fn binding(&self, x: &Expr) -> Option<&crate::getgo::check::Binding<'a>> {
+        self.bindings.as_ref()?.get(&std::ptr::from_ref(x))
+    }
+
+    fn for_site(e: &'a super::Extractor<'a>, site: &crate::getgo::check::Ty<'a>) -> Self {
+        let mut writer = Self::empty_for(e, site.pkg);
+        writer.params = site.parameters();
+        writer.bindings.clone_from(&site.bindings);
+        writer
+    }
+}
+
 impl super::Extractor<'_> {
-    // Runtime expressions are legal in variable initializers. An invalid
-    // constant still has to report its original diagnostic.
     fn optional_constant<'a>(
         &'a self,
-        pkg: &'a crate::getgo::Package,
-        iota: usize,
-        inherited: Option<token::Pos>,
-        file: &'a crate::getgo::File,
+        site: &crate::getgo::check::Ty<'a>,
         x: &'a Expr,
-    ) -> Result<Option<(Constant, Option<ConstantType<'a>>)>, ConstantError> {
-        Writer::empty_for(self, pkg).check_constant(iota, inherited, file, x)
+    ) -> Option<(Constant, Option<ConstantType<'a>>)> {
+        Writer::for_site(self, site)
+            .check_constant(site.iota, None, site.file, x)
+            .ok()
+            .flatten()
     }
 
     /// go/types.keyVal after assignment to the map key type. The caller
@@ -996,13 +1022,11 @@ impl super::Extractor<'_> {
     /// dynamic type identity separately.
     pub(in crate::getgo) fn map_key(
         &self,
-        pkg: &crate::getgo::Package,
-        iota: usize,
-        file: &crate::getgo::File,
-        x: &Expr,
+        site: &crate::getgo::check::Ty<'_>,
         target: &str,
     ) -> Option<(MapKey, String)> {
-        let mut writer = Writer::empty_for(self, pkg);
+        let (pkg, file, iota, x) = (site.pkg, site.file, site.iota, site.x);
+        let mut writer = Writer::for_site(self, site);
         writer.require_constant = false;
         let mut origin = None;
         let (value, _) = writer.evaluate_origin(
@@ -1053,12 +1077,10 @@ impl super::Extractor<'_> {
 
     pub(in crate::getgo) fn negative_shift_count(
         &self,
-        pkg: &crate::getgo::Package,
-        iota: usize,
-        file: &crate::getgo::File,
+        site: &crate::getgo::check::Ty<'_>,
         x: &Expr,
     ) -> Option<bool> {
-        let (v, _) = self.optional_constant(pkg, iota, None, file, x).ok()??;
+        let (v, _) = self.optional_constant(site, x)?;
         Some(
             v.integer()
                 && matches!(v, Constant::Num(n) | Constant::Complex(n, _) if n.n < IBig::ZERO),
@@ -1067,49 +1089,36 @@ impl super::Extractor<'_> {
 
     pub(in crate::getgo) fn integer_constant(
         &self,
-        pkg: &crate::getgo::Package,
-        iota: usize,
-        file: &crate::getgo::File,
+        site: &crate::getgo::check::Ty<'_>,
         x: &Expr,
     ) -> bool {
-        matches!(self.optional_constant(pkg, iota, None, file, x), Ok(Some((v, _))) if v.integer())
+        matches!(self.optional_constant(site,x), Some((v, _)) if v.integer())
     }
 
     pub(in crate::getgo) fn zero_constant(
         &self,
-        pkg: &crate::getgo::Package,
-        iota: usize,
-        file: &crate::getgo::File,
+        site: &crate::getgo::check::Ty<'_>,
         x: &Expr,
     ) -> bool {
-        matches!(self.optional_constant(pkg, iota, None, file, x), Ok(Some((v, _))) if v.is_zero())
+        matches!(self.optional_constant(site,x), Some((v, _)) if v.is_zero())
     }
 
     pub(in crate::getgo) fn real_constant(
         &self,
-        pkg: &crate::getgo::Package,
-        iota: usize,
-        file: &crate::getgo::File,
+        site: &crate::getgo::check::Ty<'_>,
         x: &Expr,
     ) -> bool {
-        matches!(self.optional_constant(pkg, iota, None, file, x), Ok(Some((Constant::Complex(_, im), _))) if im.n == IBig::ZERO)
+        matches!(self.optional_constant(site,x), Some((Constant::Complex(_, im), _)) if im.n == IBig::ZERO)
     }
 
     pub(in crate::getgo) fn preferred_constant(
         &self,
-        pkg: &crate::getgo::Package,
-        iota: usize,
-        file: &crate::getgo::File,
+        site: &crate::getgo::check::Ty<'_>,
         name: &str,
         a: &Expr,
         b: &Expr,
     ) -> bool {
-        let val = |x| {
-            self.optional_constant(pkg, iota, None, file, x)
-                .ok()
-                .flatten()
-                .map(|(v, _)| v)
-        };
+        let val = |x| self.optional_constant(site, x).map(|(v, _)| v);
         matches!((val(a), val(b)), (Some(left), Some(right)) if right.preferred_to(&left, name))
     }
 
@@ -1117,26 +1126,45 @@ impl super::Extractor<'_> {
     // expression retains its own diagnostic even in a runtime call.
     pub(in crate::getgo) fn is_constant(
         &self,
-        pkg: &crate::getgo::Package,
-        iota: usize,
+        site: &crate::getgo::check::Ty<'_>,
         inherited: Option<token::Pos>,
-        file: &crate::getgo::File,
-        call: &Expr,
+        x: &Expr,
     ) -> Result<bool, ConstantError> {
-        Ok(self
-            .optional_constant(pkg, iota, inherited, file, call)?
+        Ok(Writer::for_site(self, site)
+            .check_constant(site.iota, inherited, site.file, x)?
             .is_some())
+    }
+
+    pub(in crate::getgo) fn local_constant<'a>(
+        &'a self,
+        site: &crate::getgo::check::Ty<'a>,
+        untyped: Option<&'static str>,
+        typ: Option<&'a Expr>,
+    ) -> Option<LocalConstant<'a>> {
+        let mut writer = Writer::for_site(self, site);
+        let scope = Scope {
+            pkg: site.pkg,
+            file: site.file,
+        };
+        let (mut value, mut ty) =
+            writer.evaluate(scope, site.x, site.iota, &mut BTreeSet::new())?;
+        if let Some(t) = typ {
+            let target = ConstantType::Declared(scope, t);
+            value = writer.convert(scope, site.x, value, ty, target, Conversion::Implicit)?;
+            ty = Some(target);
+        }
+        Some(LocalConstant {
+            untyped: untyped.filter(|_| typ.is_none()),
+            value: Some(std::rc::Rc::new((value, ty))),
+        })
     }
 
     pub(in crate::getgo) fn string_length(
         &self,
-        pkg: &crate::getgo::Package,
-        iota: usize,
-        file: &crate::getgo::File,
+        site: &crate::getgo::check::Ty<'_>,
         x: &Expr,
     ) -> Option<u64> {
-        let (Constant::Str(bytes), _) = self.optional_constant(pkg, iota, None, file, x).ok()??
-        else {
+        let (Constant::Str(bytes), _) = self.optional_constant(site, x)? else {
             return None;
         };
         Some(bytes.len() as u64)
@@ -1178,8 +1206,7 @@ impl super::Extractor<'_> {
             )
             .into());
         }
-        let mut writer = Writer::empty_for(self, pkg);
-        writer.params = site.parameters();
+        let mut writer = Writer::for_site(self, site);
         writer.invalid = site.invalid;
         let Some((v, typ)) = writer.check_constant(iota, inherited, file, x)? else {
             return Ok(None);
@@ -1201,19 +1228,17 @@ impl super::Extractor<'_> {
     // Only unsafe.Add accepts a signed offset, including a negative constant.
     pub(in crate::getgo) fn length_constant(
         &self,
-        pkg: &crate::getgo::Package,
-        iota: usize,
-        file: &crate::getgo::File,
+        site: &crate::getgo::check::Ty<'_>,
         x: &Expr,
         allow_negative: bool,
     ) -> Option<Result<i64, String>> {
-        let (v, typ) = self.optional_constant(pkg, iota, None, file, x).ok()??;
+        let (v, typ) = self.optional_constant(site, x)?;
         let bound = if allow_negative {
             Bound::Offset
         } else {
             Bound::Length
         };
-        Some(self.checked_bound(file, x, &v, typ, bound, None))
+        Some(self.checked_bound(site.file, x, &v, typ, bound, None))
     }
 
     fn checked_bound(
@@ -1309,11 +1334,14 @@ impl super::Extractor<'_> {
         x: &Expr,
         target: Option<&str>,
     ) -> Option<(String, Option<&'static str>)> {
-        let mut writer = Writer::empty_for(self, site.pkg);
-        writer.params = site.parameters();
-        let (v, _) = writer
-            .check_constant(site.iota, None, site.file, x)
-            .ok()??;
+        let writer = Writer::for_site(self, site);
+        let (v, _) = match writer.check_constant(site.iota, None, site.file, x) {
+            Ok(value) => value?,
+            Err(err) if err.unknown && err.diagnostic.is_none() => {
+                return Some(("unknown".into(), None));
+            }
+            Err(_) => return None,
+        };
         let (kind, text) = v.diagnostic();
         let reason = target.and_then(|name| {
             if matches!(name, "float32" | "float64" | "complex64" | "complex128") {

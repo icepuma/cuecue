@@ -35,6 +35,10 @@ impl<'a> Body<'a> {
         if !self.expr(c, x) {
             return None;
         }
+        Self::single_value(c, x)
+    }
+
+    pub(super) fn single_value(c: &mut Context<'a>, x: &'a Expr) -> Option<Actual<'a>> {
         match c.single_operand_in(x, "value", &mut BTreeSet::new()) {
             Ok(value) => value,
             Err(msg) => {
@@ -76,6 +80,27 @@ impl<'a> Body<'a> {
             });
         }
         Some(vals)
+    }
+
+    pub(super) fn mismatch(c: &mut Context<'_>, n: usize, rhs: &[Expr], count: usize) {
+        if let Some(v) = rhs.first() {
+            let callee = match v.unparen() {
+                Expr::Call { fun, .. } if rhs.len() == 1 => {
+                    format!("{} returns ", c.file.operand_text(fun))
+                }
+                _ => String::new(),
+            };
+            let plural = |n| if n == 1 { "" } else { "s" };
+            c.error(
+                v.pos(),
+                format!(
+                    "assignment mismatch: {} variable{} but {callee}{count} value{}",
+                    n,
+                    plural(n),
+                    plural(count)
+                ),
+            );
+        }
     }
 
     pub(super) fn assignment(
@@ -200,25 +225,8 @@ impl<'a> Body<'a> {
                 }
             }
         } else {
-            if c.errors.len() == before
-                && let Some(v) = rhs.first()
-            {
-                let callee = match v.unparen() {
-                    Expr::Call { fun, .. } if rhs.len() == 1 => {
-                        format!("{} returns ", c.file.operand_text(fun))
-                    }
-                    _ => String::new(),
-                };
-                let plural = |n| if n == 1 { "" } else { "s" };
-                c.error(
-                    v.pos(),
-                    format!(
-                        "assignment mismatch: {} variable{} but {callee}{count} value{}",
-                        lhs.len(),
-                        plural(lhs.len()),
-                        plural(count)
-                    ),
-                );
+            if c.errors.len() == before {
+                Self::mismatch(c, lhs.len(), rhs, count);
             }
             if !define && rhs.len() == 1 {
                 for x in lhs {
@@ -243,6 +251,7 @@ impl<'a> Body<'a> {
                 init: rhs.get(i),
                 used: false,
                 kind: Token::Var,
+                constant: None,
             });
         }
     }

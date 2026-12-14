@@ -217,7 +217,7 @@ impl Ty<'_> {
         }
         if matches!(op, Token::Quo | Token::Rem)
             && a.ty.all_integer()
-            && self.e.zero_constant(self.pkg, self.iota, self.file, b.x)
+            && self.e.zero_constant(self, b.x)
         {
             return Some((b.x.pos(), "invalid operation: division by zero".into()));
         }
@@ -230,9 +230,7 @@ impl Ty<'_> {
         b: &Actual<'_>,
         errors: &mut Vec<Diagnostic>,
     ) -> Option<Diagnostic> {
-        if !(a.ty.all_integer()
-            || a.untyped.is_some() && self.e.integer_constant(self.pkg, self.iota, self.file, a.x))
-        {
+        if !(a.ty.all_integer() || a.untyped.is_some() && self.e.integer_constant(self, a.x)) {
             return Some((
                 a.x.pos(),
                 format!(
@@ -243,9 +241,7 @@ impl Ty<'_> {
         }
         // A constant count only has to fit uint for a non-constant shift.
         // Constant evaluation also enforces Go's precision limit.
-        let negative = self
-            .e
-            .negative_shift_count(self.pkg, self.iota, self.file, b.x);
+        let negative = self.e.negative_shift_count(self, b.x);
         if negative == Some(true) {
             return Some((
                 b.x.pos(),
@@ -279,10 +275,7 @@ impl Ty<'_> {
     // right operand of a shift already has its own type.
     pub(super) fn update_expr_type(&self, x: &Expr, target: &Ty<'_>) -> Vec<Diagnostic> {
         let mut errors = Vec::new();
-        if !matches!(
-            self.e.is_constant(self.pkg, self.iota, None, self.file, x),
-            Ok(false)
-        ) {
+        if !matches!(self.e.is_constant(self, None, x), Ok(false)) {
             return errors;
         }
         let mut pending = vec![(x, false, false)];
@@ -310,11 +303,7 @@ impl Ty<'_> {
                 pending.push((x, false, false));
                 continue;
             }
-            if matches!(
-                self.e
-                    .is_constant(self.pkg, self.iota, None, self.file, expr),
-                Ok(true)
-            ) {
+            if matches!(self.e.is_constant(self, None, expr), Ok(true)) {
                 pending.push((expr, lhs, true));
                 continue;
             }

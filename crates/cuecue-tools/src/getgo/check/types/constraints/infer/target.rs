@@ -204,10 +204,8 @@ impl Context<'_> {
                 Expr::Binary { .. } | Expr::Unary { .. } | Expr::BasicLit(_) | Expr::Ident(_)
             )
         {
-            match self
-                .e
-                .is_constant(self.pkg, self.iota, self.inherited, self.file, x)
-            {
+            match self.e.is_constant(&site, self.inherited, x) {
+                Err(err) if err.unknown && err.diagnostic.is_none() => {}
                 Ok(false) if constant => {
                     return self.error(x.pos(), format!("{} is not constant", arg.operand(&site)));
                 }

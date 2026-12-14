@@ -2,6 +2,7 @@
 //! Go filters missing returns even for these bodies (isPurgedBodyError).
 mod assignment;
 mod clauses;
+mod constants;
 mod range;
 mod returns;
 use super::{Actual, BTreeSet, Context, Expr, FuncType, Mode, Token, assign, binary};
@@ -17,6 +18,7 @@ struct Local<'a> {
     init: Option<&'a Expr>,
     used: bool,
     kind: Token,
+    constant: Option<crate::getgo::render::LocalConstant<'a>>,
 }
 
 #[derive(Default, Clone, Copy)]
@@ -59,6 +61,7 @@ impl<'a> Body<'a> {
                         init: None,
                         used: true,
                         kind: Token::Var,
+                        constant: None,
                     });
                 }
             }
@@ -116,6 +119,75 @@ impl<'a> Body<'a> {
         self.scope = parent;
     }
 
+    fn declare(&mut self, c: &mut Context<'a>, start: usize, local: Local<'a>) {
+        let id = local.id;
+        if id.name == "_" {
+            return;
+        }
+        if let Some(old) = self.locals[start..].iter().find(|l| l.id.name == id.name) {
+            c.error(id.pos(), format!("{} redeclared in this block", id.name));
+            c.error(old.id.pos(), format!("\tother declaration of {}", id.name));
+        } else {
+            self.locals.push(local);
+        }
+    }
+
+    fn variables(&mut self, c: &mut Context<'a>, spec: &'a Spec, start: usize) {
+        let Spec::Value {
+            names, typ, values, ..
+        } = spec
+        else {
+            return;
+        };
+        c.file.check_arity(spec, None, c.errors);
+        let top = self.delayed.len();
+        let mut tuple = None;
+        if let [v] = values.as_slice()
+            && names.len() > 1
+        {
+            if let Some(t) = typ {
+                self.operand(c, t, "type");
+            }
+            if self.expr(c, v)
+                && let Some(vals) = Self::multi_expr(c, v, names.len() == 2)
+            {
+                if vals.len() == names.len() {
+                    if typ.is_some() {
+                        c.init(v, typ.as_ref(), Token::Var, names.len());
+                    }
+                    tuple = Some(vals);
+                } else {
+                    Self::mismatch(c, names.len(), values, vals.len());
+                }
+            }
+        } else {
+            for i in 0..names.len() {
+                let valid = typ.as_ref().is_none_or(|t| self.operand(c, t, "type"));
+                if let Some(v) = values.get(i)
+                    && self.single_expr(c, v).is_some()
+                    && valid
+                {
+                    c.init(v, typ.as_ref(), Token::Var, 1);
+                }
+            }
+        }
+        self.process_delayed(c, top);
+        for (i, id) in names.iter().enumerate() {
+            self.declare(
+                c,
+                start,
+                Local {
+                    id,
+                    typ: typ.as_ref().or_else(|| tuple.as_ref().map(|vs| vs[i].ty.x)),
+                    init: values.get(i).filter(|_| names.len() == values.len()),
+                    used: false,
+                    kind: Token::Var,
+                    constant: None,
+                },
+            );
+        }
+    }
+
     fn local(&self, x: &Expr) -> Option<&Local<'a>> {
         let Expr::Ident(n) = x.unparen() else {
             return None;
@@ -128,6 +200,7 @@ impl<'a> Body<'a> {
 
     fn bind(&mut self, c: &mut Context<'a>, e: &'a Expr, read: bool) {
         if let Expr::Ident(n) = e
+            && n.name != "_"
             && let Some(local) = self.locals.iter_mut().rev().find(|l| l.id.name == n.name)
         {
             local.used |= read;
@@ -136,7 +209,7 @@ impl<'a> Body<'a> {
                 super::super::Binding {
                     typ: local.typ,
                     init: local.init,
-                    constant: local.kind == Token::Const,
+                    constant: local.constant.clone(),
                 },
             );
         }
@@ -185,9 +258,9 @@ impl<'a> Body<'a> {
             bounds: c.bounds.clone(),
             errors: c.errors,
             delayed: &mut delayed,
-            iota: None,
+            iota: (usage == "constant").then_some(c.iota),
             in_argument: true,
-            inherited: None,
+            inherited: c.inherited,
         };
         if usage == "use" {
             if matches!(x.unparen(), Expr::Call { .. }) {
@@ -211,6 +284,8 @@ impl<'a> Body<'a> {
             } else {
                 checker.type_argument(x);
             }
+        } else if usage == "constant" {
+            checker.initializer(x);
         } else {
             checker.initializer_usage(x, usage);
         }
@@ -290,15 +365,7 @@ impl<'a> Body<'a> {
         }
         if let Some(arg) = Self::value(c, x) {
             let site = c.ty(x);
-            let text = if let Some(local) = self.local(x)
-                && local.kind == Token::Const
-                && let Some(init) = local.init
-                && let Some((text, _)) = c.e.argument_constant(&site, init, None)
-            {
-                assign::constant(&arg.source(&site), &text, arg.untyped, &arg.ty)
-            } else {
-                arg.operand(&site)
-            };
+            let text = arg.operand(&site);
             let msg = if let Some(keyword) = keyword {
                 if matches!(x.unparen(),Expr::Call{fun,..} if is_type(c.e,c.pkg,c.file,&c.bounds,fun))
                 {
@@ -335,7 +402,23 @@ impl<'a> Body<'a> {
 
     fn stmt(&mut self, c: &mut Context<'a>, s: &'a Stmt, scope: Branches) {
         let start = self.delayed.len();
+        // go/types.usage visits a block's variables before its child scopes.
+        // Headers belong to implicit blocks, even when the body is empty.
+        let parent = self.scope;
+        if matches!(
+            s,
+            Stmt::If { .. }
+                | Stmt::For { .. }
+                | Stmt::Range { .. }
+                | Stmt::Switch { .. }
+                | Stmt::TypeSwitch { .. }
+                | Stmt::CommClause { .. }
+        ) {
+            self.next_scope += 1;
+            self.scope = self.next_scope;
+        }
         self.statement(c, s, scope);
+        self.scope = parent;
         self.process_delayed(c, start);
     }
 
@@ -383,59 +466,26 @@ impl<'a> Body<'a> {
             Stmt::Block(b) => self.list(c, &b.list, nested),
             Stmt::Decl(d) => {
                 if let Decl::Gen { tok, specs, .. } = d.as_ref() {
-                    for spec in specs {
-                        match spec {
-                            Spec::Value {
-                                names, typ, values, ..
-                            } => {
-                                if let Some(t) = typ {
-                                    self.operand(c, t, "type");
-                                }
-                                let top = self.delayed.len();
-                                for v in values {
-                                    if self.expr(c, v) {
-                                        c.init(
-                                            v,
-                                            typ.as_ref(),
-                                            *tok,
-                                            if values.len() == 1 { names.len() } else { 1 },
-                                        );
-                                    }
-                                }
-                                self.process_delayed(c, top);
-                                for (i, id) in names.iter().enumerate() {
-                                    if id.name != "_"
-                                        && let Some(old) = self.locals[scope.start..]
-                                            .iter()
-                                            .find(|l| l.id.name == id.name)
-                                    {
-                                        c.error(
-                                            id.pos(),
-                                            format!("{} redeclared in this block", id.name),
-                                        );
-                                        c.error(
-                                            old.id.pos(),
-                                            format!("\tother declaration of {}", id.name),
-                                        );
-                                        continue;
-                                    }
-                                    self.locals.push(Local {
-                                        id,
-                                        typ: typ.as_ref(),
-                                        init: values.get(i),
-                                        used: *tok == Token::Const,
-                                        kind: *tok,
-                                    });
-                                }
+                    if *tok == Token::Const {
+                        self.constants(c, specs, scope.start);
+                    } else {
+                        for spec in specs {
+                            match spec {
+                                Spec::Value { .. } => self.variables(c, spec, scope.start),
+                                Spec::Type { name, typ, .. } => self.declare(
+                                    c,
+                                    scope.start,
+                                    Local {
+                                        id: name,
+                                        typ: Some(typ),
+                                        init: None,
+                                        used: true,
+                                        kind: Token::Type,
+                                        constant: None,
+                                    },
+                                ),
+                                Spec::Import { .. } => {}
                             }
-                            Spec::Type { name, typ, .. } => self.locals.push(Local {
-                                id: name,
-                                typ: Some(typ),
-                                init: None,
-                                used: true,
-                                kind: Token::Type,
-                            }),
-                            Spec::Import { .. } => {}
                         }
                     }
                 }
@@ -550,14 +600,13 @@ impl<'a> Body<'a> {
             Stmt::CaseClause { body, .. } => self.list(c, body, scope),
             Stmt::Select { body, .. } => {
                 Self::clauses(c, body);
-                self.list(
-                    c,
-                    &body.list,
-                    Branches {
-                        breaks: true,
-                        ..nested
-                    },
-                );
+                let case = Branches {
+                    breaks: true,
+                    ..nested
+                };
+                for clause in &body.list {
+                    self.stmt(c, clause, case);
+                }
             }
             Stmt::CommClause { comm, body, .. } => {
                 if let Some(s) = comm {
@@ -566,7 +615,10 @@ impl<'a> Body<'a> {
                     }
                     self.stmt(c, s, nested);
                 }
-                self.list_from(c, body, nested, start);
+                // The receive variables and the case body share one scope.
+                for stmt in body {
+                    self.stmt(c, stmt, nested);
+                }
             }
         }
         self.leave(start);

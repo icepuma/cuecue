@@ -132,8 +132,7 @@ impl<'ctx> Context<'ctx> {
             // retain the defaulted dynamic type as part of their identity.
             let target = if interface { &actual } else { key_type };
             if let Expr::Ident(n) = target.underlying().x
-                && let Some((id, text)) =
-                    self.e.map_key(self.pkg, self.iota, self.file, key, &n.name)
+                && let Some((id, text)) = self.e.map_key(&self.ty(key), &n.name)
                 && !visited.insert((interface.then(|| actual.key()), id))
             {
                 literal.unused.insert(std::ptr::from_ref(value.as_ref()));

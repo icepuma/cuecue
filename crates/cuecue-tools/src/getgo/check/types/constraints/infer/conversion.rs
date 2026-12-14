@@ -44,10 +44,7 @@ impl Context<'_> {
             return false;
         }
         if target.bound().is_none() {
-            match self
-                .e
-                .is_constant(self.pkg, self.iota, self.inherited, self.file, call)
-            {
+            match self.e.is_constant(&self.ty(call), self.inherited, call) {
                 Ok(true) => return true,
                 Err(err) => {
                     self.errors.extend(err.diagnostic);

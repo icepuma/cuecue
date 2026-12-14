@@ -34,9 +34,7 @@ impl Context<'_> {
         if let [arg] = args.as_slice()
             && name != "Offsetof"
             && matches!(arg.unparen(), Expr::Binary { .. } | Expr::Unary { .. })
-            && let Err(err) =
-                self.e
-                    .is_constant(self.pkg, self.iota, self.inherited, self.file, arg)
+            && let Err(err) = self.e.is_constant(&self.ty(arg), self.inherited, arg)
         {
             self.errors.extend(err.diagnostic);
             return false;

@@ -156,6 +156,7 @@ impl<'a> Body<'a> {
                     init: guard.as_ref().map(|g| g.x),
                     used: false,
                     kind: Token::Var,
+                    constant: None,
                 });
             }
             let last = i + 1 == body.list.len();
@@ -280,12 +281,7 @@ impl<'a> Body<'a> {
         if matches!(n.name.as_str(), "bool" | "complex64" | "complex128") {
             return;
         }
-        let value = match self.local(x) {
-            Some(l) if l.kind == Token::Const => l.init.unwrap_or(x),
-            Some(_) => return,
-            None => x,
-        };
-        let Some((id, text)) = c.e.map_key(c.pkg, c.iota, c.file, value, &n.name) else {
+        let Some((id, text)) = c.e.map_key(&site, &n.name) else {
             return;
         };
         match seen.entry((ty.key(), Some(id))) {

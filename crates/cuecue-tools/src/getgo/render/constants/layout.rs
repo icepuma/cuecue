@@ -218,6 +218,14 @@ impl<'a> Measure<'_, 'a> {
 
     fn operand(&mut self, o: &Operand<'a>) -> Option<Shape<'a>> {
         let s = o.scope;
+        if let Some(local) = self.writer.binding(o.expr) {
+            let input = if let Some(t) = local.typ {
+                o.typ(t)
+            } else {
+                o.at(local.init?)
+            };
+            return self.shape(&input);
+        }
         let word = self.writer.e.target.word();
         let builtin = |fun: &'a Expr| s.pkg.builtin(fun).or_else(|| s.file.unsafe_builtin(fun));
         let kind = match o.expr {
@@ -508,6 +516,13 @@ impl<'a> Measure<'_, 'a> {
     fn mode(&mut self, o: &Operand<'a>) -> Mode {
         use Mode::{CallOrReceive, Constant, Value};
         let s = o.scope;
+        if let Some(local) = self.writer.binding(o.expr) {
+            return if local.constant.is_some() {
+                Constant
+            } else {
+                Value
+            };
+        }
         let mut mode = |x: &'a Expr| self.mode(&o.at(x));
         match o.expr {
             Expr::BasicLit(_) => Constant,

@@ -6,7 +6,7 @@ mod operand;
 use super::application;
 use crate::getgo::{Decl, Expr, Extractor, FieldList, File, Package, Spec, exported, token};
 use crate::go::ast::FuncType;
-pub(in crate::getgo) use constraints::{Ty, render_constraint};
+pub(in crate::getgo) use constraints::{Binding, Bindings, Ty, render_constraint};
 pub(in crate::getgo) use operand::is_type;
 use std::rc::Rc;
 use token::Token;

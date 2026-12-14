@@ -180,6 +180,7 @@ impl<'a> Body<'a> {
                     init: None,
                     used: ty.is_none(),
                     kind: Token::Var,
+                    constant: None,
                 });
             } else if let Some(ty) = ty {
                 if self.local(lhs).is_some() {

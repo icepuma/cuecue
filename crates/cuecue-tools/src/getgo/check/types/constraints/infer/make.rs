@@ -81,10 +81,7 @@ impl Ty<'_> {
         arg: &Actual<'_>,
         allow_negative: bool,
     ) -> Result<Vec<Diagnostic>, Diagnostic> {
-        if let Some(result) =
-            self.e
-                .length_constant(self.pkg, self.iota, self.file, arg.x, allow_negative)
-        {
+        if let Some(result) = self.e.length_constant(self, arg.x, allow_negative) {
             return result.map(|_| Vec::new()).map_err(|msg| (arg.x.pos(), msg));
         }
         self.runtime_bound(arg, "length")

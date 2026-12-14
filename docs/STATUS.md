@@ -478,6 +478,9 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 - [x] Compare 188 further declarations. Check return parameter shadowing,
       short declaration scope, closure error order, untyped assignments,
       comma-ok results and calls that return no values.
+- [x] Add 164 comparisons for local variables and constants. Check result
+      counts, scope order, repeated initializers, iota, typed constants,
+      invalid declarations, duplicate map keys and duplicate switch cases.
 - [x] Compare 81 struct literals and 42 Go 1.27 cases with Go CUE.
       Check field order, access, duplicate keys, promoted fields and conflicts
       with enclosing fields. Use Go simple Unicode folding for suggestions.

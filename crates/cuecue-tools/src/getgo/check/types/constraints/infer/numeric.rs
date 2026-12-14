@@ -176,13 +176,9 @@ impl Ty<'_> {
                 // Go converts both operands to float64 in this case.
                 if k == "nil"
                     || l == "nil"
-                    || [x, y].iter().any(|arg| {
-                        matches!(
-                            self.e
-                                .is_constant(self.pkg, self.iota, None, self.file, arg.x),
-                            Ok(false)
-                        )
-                    })
+                    || [x, y]
+                        .iter()
+                        .any(|arg| matches!(self.e.is_constant(self, None, arg.x), Ok(false)))
                 {
                     let float = self.at(values::basic("float64").expect("predeclared float64"));
                     let mut valid = true;
@@ -198,8 +194,7 @@ impl Ty<'_> {
                 }
                 for (arg, t) in [(x, &mut a), (y, &mut b)] {
                     if arg.untyped.and_then(values::rank).is_some()
-                        && (arg.untyped != Some("complex")
-                            || self.e.real_constant(self.pkg, self.iota, self.file, arg.x))
+                        && (arg.untyped != Some("complex") || self.e.real_constant(self, arg.x))
                     {
                         *t = "untyped float".into();
                     }
@@ -331,22 +326,8 @@ impl Ty<'_> {
                 kinds[winner] = current.untyped;
                 // Once the result is a runtime value, go/types keeps its
                 // expression even if a later constant would have won.
-                constant = constant
-                    && matches!(
-                        self.e
-                            .is_constant(self.pkg, self.iota, None, self.file, arg.x),
-                        Ok(true)
-                    );
-                if i > 0
-                    && constant
-                    && self.e.preferred_constant(
-                        self.pkg,
-                        self.iota,
-                        self.file,
-                        name,
-                        args[winner].x,
-                        arg.x,
-                    )
+                constant = constant && matches!(self.e.is_constant(self, None, arg.x), Ok(true));
+                if i > 0 && constant && self.e.preferred_constant(self, name, args[winner].x, arg.x)
                 {
                     winner = i;
                 }

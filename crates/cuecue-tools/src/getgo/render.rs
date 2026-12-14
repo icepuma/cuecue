@@ -4,7 +4,7 @@ use super::{
     BTreeMap, BTreeSet, Decl, Expr, Extractor, FieldList, File, Package, Spec, def, exported,
     quote, tags, token,
 };
-pub(super) use constants::{Bound, ConstantError, MapKey};
+pub(super) use constants::{Bound, ConstantError, LocalConstant, MapKey};
 use cuecue_format::{FormatOptions, Node, RelPos};
 use std::fmt::Write as _;
 
@@ -78,6 +78,7 @@ pub(super) struct Writer<'a> {
     constant_failure: Option<constants::ConstantFailure>,
     inherited: Option<token::Position>,
     require_constant: bool,
+    bindings: Option<crate::getgo::check::Bindings<'a>>,
     invalid: Option<&'a BTreeSet<*const Expr>>,
 }
 
@@ -307,6 +308,7 @@ impl<'a> Writer<'a> {
             constant_failure: None,
             inherited: None,
             require_constant: true,
+            bindings: None,
             invalid: None,
         }
     }

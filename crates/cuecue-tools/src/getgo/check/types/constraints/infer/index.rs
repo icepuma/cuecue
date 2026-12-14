@@ -237,7 +237,7 @@ impl Context<'_> {
         let mut key_check = None;
         let length = match container.x {
             Expr::ArrayType { len: Some(n), .. } => container.array_bound(n),
-            Expr::Ident(_) => self.e.string_length(self.pkg, self.iota, self.file, x),
+            Expr::Ident(_) => self.e.string_length(&site, x),
             Expr::MapType { key, .. } => {
                 key_check = indices
                     .first()

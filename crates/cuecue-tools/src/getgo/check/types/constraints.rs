@@ -12,13 +12,13 @@ use std::rc::Rc;
 
 // Each use binds to the declaration visible at that source position. Initializers
 // may refer to a different variable with the same spelling in an outer block.
-#[derive(Clone, Copy)]
-struct Binding<'a> {
-    typ: Option<&'a Expr>,
-    init: Option<&'a Expr>,
-    constant: bool,
+#[derive(Clone)]
+pub(in crate::getgo) struct Binding<'a> {
+    pub(in crate::getgo) typ: Option<&'a Expr>,
+    pub(in crate::getgo) init: Option<&'a Expr>,
+    pub(in crate::getgo) constant: Option<crate::getgo::render::LocalConstant<'a>>,
 }
-type Bindings<'a> = Rc<BTreeMap<*const Expr, Binding<'a>>>;
+pub(in crate::getgo) type Bindings<'a> = Rc<BTreeMap<*const Expr, Binding<'a>>>;
 
 pub(super) type Bounds<'a> = BTreeMap<&'a str, (&'a Package, &'a File, &'a Expr)>;
 
@@ -38,7 +38,7 @@ pub(in crate::getgo) fn render_constraint(
 
 #[derive(Clone)]
 pub(in crate::getgo) struct Ty<'a> {
-    bindings: Option<Bindings<'a>>,
+    pub(in crate::getgo) bindings: Option<Bindings<'a>>,
     inferred_length: Option<u64>,
     pub(in crate::getgo) iota: usize,
     origin: &'a Package,

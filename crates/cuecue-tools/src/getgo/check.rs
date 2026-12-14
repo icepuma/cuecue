@@ -7,7 +7,7 @@ mod types;
 pub(super) fn parameter_annotation(e: &Extractor<'_>, name: &str) -> Option<String> {
     initializers::predeclared(e, name).then(|| format!("{name}/* type parameter */"))
 }
-pub(super) use types::{Ty, is_type, render_constraint};
+pub(super) use types::{Binding, Bindings, Ty, is_type, render_constraint};
 
 use super::{
     BTreeMap, BTreeSet, Decl, Expr, Extractor, FieldList, File, Package, Spec, ast, exported, token,
@@ -394,48 +394,85 @@ impl File {
         specs: &[Spec],
         errors: &mut Vec<String>,
     ) {
-        let mut last = None;
+        if tok == Token::Const {
+            for (spec, init) in const_specs(specs) {
+                self.check_arity(spec, Some(init), errors);
+            }
+            return;
+        }
         for spec in specs {
-            let Spec::Value {
-                names, typ, values, ..
-            } = spec
-            else {
-                continue;
-            };
-            let pos = self.positions.position(spec.pos());
-            let n = names.len();
-            if tok == Token::Var && values.is_empty() {
-                if typ.is_none() {
-                    errors.push(format!("{pos}: missing type or init expr"));
-                }
-                continue;
-            }
-            if tok == Token::Var || typ.is_some() || !values.is_empty() {
-                last = Some((values.len(), pos.clone()));
-            }
-            let (r, origin) = last.as_ref().map_or((0, &pos), |(r, p)| (*r, p));
-            if let Some(x) = values.get(n) {
-                errors.push(format!(
-                    "{}: extra init expr {}",
-                    self.positions.position(x.pos()),
-                    self.expression(x)
-                ));
-            } else if n < r {
-                errors.push(format!("{pos}: extra init expr at {origin}"));
-            } else if n > r && (tok == Token::Const || r != 1) {
-                let missing = &names[r];
-                errors.push(format!(
-                    "{}: missing init expr for {}",
-                    self.positions.position(missing.pos()),
-                    missing.name
-                ));
-            } else if tok == Token::Var {
+            if let Spec::Value { names, values, .. } = spec
+                && self.check_arity(spec, None, errors)
+            {
                 for value in values {
-                    self.assignment(e, pkg, value, if r == 1 { n } else { 1 }, errors);
+                    self.assignment(
+                        e,
+                        pkg,
+                        value,
+                        if values.len() == 1 { names.len() } else { 1 },
+                        errors,
+                    );
                 }
             }
         }
     }
+
+    // go/types.arityMatch runs before checking each local declaration, but
+    // before checking any initializers at package scope.
+    fn check_arity(&self, spec: &Spec, init: Option<&Spec>, errors: &mut Vec<String>) -> bool {
+        let Spec::Value {
+            names, typ, values, ..
+        } = spec
+        else {
+            return false;
+        };
+        let n = names.len();
+        let pos = self.positions.position(spec.pos());
+        let r = match init {
+            Some(Spec::Value { values, .. }) => values.len(),
+            _ => values.len(),
+        };
+        if init.is_none() && r == 0 {
+            if typ.is_some() {
+                return true;
+            }
+            errors.push(format!("{pos}: missing type or init expr"));
+        } else if let Some(x) = values.get(n) {
+            errors.push(format!(
+                "{}: extra init expr {}",
+                self.positions.position(x.pos()),
+                self.expression(x)
+            ));
+        } else if n < r {
+            let origin = self.positions.position(init.unwrap_or(spec).pos());
+            errors.push(format!("{pos}: extra init expr at {origin}"));
+        } else if n > r && (init.is_some() || r != 1) {
+            let missing = &names[r];
+            errors.push(format!(
+                "{}: missing init expr for {}",
+                self.positions.position(missing.pos()),
+                missing.name
+            ));
+        } else {
+            return true;
+        }
+        false
+    }
+}
+
+// go/types.walkDecl uses the last explicit constant specification for
+// omitted initializers. An initial omission has no expressions to inherit.
+fn const_specs(specs: &[Spec]) -> impl Iterator<Item = (&Spec, &Spec)> {
+    let mut last = None;
+    specs.iter().filter_map(move |spec| {
+        let Spec::Value { typ, values, .. } = spec else {
+            return None;
+        };
+        if typ.is_some() || !values.is_empty() {
+            last = Some(spec);
+        }
+        Some((spec, last.unwrap_or(spec)))
+    })
 }
 
 fn field_names(fields: &FieldList, interface: bool) -> impl Iterator<Item = (&Ident, &Expr)> {

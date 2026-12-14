@@ -199,7 +199,9 @@ impl<'a> Ty<'a> {
                 self.at(local.init?).single(seen)?
             };
             value.x = self.x;
-            if !local.constant {
+            if let Some(constant) = &local.constant {
+                value.untyped = constant.untyped;
+            } else {
                 value.mode = Mode::Variable;
                 value.untyped = None;
             }
@@ -352,11 +354,7 @@ impl<'a> Ty<'a> {
                         // A variable shift can leave all arguments untyped.
                         // Go gives nonconstant numeric results their default type.
                         if result.untyped.is_some()
-                            && matches!(
-                                self.e
-                                    .is_constant(self.pkg, self.iota, None, self.file, self.x),
-                                Ok(false)
-                            )
+                            && matches!(self.e.is_constant(self, None, self.x), Ok(false))
                         {
                             typed(result.ty)
                         } else {
