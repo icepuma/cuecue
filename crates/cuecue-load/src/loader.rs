@@ -136,7 +136,7 @@ impl<'a> Loader<'a> {
         if let Some(r) = &root {
             let mf = join(&join(r, "cue.mod"), "module.cue");
             if let Ok(src) = fs.read_file(&mf) {
-                match parse_module(r, &src, &fs.display_path(&mf)) {
+                match parse_module(r, &src, &fs.display_path(&mf), &dir) {
                     Ok(m) => module = Some(Arc::new(m)),
                     Err(e) => module_err = Some(e),
                 }
@@ -243,7 +243,7 @@ impl<'a> Loader<'a> {
                 m.language_version.clone()
             }
             _ => {
-                parse_module(&root, &fs.read_file(&mf).ok()?, &mf)
+                parse_module(&root, &fs.read_file(&mf).ok()?, &mf, &self.dir)
                     .ok()?
                     .language_version
             }
@@ -904,7 +904,7 @@ impl<'a> Loader<'a> {
             let mut module = ext_fs
                 .read_file(&join(&join(&p.module_root, "cue.mod"), "module.cue"))
                 .ok()
-                .and_then(|src| parse_module(&p.module_root, &src, "module.cue").ok());
+                .and_then(|src| parse_module(&p.module_root, &src, "module.cue", &self.dir).ok());
             if let Some(m) = &mut module {
                 if !p.display_root.is_empty() {
                     m.display_root = Some(join(&p.display_root, &p.module_root));

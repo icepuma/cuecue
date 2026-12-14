@@ -3,9 +3,11 @@
 
 use cuecue_syntax::literal::unquote;
 use cuecue_syntax::module_path;
-use cuecue_syntax::{Ast, Decl, ExprKind, Label, parse_file};
+use cuecue_syntax::{Ast, Decl, Label, parse_file};
 
+mod schema;
 use crate::error::LoadError;
+use crate::form::{self, Form};
 
 /// The language version of the pinned `cue`.
 pub const LATEST_LANGUAGE_VERSION: &str = cuecue_syntax::version::LATEST;
@@ -51,67 +53,45 @@ fn field_name(ast: &Ast, src: &str, label: Label) -> Option<String> {
     }
 }
 
-/// String-valued fields of `module.cue`, by dotted path (`module`, `language.version`).
-fn string_fields(
-    ast: &Ast,
-    src: &str,
-    decls: &[Decl],
-    prefix: &str,
-    out: &mut Vec<(String, String)>,
-) {
-    for d in decls {
-        let Decl::Field(f) = d else { continue };
-        let Some(name) = field_name(ast, src, f.label) else {
-            continue;
-        };
-        let key = if prefix.is_empty() {
-            name
-        } else {
-            format!("{prefix}.{name}")
-        };
-        match ast[f.value].kind {
-            ExprKind::String => {
-                if let Some(s) = unquote(ast[f.value].span.text(src))
-                    .ok()
-                    .and_then(|u| u.into_string().ok())
-                {
-                    out.push((key, s));
-                }
-            }
-            ExprKind::Struct { decls, .. } => string_fields(ast, src, &ast[decls], &key, out),
-            _ => {}
-        }
-    }
-}
-
 /// Reads a module file. `display` names it in errors.
-pub(crate) fn parse_module(root: &str, src: &str, display: &str) -> Result<Module, LoadError> {
+pub(crate) fn parse_module(
+    root: &str,
+    src: &str,
+    display: &str,
+    dir: &str,
+) -> Result<Module, LoadError> {
     let parsed = parse_file(src, cuecue_syntax::FileId(0));
-    if let Some(d) = parsed.diagnostics.first() {
-        return Err(LoadError::new(format!(
-            "invalid module file {display}: {}",
-            d.message
-        )));
-    }
     let ast = &parsed.ast;
-    let mut fields = Vec::new();
-    string_fields(ast, src, &ast[ast.file.decls], "", &mut fields);
-    let get = |k: &str| fields.iter().find(|(f, _)| f == k).map(|(_, v)| v.clone());
-    let Some(version) = get("language.version").filter(|v| !v.is_empty()) else {
-        return Err(LoadError::new(
-            "no language version declared in module.cue; run 'cue mod fix'",
-        ));
+    let errors = if parsed.diagnostics.is_empty() {
+        form::validate(ast, src, Form::Data)
+    } else {
+        parsed
+            .diagnostics
+            .into_iter()
+            .map(|d| (d.message, d.span.start))
+            .collect()
     };
-    cuecue_syntax::version::module_schema(&version).map_err(LoadError::new)?;
-    let path = get("module").unwrap_or_default();
-    let invalid = |reason| LoadError::new(format!("invalid module file {display}: {reason}"));
-    let (main_path, major) = module_path::split_main_path(&path).map_err(invalid)?;
-    if cuecue_syntax::semver::canonical(&version) != version {
-        return Err(invalid(format!(
-            "language version {version} is not canonical"
-        )));
+    let mut path = crate::path::rel_path(dir, &crate::path::join(root, "cue.mod/module.cue"));
+    if !path.starts_with('.') {
+        path.insert_str(0, "./");
     }
-    module_path::check_main_version(main_path, major).map_err(invalid)?;
+    let file = schema::ModuleSource {
+        path,
+        map: cuecue_syntax::SourceMap::new(src),
+    };
+    let errors = errors
+        .into_iter()
+        .map(|(msg, offset)| {
+            LoadError::at(
+                format!("invalid module file syntax: {msg}"),
+                Some(file.pos(offset)),
+            )
+        })
+        .collect();
+    if let Some(err) = LoadError::join(errors) {
+        return Err(err);
+    }
+    let (path, version) = schema::read(src, ast, &file, display)?;
     Ok(Module {
         root: root.to_owned(),
         display_root: None,
@@ -132,11 +112,12 @@ mod tests {
             "",
             "module: \"mod.com@v0\", language: {version: \"v0.12.0\"}",
             "m",
+            "",
         )
         .unwrap();
         assert_eq!(m.path_unversioned(), "mod.com");
         assert_eq!(m.language_version.as_deref(), Some("v0.12.0"));
-        let err = |s: &str| parse_module("", s, "m").unwrap_err().0;
+        let err = |s: &str| parse_module("", s, "m", "").unwrap_err().0;
         assert_eq!(
             err("module: \"a.b\""),
             "no language version declared in module.cue; run 'cue mod fix'"
@@ -164,7 +145,7 @@ mod tests {
     fn main_module_paths() {
         let read = |path: &str| {
             let src = format!(r#"module: "{path}", language: version: "v0.18.0""#);
-            parse_module("", &src, "cue.mod/module.cue")
+            parse_module("", &src, "cue.mod/module.cue", "")
         };
         for path in ["example.org", "example.org/a__b@v0", "example.org/lib@v12"] {
             let module = read(path).unwrap();
@@ -204,5 +185,53 @@ mod tests {
                 )
             );
         }
+    }
+
+    #[test]
+    fn module_data_diagnostics_keep_relative_positions() {
+        let src = "language: version: \"v0.18.0\"\nmodule: string\nfoo: X + 1";
+        for (dir, prefix) in [("m", "./"), ("m/p", "../")] {
+            let err = parse_module("m", src, "/m/cue.mod/module.cue", dir).unwrap_err();
+            assert_eq!(
+                err.to_string(),
+                format!(
+                    "invalid module file syntax: references not allowed in data mode:\n    {prefix}cue.mod/module.cue:2:9\ninvalid module file syntax: expressions not allowed in data mode:\n    {prefix}cue.mod/module.cue:3:6"
+                )
+            );
+        }
+    }
+
+    #[test]
+    fn schema_errors_use_the_file_and_schema_positions() {
+        let read = |s: &str| {
+            let src = format!("language: version: \"v0.18.0\"\nmodule: \"a.b\"\n{s}");
+            parse_module("", &src, "/cue.mod/module.cue", "")
+                .unwrap_err()
+                .to_string()
+        };
+        assert_eq!(
+            read("foo: 3\nbar: 4"),
+            "bar: field not allowed:\n    ./cue.mod/module.cue:4:1\nfoo: field not allowed:\n    ./cue.mod/module.cue:3:1"
+        );
+        assert_eq!(
+            read("description: 3"),
+            "description: conflicting values 3 and string (mismatched types int and string):\n    ./cue.mod/module.cue:3:14\n    cuelang.org/go/mod/modfile/schema.cue:86:17"
+        );
+        assert_eq!(
+            read("source: {}"),
+            "source.kind: internal error: cannot decode into modFile struct: cannot convert non-concrete value \"self\" | \"git\":\n    cuelang.org/go/mod/modfile/schema.cue:166:3"
+        );
+        assert_eq!(
+            read("source:kind?: \"git\""),
+            "source.kind: internal error: cannot decode into modFile struct: cannot convert non-concrete value \"git\" & (\"self\" | \"git\"):\n    cuelang.org/go/mod/modfile/schema.cue:166:10"
+        );
+        assert_eq!(
+            read("deps:\"example.org\":v:null"),
+            "deps.\"example.org\".v: internal error: cannot decode into modFile struct: cannot use value null (type null) as string:\n    ./cue.mod/module.cue:3:22"
+        );
+        assert_eq!(
+            read("deps:\"example.org@v1\":v:\"v2.0.0\""),
+            "invalid module file /cue.mod/module.cue: cannot make version from module \"example.org@v1\", version \"v2.0.0\": mismatched major version suffix in \"example.org@v1\" (version v2.0.0)"
+        );
     }
 }

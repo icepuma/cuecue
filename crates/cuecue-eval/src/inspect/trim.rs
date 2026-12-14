@@ -207,6 +207,14 @@ impl Runtime {
         Src::at(pos, SrcKind::Scalar).map(ValueSource::Syntax)
     }
 
+    /// The original syntax of a conjunct, when it came from a parsed expression.
+    pub fn conjunct_syntax(&self, c: &Conjunct) -> Option<cuecue_syntax::ExprId> {
+        let ConjExpr::Expr(e) = c.c.expr else {
+            return None;
+        };
+        self.eng.prog.exprs[e.0 as usize].syntax
+    }
+
     /// The conjuncts of `v` as declared (Go's `Vertex.LeafConjuncts`), in order, after
     /// evaluating it.
     pub fn leaf_conjuncts(&mut self, v: VertexId) -> Vec<ConjunctInfo> {

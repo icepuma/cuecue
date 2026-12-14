@@ -12,6 +12,7 @@ repository.workspace = true
 registry = ["dep:cuecue-registry"]
 
 [dependencies]
+cuecue-eval = { path = "../cuecue-eval" }
 cuecue-encoding = { path = "../cuecue-encoding" }
 cuecue-num = { path = "../cuecue-num" }
 cuecue-registry = { path = "../cuecue-registry", optional = true }
