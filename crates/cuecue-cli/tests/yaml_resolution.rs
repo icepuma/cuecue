@@ -71,3 +71,155 @@ fn invalid_labels_signs_and_separators() -> io::Result<()> {
     compare("a: ++1.2\n", false, true)?;
     compare("a: +-1\n", false, true)
 }
+
+#[test]
+fn merge_indicator_as_key_or_value() -> io::Result<()> {
+    compare("a: &x <<\nb: [<<, *x]\nc: {y: <<}\n", true, false)?;
+    compare("x: &x {a: 1}\ny:\n  !!merge \"<<\": *x\n", true, true)?;
+    compare("x: !!merge anything\n", false, false)?;
+    compare("x: !!merge <<\n", false, false)
+}
+
+#[test]
+fn tags_at_end_of_input() -> io::Result<()> {
+    for input in [
+        include_str!("../../cuecue-encoding/tests/data/decode/mut_056.yaml"),
+        "v: !foo",
+        "v: !!unknown",
+    ] {
+        compare(input, true, false)?;
+    }
+    compare("v: !!str", true, true)?;
+    compare("v: !!unknown\n", false, false)
+}
+
+#[test]
+fn secondary_tags_on_mappings_and_scalars() -> io::Result<()> {
+    for input in [
+        include_str!("../../cuecue-encoding/tests/data/decode/mut_116.yaml"),
+        "!!unknown True: a\n",
+        "!!map 077: x\n",
+        "!!set <<: {x: 1}\n",
+        "!!foo <<: {x: 1}\n",
+        "x: !!map\n",
+        "x: !!seq\n",
+    ] {
+        compare(input, true, false)?;
+    }
+    for input in [
+        "!!seq x: a\n",
+        "!!omap x: a\n",
+        "x: !!map 1\n",
+        "x: !!seq 1\n",
+        "x: !!set 1\n",
+        "x: !!omap 1\n",
+        "x: !!foo 1\n",
+        "x: 1\n!!unknown key: 2\n",
+        "{!!unknown key: 2}\n",
+        "x: !!unknown\n",
+    ] {
+        compare(input, false, false)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn tagged_numbers_and_error_positions() -> io::Result<()> {
+    for input in [
+        "v: !!float \".Inf\"\n",
+        "v: !!float \".NaN\"\n",
+        "v: !!float +.inf\n",
+        "v: !!float .Inf\n",
+        "v: !!float .NaN\n",
+        "a: &x .inf\n",
+        "v: !!float 1e999999999\n",
+        "v: &x !!float .inf\n",
+        "v: !!float &x .inf\n",
+        "v: !!float\n   .inf\n",
+        "v: !!float\n   notnum\n",
+        "v: !!float\n   1e999999999\n",
+    ] {
+        compare(input, false, false)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn incompatible_collection_tags() -> io::Result<()> {
+    for input in [
+        "v: !!str []\n",
+        "v: !!str\n  a: b\n",
+        "v: !!set []\n",
+        "v: !!omap {}\n",
+    ] {
+        compare(input, false, true)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn primary_tag_handles_and_verbatim_tags() -> io::Result<()> {
+    for input in [
+        include_str!("../../cuecue-encoding/tests/data/decode/cuesrc_160.yaml"),
+        "%TAG ! tag:yaml.org,2002:\n---\nv: !int \"123\"\n",
+        "%TAG ! tag:yaml.org,2002:\n---\nv: ! 123\n",
+        "!<tag:yaml.org,2002:merge> <<: {x: 2}\n",
+    ] {
+        compare(input, true, true)?;
+    }
+    for input in [
+        "%TAG ! tag:yaml.org,2002:\n---\nv: !str 123\n---\nv: !str 123\n",
+        "v: !str 123\n",
+        "v: !<tag:yaml.org,2002:unknown> 123\n",
+        "v: !<tag:example.org,2023:something> 123\n",
+        "v: !<tag:yaml.org,2002:merge> <<\n",
+    ] {
+        compare(input, false, false)?;
+    }
+    compare("v: !<tag:yaml.org,2002:str> 123\n", false, true)?;
+    compare("v: !<tag:yaml.org,2002:int> \"123\"\n", false, true)
+}
+
+#[test]
+fn columns_after_tags_and_unicode() -> io::Result<()> {
+    for input in [
+        "v: [!!str é, !!int 4, .Inf]\n",
+        "v: [!!str 'é', !!float .Inf]\n",
+        "v: [!!int 4, .Inf]\n",
+        "v: [!!int 4,\n  .Inf]\n",
+        "!!str v: .Inf\n",
+        "é: .Inf\n",
+        "🌐: .Inf\n",
+        "a: 1\né: .Inf\n",
+    ] {
+        compare(input, false, false)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn preview_decoder_corpus() -> io::Result<()> {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../cuecue-encoding/tests/data/decode");
+    let mut paths = std::fs::read_dir(dir)?
+        .map(|entry| entry.map(|e| e.path()))
+        .collect::<io::Result<Vec<_>>>()?;
+    paths.retain(|p| p.extension().is_some_and(|ext| ext == "yaml"));
+    paths.sort();
+    assert!(paths.len() >= 688, "incomplete YAML corpus");
+    let mut failures = Vec::new();
+    for path in &paths {
+        let input = std::fs::read_to_string(path)?;
+        let go = decode("cue", &input, "yamlgoccy")?;
+        let rust = decode(env!("CARGO_BIN_EXE_cuecue"), &input, "yamlgoccy")?;
+        if go != rust || go.status.code().is_none() {
+            let name = path.file_name().expect("YAML file name").to_string_lossy();
+            eprintln!("preview difference {name} Go {go:?}, Rust {rust:?}");
+            failures.push(name);
+        }
+    }
+    let count = paths.len();
+    eprintln!("preview YAML: {}/{count} exact", count - failures.len());
+    assert!(failures.is_empty(), "{failures:?}");
+    Ok(())
+}

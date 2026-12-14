@@ -90,8 +90,11 @@ pub fn package() -> Package {
             let src = text(c, 0)?;
             let d = yaml::decode_stream(&src, FileId(0)).map_err(|e| decode_err(&e, ""))?;
             let file = c.source_file("", &src);
-            let docs = collect_literals(d.documents().map(|n| from_data(c, n, file)))?;
-            Ok(c.make_list(docs))
+            // The result is a list of the decoded expressions. Converting
+            // them to values first would lose each scalar's source.
+            let docs = collect_literals(d.documents().map(|n| crate::data::lit(c, n, file)))?;
+            let list = c.lit_list(&docs, file, 0);
+            Ok(c.lit_value(list))
         })
         .raw_validator("Validate", &[sb, Kind::TOP], |c| {
             validate(c, "yaml.Validate", true)

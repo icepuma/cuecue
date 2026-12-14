@@ -9,6 +9,7 @@
 #   - the conformance corpus through the embedding API (crates/cuecue-conformance),
 #   - `cuecue export` on the same corpus: stdout/exit, error messages, --out yaml
 #     (crates/cuecue-cli/tests/export_corpus.rs),
+#   - the preview YAML decoder against Go CUE (crates/cuecue-cli/tests/yaml_resolution.rs),
 #   - the ported `cue` CLI scripts (crates/cuecue-cli/tests/script.rs),
 #   - the schema ratchets (crates/cuecue-schema/tests),
 #   - CUE evaluator counters against cue v0.18.0 on PATH.
@@ -44,6 +45,7 @@ run conformance env CUECUE_FAILURES="$raw/conformance.failures" \
 run incremental cargo test --release -p cuecue-conformance --lib incremental_matches_cold_corpus -- --nocapture
 run export env CUECUE_EXPORT_FAILURES="$raw/export.failures" \
 	cargo test --release -p cuecue-cli --test export_corpus -- --nocapture
+run preview-yaml cargo test --release -p cuecue-cli --test yaml_resolution preview_decoder_corpus -- --nocapture
 run scripts env CUECUE_SCRIPT_FAILURES="$raw/scripts.failures" \
 	cargo test --release -p cuecue-cli --test script -- --nocapture
 run schema env CUECUE_SCHEMA_FAILURES=1 \

@@ -31,6 +31,17 @@ impl Call<'_> {
         Ok(self.add(ir, file, offset))
     }
 
+    /// Compile a decoder's numeric token with its source spelling and position.
+    ///
+    /// # Errors
+    ///
+    /// Invalid numbers are reported at the token in the decoded file.
+    pub fn lit_number(&mut self, text: &str, file: u32, offset: u32) -> Result<Lit, CallError> {
+        let pos = Pos { file, offset };
+        let n = crate::num::compile_literal(text).map_err(|e| CallError::new(e).at(pos))?;
+        Ok(Lit(self.eng.prog.add_number(n, text, pos)))
+    }
+
     /// The list literal `[items...]` at `offset` of `file`.
     pub fn lit_list(&mut self, items: &[Lit], file: u32, offset: u32) -> Lit {
         let elems = items.iter().map(|l| ListElem::Expr(l.0)).collect();
@@ -125,6 +136,9 @@ impl Call<'_> {
         x.scalar = Some(value);
         x.scalar_pos = pos;
         x.pos.push(pos);
+        if self.eng.prog.lit_text(l.0).is_some() {
+            x.extra().literal = Some(l.0);
+        }
         v
     }
 

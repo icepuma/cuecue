@@ -70,3 +70,37 @@ fn yaml_marshal_reports_tag_and_value_errors() -> io::Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn yaml_marshal_uses_the_selected_scalar_source() -> io::Result<()> {
+    for experiment in ["yamlgoccy", "yamlgoccy=false"] {
+        for call in [
+            "Marshal(0x11 | 0x11)",
+            "Marshal(+(0x11 | *0x12))",
+            "Marshal(a)\na: +(0x11 | *0x12)",
+            "Marshal((+(0x11 | *0x12)) & int)",
+            "Marshal((0x11 & string) | 17)",
+            "Marshal((17 & 18) | 0x11)",
+            "Marshal((1 + 16) | 0x11)",
+            "Marshal((0x11 | 0x12) & >17)",
+            "Marshal((*0x11 | 0x12) & >17)",
+            "Marshal((0x11 | 0x12) & 17)",
+            "Marshal(close(0x11))",
+            "Marshal(a)\na: 0x11 | *17",
+            "Marshal(a)\na: 17 | *0x11",
+            r#"Marshal(yaml.Unmarshal("0x11"))"#,
+            r#"Marshal(yaml.Unmarshal("[0x11,1e2,-0x11]"))"#,
+            r#"MarshalStream(yaml.Unmarshal("[0x11,1e2]"))"#,
+            r#"Marshal(yaml.UnmarshalStream("0x11\n---\n1e2"))"#,
+            r#"MarshalStream(yaml.UnmarshalStream("0x11\n---\n1e2"))"#,
+            r#"Marshal([yaml.Unmarshal("0x11")])"#,
+            r#"Marshal(yaml.Unmarshal("a: [0x11,1e2]"))"#,
+            r#"Marshal(yaml.Unmarshal("a: 0x11").a)"#,
+            r#"Marshal(a)
+a: yaml.Unmarshal("0x11")"#,
+        ] {
+            compare(call, true, experiment)?;
+        }
+    }
+    Ok(())
+}

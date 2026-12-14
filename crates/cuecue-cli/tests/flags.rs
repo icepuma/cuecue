@@ -35,9 +35,45 @@ fn stdin_decode_errors_use_dash_as_filename() -> io::Result<()> {
     Ok(())
 }
 
+fn compare_yaml(cases: &[&str]) -> io::Result<()> {
+    for &input in cases {
+        for experiment in ["yamlgoccy", "yamlgoccy=false"] {
+            let args = ["export", "yaml:", "-"];
+            let go = run_with_experiment("cue", &args, input, experiment)?;
+            let rust = run_with_experiment(RUST, &args, input, experiment)?;
+            assert_eq!(rust, go, "{experiment} {input:?}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn preview_yaml_tag_shapes() -> io::Result<()> {
+    compare_yaml(&[
+        "x: !!int [1]",
+        "x: !!float {a: 1}",
+        "x: !!str\n  a: 1",
+        "x: !!str\n  - abc",
+        "!!set []",
+        "x: !!seq {}",
+        "!!omap {a: 1}",
+        "x: !!seq\n  a: 1",
+        "x: !!map\n  - item",
+        "x: !!str <<",
+        "a: !!merge\n",
+        "!x!foo 1",
+        "x: !!merge <<",
+        "x: !!merge \"<<\"",
+        "!!merge bad: {x: 1}",
+        "!!merge \"<<\": {x: 1}",
+        "x: !!merge {y: 2}",
+        "x: !!merge [1]",
+    ])
+}
+
 #[test]
 fn preview_yaml_streams_and_errors() -> io::Result<()> {
-    for input in [
+    compare_yaml(&[
         "x: {a:1, b:2, nested:{url:http://foo:1/path?x=3, time:12:34:56}}",
         "x: {a:[hi:you], q:a:b, z: b: c}",
         "x: [a:b,c:d]",
@@ -68,6 +104,22 @@ fn preview_yaml_streams_and_errors() -> io::Result<()> {
         "]",
         "[1]: x",
         "{a:\t1,\tb: 2}",
+        "x:\ny",
+        "- x\ny",
+        "a: 1\n- b",
+        "[:a]",
+        "[a: :b]",
+        "v: [,A,",
+        "a:\n\tb: 1",
+        "[a]\n#abc\nb",
+        "[a] #abc\nb",
+        "[a]\n\n#def\n\nb",
+        "[a]\n#abc\n",
+        "[a] #abc\n#def\nb",
+        "- \t1",
+        "a: b\tc",
+        "a: 1\t 2",
+        "x: {a:1, b: :foo}",
         "a: [",
         "v:\n- [A,",
         "a\0b",
@@ -100,15 +152,7 @@ fn preview_yaml_streams_and_errors() -> io::Result<()> {
         "a: {a:1\n      b: 2}",
         "x: 'abc",
         "a: \"xyz",
-    ] {
-        for experiment in ["yamlgoccy", "yamlgoccy=false"] {
-            let args = ["export", "yaml:", "-"];
-            let go = run_with_experiment("cue", &args, input, experiment)?;
-            let rust = run_with_experiment(RUST, &args, input, experiment)?;
-            assert_eq!(rust, go, "{experiment} {input:?}");
-        }
-    }
-    Ok(())
+    ])
 }
 
 #[test]

@@ -42,15 +42,7 @@ impl Compiler<'_> {
             ExprKind::Int | ExprKind::Float => {
                 let text = node.span.text(self.src);
                 match compile_literal(text) {
-                    Ok(n) => {
-                        let id = self.add(Ir::Num(n), pos);
-                        let plain = text == "0"
-                            || (!text.starts_with('0') && text.bytes().all(|b| b.is_ascii_digit()));
-                        if !plain {
-                            self.prog.lit_texts.insert(id, Arc::from(text));
-                        }
-                        return id;
-                    }
+                    Ok(n) => return self.prog.add_number(n, text, pos),
                     Err(e) => return self.err(pos, e),
                 }
             }

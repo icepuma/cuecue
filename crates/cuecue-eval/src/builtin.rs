@@ -583,8 +583,9 @@ pub struct Call<'a> {
     /// Call site for values created under file-local experiments.
     pub(crate) pos: Pos,
     pub(crate) args: Vec<Value>,
-    /// Source positions of the arguments given (defaults have none).
-    pub(crate) arg_pos: Vec<Pos>,
+    /// Position and evaluated vertex of each supplied argument, before
+    /// checking its kind and extracting a concrete scalar.
+    pub(crate) origins: Vec<(Pos, Option<VertexId>)>,
     pub(crate) name: String,
     /// Go's `OpContext` errors shared by the checks on one value.
     pub(crate) validation: Option<(crate::store::CloseCtx, &'a mut Vec<Arc<Bottom>>)>,
@@ -735,7 +736,7 @@ impl Call<'_> {
 
     /// Where argument `i` came from (Go's `Pos` of the argument value), for errors about it.
     pub fn arg_pos(&self, i: usize) -> Pos {
-        self.arg_pos.get(i).copied().unwrap_or(Pos::NONE)
+        self.origins.get(i).map_or(Pos::NONE, |(pos, _)| *pos)
     }
 
     /// The positions Go reports for a value named in an error (a list element, a field):
@@ -1375,59 +1376,12 @@ impl Call<'_> {
     /// spelling. Unlike a field in a struct, a scalar argument is passed
     /// directly, so references and unary plus retain the operand's source.
     pub fn arg_literal_text(&mut self, i: usize) -> Option<&str> {
-        use crate::ir::{Ir, UnOp};
-
-        let value = self.args.get(i)?;
-        if !matches!(value, Value::Num(_) | Value::Str(_)) {
-            return None;
-        }
-        let mut pending = vec![(*self.exprs.get(i)?, self.env)];
-        let mut seen = crate::hash::FxSet::default();
-        while let Some((e, env)) = pending.pop() {
-            match (self.eng.prog.ir(e), value) {
-                (Ir::Num(a), Value::Num(b)) if a.compare(b).is_eq() => {
-                    return self.eng.prog.lit_text(e);
-                }
-                (Ir::Str(a), Value::Str(b)) if a == b => return self.eng.prog.lit_text(e),
-                (Ir::Unary { op: UnOp::Pos, x }, _) => pending.push((*x, env)),
-                (Ir::Unify(a, b), _) => {
-                    pending.push((*b, env));
-                    pending.push((*a, env));
-                }
-                (Ir::Disjunction { elems, .. }, _) => {
-                    pending.extend(
-                        elems
-                            .iter()
-                            .rev()
-                            .filter(|(_, marked)| *marked)
-                            .map(|(e, _)| (*e, env)),
-                    );
-                }
-                (
-                    Ir::FieldRef { .. }
-                    | Ir::Selector { .. }
-                    | Ir::LetRef { .. }
-                    | Ir::Index { .. }
-                    | Ir::ValueRef { .. },
-                    _,
-                ) => {
-                    let Ok(Some(v)) = self.eng.resolve(e, env) else {
-                        continue;
-                    };
-                    let v = self.eng.store.deref(v);
-                    if !seen.insert(v) {
-                        continue;
-                    }
-                    let node = self.eng.store.v(v);
-                    pending.extend(node.conjuncts.iter().rev().filter_map(|c| match c.expr {
-                        ConjExpr::Expr(x) => Some((x, c.env)),
-                        ConjExpr::Value(..) => None,
-                    }));
-                }
-                _ => {}
-            }
-        }
-        None
+        let arg = *self.exprs.get(i)?;
+        let origin = self.origins.get(i).and_then(|(_, v)| *v);
+        let source = self
+            .eng
+            .scalar_literal(arg, self.env, origin, self.args.get(i)?)?;
+        self.eng.prog.lit_text(source)
     }
 
     /// Argument `i` if it is written as a struct or list literal. Closing builtins close the

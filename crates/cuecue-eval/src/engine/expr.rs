@@ -36,15 +36,119 @@ pub(super) enum ReadMode {
 }
 
 impl Engine {
+    /// The disjunct that supplied a concrete scalar argument.
+    fn selected_scalar_vertex(&self, v: VertexId) -> VertexId {
+        let v = self.store.deref(v);
+        let node = self.store.v(v);
+        match Disjunct::unique_default(node.disjuncts()) {
+            Some(Value::Vertex(w)) => self.store.deref(*w),
+            _ => v,
+        }
+    }
+
+    fn scalar_source(&self, v: VertexId) -> Option<ExprId> {
+        let node = self.store.v(self.selected_scalar_vertex(v));
+        let lit = node.extra.as_ref()?.literal?;
+        matches!(self.prog.ir(lit), Ir::Num(_) | Ir::Str(_)).then_some(lit)
+    }
+
+    /// Find the source literal of a concrete scalar, following the choices
+    /// already made by evaluation and the references that supplied the value.
+    pub(crate) fn scalar_literal(
+        &mut self,
+        arg: ExprId,
+        env: EnvId,
+        origin: Option<VertexId>,
+        value: &Value,
+    ) -> Option<ExprId> {
+        if !matches!(value, Value::Num(_) | Value::Str(_)) {
+            return None;
+        }
+        let mut pending = std::collections::VecDeque::from([(arg, env, origin)]);
+        let mut seen = crate::hash::FxSet::default();
+        while let Some((e, env, owner)) = pending.pop_front() {
+            match (self.prog.ir(e), value) {
+                (Ir::Num(a), Value::Num(b)) if a.compare(b).is_eq() => {
+                    return Some(e);
+                }
+                (Ir::Str(a), Value::Str(b)) if a == b => return Some(e),
+                (Ir::Unary { op: UnOp::Pos, x }, _) => {
+                    let source = owner.and_then(|v| self.scalar_source(v)).unwrap_or(*x);
+                    pending.push_front((source, env, owner));
+                }
+                (Ir::Unify(a, b), _) => {
+                    pending.push_front((*b, env, owner));
+                    pending.push_front((*a, env, owner));
+                }
+                (Ir::Disjunction { elems, .. }, _) => {
+                    // Follow the evaluated branch. An alternative that failed
+                    // a constraint can contain the very same scalar.
+                    let Some(v) = owner else { continue };
+                    let selected = self.selected_scalar_vertex(v);
+                    if let Some((index, _)) =
+                        self.choice(selected, crate::store::DisjKey::Expr(e, 0))
+                    {
+                        // The evaluator meets ordinary conjuncts before
+                        // it processes the alternatives they constrain.
+                        pending.push_back((elems[index].0, env, Some(selected)));
+                    }
+                }
+                (Ir::Call { .. }, _) => {
+                    if let Some(("close", arg)) = self.closing_call(e) {
+                        pending.push_front((arg, env, owner));
+                    } else if let Some(lit) = owner.and_then(|v| self.scalar_source(v)) {
+                        pending.push_front((lit, env, owner));
+                    }
+                }
+                (
+                    Ir::FieldRef { .. }
+                    | Ir::Selector { .. }
+                    | Ir::LetRef { .. }
+                    | Ir::Index { .. }
+                    | Ir::ValueRef { .. },
+                    _,
+                ) => {
+                    let source = if e == arg {
+                        origin
+                    } else {
+                        self.resolve(e, env).ok().flatten()
+                    };
+                    let Some(v) = source else { continue };
+                    if !seen.insert(v) {
+                        continue;
+                    }
+                    let node = self.store.v(v);
+                    for c in node.conjuncts.iter().rev() {
+                        if let ConjExpr::Expr(x) = c.expr {
+                            pending.push_front((x, c.env, Some(v)));
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+
     /// Evaluates an expression to a value. Structs, lists and disjunctions are returned as
     /// vertices; errors as [`Value::Bottom`].
     pub(crate) fn eval_expr(&mut self, e: ExprId, env: EnvId) -> Value {
-        crate::engine::grow_stack(|| self.eval_expr_inner(e, env, ReadMode::Value))
+        self.eval_with_source(e, env, ReadMode::Value, &mut None)
     }
 
     /// Go's scalarKnown permits a read before constraint tasks finish.
     pub(super) fn eval_scalar(&mut self, e: ExprId, env: EnvId) -> Value {
-        crate::engine::grow_stack(|| self.eval_expr_inner(e, env, ReadMode::Scalar))
+        self.eval_with_source(e, env, ReadMode::Scalar, &mut None)
+    }
+
+    pub(super) fn eval_with_source(
+        &mut self,
+        e: ExprId,
+        env: EnvId,
+        mode: ReadMode,
+        source: &mut Option<VertexId>,
+    ) -> Value {
+        crate::engine::grow_stack(|| self.eval_traced(e, env, mode, &mut None, source))
     }
 
     /// Go's concrete requests concreteKnown for an operator operand.
@@ -64,17 +168,20 @@ impl Engine {
     }
 
     pub(super) fn eval_expr_inner(&mut self, e: ExprId, env: EnvId, mode: ReadMode) -> Value {
-        self.eval_with_callee(e, env, mode, &mut None)
+        self.eval_traced(e, env, mode, &mut None, &mut None)
     }
 
     // A diagnostic needs to know which builtin produced the value, including
     // calls through aliases. Resolving the callee twice can run user code twice.
-    fn eval_with_callee(
+    // Keep the vertex that supplied an argument even when reading its
+    // concrete value strips the vertex from the result.
+    fn eval_traced(
         &mut self,
         e: ExprId,
         env: EnvId,
         mode: ReadMode,
         callee: &mut Option<FuncId>,
+        source: &mut Option<VertexId>,
     ) -> Value {
         if let Err(b) = self.step() {
             return Value::Bottom(b);
@@ -126,14 +233,14 @@ impl Engine {
             | Ir::List { .. }
             | Ir::Unify(..)
             | Ir::Disjunction { .. }
-            | Ir::Open(_) => self.eval_inline(e, env, pos),
+            | Ir::Open(_) => self.eval_inline(e, env, pos, source),
             Ir::FieldRef { .. }
             | Ir::Selector { .. }
             | Ir::Index { .. }
             | Ir::LetRef { .. }
             | Ir::ValueRef { .. }
             | Ir::SelfRef
-            | Ir::Import(_) => match self.resolve(e, env) {
+            | Ir::Import(_) => match self.resolve(e, env).inspect(|w| *source = *w) {
                 // Go's `unifyNode`: a finalized value whose field failed is that error.
                 Ok(Some(w)) if let Some(b) = self.finalized_fault(w) => Value::Bottom(b),
                 // Go evalStateCI: a concrete operand outside an evaluating
@@ -234,7 +341,13 @@ impl Engine {
                 if let Some(b) = self.concrete_impossible(tok, x) {
                     return b;
                 }
-                let xv = self.eval_scalar(x, env);
+                // Unary plus returns its operand, including the selected
+                // source. Other unary operators compute a new value.
+                let xv = if op == UnOp::Pos {
+                    self.eval_with_source(x, env, ReadMode::Scalar, source)
+                } else {
+                    self.eval_scalar(x, env)
+                };
                 self.unary(op, &xv, x, e)
             }
             Ir::Bound { op, x } => {
@@ -277,9 +390,16 @@ impl Engine {
     /// Evaluates a composite expression in a fresh vertex below the scope's vertex. The same
     /// expression recurring among its ancestors is an inline structural cycle (`f: out: (f &
     /// {}).out`), which would otherwise recurse forever.
-    fn eval_inline(&mut self, e: ExprId, env: EnvId, pos: crate::ir::Pos) -> Value {
+    fn eval_inline(
+        &mut self,
+        e: ExprId,
+        env: EnvId,
+        pos: crate::ir::Pos,
+        source: &mut Option<VertexId>,
+    ) -> Value {
         match self.temp_inline(e, env, pos) {
             Ok(t) => {
+                *source = Some(t);
                 // DisjunctionExpr.evaluate finalizes even for scalar reads.
                 if matches!(self.prog.ir(e), Ir::Disjunction { .. }) {
                     self.finalize(t);
@@ -1652,7 +1772,7 @@ impl Engine {
                 }
                 _ if error_site.is_some() => (
                     crate::engine::grow_stack(|| {
-                        self.eval_with_callee(x, env, ReadMode::ErrorArgument, &mut callee)
+                        self.eval_traced(x, env, ReadMode::ErrorArgument, &mut callee, &mut None)
                     }),
                     None,
                 ),

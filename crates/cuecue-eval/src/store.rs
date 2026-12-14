@@ -467,7 +467,8 @@ pub(crate) struct Extra {
     pub list_len_computed: Option<crate::ir::Pos>,
     /// Longest list contribution, including open data.
     pub max_list_len: u32,
-    /// The first struct or list literal unified in (how Go names the value in messages).
+    /// The first struct or list literal unified in (how Go names the value
+    /// in messages), or a scalar's original literal for export.
     pub literal: Option<ExprId>,
     /// Where the positions of the scalar start in `Vertex::pos`: those before are of the
     /// types noted earlier, which are no part of the scalar (Go's `n.scalar`).

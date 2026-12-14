@@ -1547,10 +1547,13 @@ impl Engine {
                     .iter()
                     .find(|&&(x, scope, _)| x == e && scope == env)
             });
+        let mut source = None;
         let val = if let Some(&(_, _, w)) = inherited {
             Value::Vertex(w)
         } else {
-            self.parked(ctx, |s| s.eval_expr(e, env))
+            self.parked(ctx, |s| {
+                s.eval_with_source(e, env, ReadMode::Value, &mut source)
+            })
         };
         ctx.expr_refs = prior;
         self.cycle_refs = outer;
@@ -1614,6 +1617,18 @@ impl Engine {
         if let Value::Vertex(w) = val {
             self.store.vm(ctx.v).extra().completed.push((e, env, w));
         }
+        // A stored unary plus must keep the literal of its operand after
+        // the inline disjunction's temporary vertex leaves the expression.
+        if let Some(v) = source
+            && let Ir::Unary {
+                op: crate::ir::UnOp::Pos,
+                x,
+            } = *self.prog.ir(e)
+            && let Some(lit) = self.scalar_literal(x, env, Some(v), &val)
+            && self.prog.lit_text(lit).is_some()
+        {
+            self.store.vm(ctx.v).extra().literal = Some(lit);
+        }
         self.add_value_or_defer(ctx, val, e, env, close, pos);
     }
 
@@ -1664,7 +1679,7 @@ impl Engine {
     }
 
     /// The disjunct chosen for `key` in `v` or one of its disjunct ancestors.
-    fn choice(&self, v: VertexId, key: DisjKey) -> Option<(usize, bool)> {
+    pub(super) fn choice(&self, v: VertexId, key: DisjKey) -> Option<(usize, bool)> {
         let choices = &self.store.v(v).extra.as_ref()?.choices;
         let (&(last, index), inherited) = choices.split_last()?;
         if last == key {
@@ -2490,6 +2505,13 @@ impl Engine {
             let from = wx.extra.as_ref().map_or(0, |e| e.scalar_from as usize);
             let p = wx.pos.get(from).copied().unwrap_or(Pos::NONE);
             self.meet(v, s, p, close.def.id);
+            // The supplying scalar can be a decoded document. Preserve
+            // its literal after the call's evaluation tasks are released.
+            if let Some(lit) = wx.extra.as_ref().and_then(|e| e.literal)
+                && self.store.v(v).scalar_pos == self.prog.pos(lit)
+            {
+                self.store.vm(v).extra().literal = Some(lit);
+            }
         } else if wx.kind != crate::kind::Kind::TOP && !wx.is_struct && !wx.is_list {
             self.meet(v, Value::Basic(wx.kind), wx.kind_pos, close.def.id);
         }

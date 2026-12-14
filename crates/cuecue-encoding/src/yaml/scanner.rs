@@ -132,8 +132,12 @@ pub(crate) struct Scanner<'a> {
     flow_level: usize,
     /// Only the preview codec distinguishes flow map depth from sequence depth.
     goccy_flow_maps: Option<usize>,
+    /// Source cursor for goccy's rune-based columns after a tag.
+    tag_cursor: Option<Mark>,
     /// goccy ends a plain continuation on return to the last delimiter column.
     last_delimiter: Option<usize>,
+    /// goccy lexes the whole input before checking key and value placement.
+    mapping_error: Option<(Mark, &'static str)>,
     /// Start of the 512-byte read chunk holding the first character go-yaml's reader rejects.
     bad_chunk: Option<usize>,
     pub(crate) error: Option<YamlError>,
@@ -187,7 +191,9 @@ impl<'a> Scanner<'a> {
             simple_keys_by_tok: FxHashMap::default(),
             flow_level: 0,
             goccy_flow_maps: goccy.then_some(0),
+            tag_cursor: None,
             last_delimiter: None,
+            mapping_error: None,
             bad_chunk: src
                 .char_indices()
                 .find(|&(_, c)| !goccy && !allowed(c))
@@ -320,7 +326,20 @@ impl<'a> Scanner<'a> {
 
     // --- token queue ---
 
-    fn insert(&mut self, pos: Option<usize>, t: Token<'a>) {
+    fn insert(&mut self, pos: Option<usize>, mut t: Token<'a>) {
+        if let Some(cursor) = &mut self.tag_cursor
+            && matches!(t.tok, Tok::Scalar(..))
+            && cursor.line == t.start.line
+        {
+            // goccy.scanTag consumes the leading '!' without advancing its
+            // column. Convert the resulting column to bytes as CUE does,
+            // moving forward from the previous conversion on this line.
+            while cursor.column < t.start.column {
+                cursor.byte += width(self.b[cursor.byte]);
+                cursor.column += 1;
+            }
+            t.start.byte = cursor.byte;
+        }
         if self.head > 0 && self.head == self.tokens.len() {
             self.tokens.clear();
             self.head = 0;
@@ -363,14 +382,33 @@ impl<'a> Scanner<'a> {
         self.head += 1;
     }
 
+    /// The preview parser treats a standalone comment as a token when
+    /// reporting unexpected input after a complete value.
+    pub(super) fn unexpected_mark(&self, next: Mark) -> Mark {
+        let Some(prev) = self.head.checked_sub(1).and_then(|i| self.tokens.get(i)) else {
+            return next;
+        };
+        let Some(gap) = self.src.get(prev.end.byte..next.byte) else {
+            return next;
+        };
+        gap.lines()
+            .enumerate()
+            .skip(1)
+            .find(|(_, text)| text.trim_start().starts_with('#'))
+            .map_or(next, |(offset, _)| Mark {
+                line: prev.end.line + offset,
+                ..next
+            })
+    }
+
     /// Moves the next token out of the queue without consuming it; put it back with
     /// [`Self::restore_peeked`] or drop it with [`Self::skip_token`].
     pub(crate) fn take_peeked(&mut self) -> R<Token<'a>> {
         self.peek()?;
         let placeholder = Token {
             tok: Tok::FlowEntry,
-            start: Mark::default(),
-            end: Mark::default(),
+            start: self.tokens[self.head].start,
+            end: self.tokens[self.head].end,
         };
         Ok(std::mem::replace(&mut self.tokens[self.head], placeholder))
     }
@@ -380,6 +418,16 @@ impl<'a> Scanner<'a> {
     }
 
     fn fetch_more_tokens(&mut self) -> R<()> {
+        if self.goccy() {
+            while !self.tokens.last().is_some_and(|t| t.tok == Tok::StreamEnd) {
+                self.fetch_next_token()?;
+            }
+            if let Some((at, problem)) = self.mapping_error {
+                return self.err(Some(at), problem);
+            }
+            self.token_available = true;
+            return Ok(());
+        }
         loop {
             // go-yaml decodes its input in 512-byte reads and fails once it reaches a bad one.
             if self.bad_chunk.is_some_and(|c| self.pos + 4 > c) {
@@ -407,33 +455,36 @@ impl<'a> Scanner<'a> {
         Ok(())
     }
 
-    fn missing_colon<T>(&mut self, mark: Mark) -> R<T> {
-        let message = if self.goccy() {
-            "non-map value is specified"
-        } else {
-            "could not find expected ':'"
-        };
-        self.err(Some(mark), message)
-    }
-
     fn simple_key_is_valid(&mut self, i: usize) -> R<bool> {
         let k = self.simple_keys[i];
         if !k.possible {
             return Ok(false);
         }
-        if self.goccy() && self.flow_level > 0 {
-            // A flow key can span lines, but no colon can follow the stream end.
-            return Ok(!self.is_z(0));
+        if self.goccy() && (self.flow_level > 0 || self.commented_key().is_some()) {
+            return Ok(true);
         }
         if k.mark.line < self.mark.line || (!self.goccy() && k.mark.index + 1024 < self.mark.index)
         {
             if k.required {
-                return self.missing_colon(k.mark);
+                return self.err(Some(k.mark), "could not find expected ':'");
             }
             self.simple_keys[i].possible = false;
             return Ok(false);
         }
         Ok(true)
+    }
+
+    // An inline comment ends a scalar without adding a newline to its
+    // spelling. A following colon still groups with that key.
+    fn commented_key(&self) -> Option<usize> {
+        if !self.goccy() || self.at(0) != b':' || !self.is_blankz(1) {
+            return None;
+        }
+        let t = self.tokens.last()?;
+        (matches!(t.tok, Tok::Scalar(..))
+            && t.end.line < self.mark.line
+            && self.src[t.end.byte..self.pos].trim_start().starts_with('#'))
+        .then_some(t.start.column)
     }
 
     fn fetch_next_token(&mut self) -> R<()> {
@@ -455,7 +506,8 @@ impl<'a> Scanner<'a> {
         }
         let scan_mark = self.mark;
         self.scan_to_next_token()?;
-        self.unroll_indent(self.mark.column as isize, scan_mark);
+        let column = self.commented_key().unwrap_or(self.mark.column);
+        self.unroll_indent(column as isize, scan_mark);
         if self.is_z(0) {
             return self.fetch_stream_end();
         }
@@ -494,9 +546,6 @@ impl<'a> Scanner<'a> {
         let flow = self.flow_level > 0;
         match c {
             b',' | b'}' if !flow && self.goccy() => self.fetch_plain_scalar(),
-            b']' if !flow && self.goccy() => {
-                self.err(None, "could not find '[' character corresponding to ']'")
-            }
             b'[' => self.fetch_flow_collection_start(Tok::FlowSequenceStart),
             b'{' => self.fetch_flow_collection_start(Tok::FlowMappingStart),
             b']' => self.fetch_flow_collection_end(Tok::FlowSequenceEnd),
@@ -509,6 +558,14 @@ impl<'a> Scanner<'a> {
             }
             b'-' if self.is_blankz(1) => self.fetch_block_entry(),
             b'?' if flow || self.is_blankz(1) => self.fetch_key(),
+            b':' if flow
+                && self.goccy()
+                && !self.is_blankz(1)
+                && (self.goccy_flow_maps == Some(0)
+                    || self.tokens.last().is_some_and(|t| t.tok == Tok::Value)) =>
+            {
+                self.fetch_plain_scalar()
+            }
             b':' if flow || self.is_blankz(1) => self.fetch_value(),
             b'*' => self.fetch_anchor(true),
             b'&' => self.fetch_anchor(false),
@@ -547,13 +604,17 @@ impl<'a> Scanner<'a> {
                     return self.fetch_plain_scalar();
                 }
                 let m = self.mark;
+                if self.goccy() && c == b'\t' {
+                    return self.err(Some(m), "found character '\t' that cannot start any token");
+                }
                 self.err(Some(m), "found character that cannot start any token")
             }
         }
     }
 
     fn save_simple_key(&mut self) -> R<()> {
-        let required = self.flow_level == 0 && self.indent == self.mark.column as isize;
+        let required =
+            !self.goccy() && self.flow_level == 0 && self.indent == self.mark.column as isize;
         if self.simple_key_allowed {
             let k = SimpleKey {
                 possible: true,
@@ -574,7 +635,7 @@ impl<'a> Scanner<'a> {
         let k = self.simple_keys[i];
         if k.possible {
             if k.required {
-                return self.missing_colon(k.mark);
+                return self.err(Some(k.mark), "could not find expected ':'");
             }
             self.simple_keys[i].possible = false;
             self.simple_keys_by_tok.remove(&k.token_number);
@@ -741,6 +802,9 @@ impl<'a> Scanner<'a> {
         if self.flow_level == 0 {
             if !self.simple_key_allowed {
                 let m = self.mark;
+                if self.goccy() && !self.tokens.last().is_some_and(|t| t.tok == Tok::Value) {
+                    return self.err(Some(m), "value is not allowed in this context");
+                }
                 return self.err(
                     Some(m),
                     "block sequence entries are not allowed in this context",
@@ -769,6 +833,37 @@ impl<'a> Scanner<'a> {
         self.simple_key_allowed = self.flow_level == 0;
         self.simple(Tok::Key);
         Ok(())
+    }
+
+    fn check_block_value(&mut self) {
+        let [before @ .., value] = self.tokens.as_slice() else {
+            return;
+        };
+        if !matches!(value.tok, Tok::Scalar(..) | Tok::Alias(_)) {
+            return;
+        }
+        let prior = before.last().map(|t| &t.tok);
+        if matches!(
+            prior,
+            Some(Tok::Key | Tok::FlowSequenceEnd | Tok::FlowMappingEnd)
+        ) {
+            return;
+        }
+        if self.simple_key_allowed && value.start.line == self.mark.line {
+            return;
+        }
+        let message = if matches!(prior, Some(Tok::Value)) {
+            if matches!(value.tok, Tok::Alias(_)) {
+                "value is not allowed in this context. map key-value is pre-defined"
+            } else {
+                "mapping value is not allowed in this context"
+            }
+        } else if matches!(prior, Some(Tok::BlockEnd)) {
+            "non-map value is specified"
+        } else {
+            "unexpected key name"
+        };
+        self.mapping_error.get_or_insert((value.start, message));
     }
 
     fn fetch_value(&mut self) -> R<()> {
@@ -816,15 +911,9 @@ impl<'a> Scanner<'a> {
             self.simple_key_allowed = false;
         } else {
             if self.flow_level == 0 {
-                if !self.simple_key_allowed {
-                    if self.goccy() {
-                        let value = self.tokens.last().map_or(self.mark, |t| t.start);
-                        if value.line < self.mark.line && self.last_delimiter.is_none() {
-                            return self.err(Some(value), "unexpected key name");
-                        }
-                        return self
-                            .err(Some(value), "mapping value is not allowed in this context");
-                    }
+                if self.goccy() {
+                    self.check_block_value();
+                } else if !self.simple_key_allowed {
                     let m = self.mark;
                     return self.err(Some(m), "mapping values are not allowed in this context");
                 }
@@ -840,6 +929,21 @@ impl<'a> Scanner<'a> {
     fn fetch_anchor(&mut self, alias: bool) -> R<()> {
         self.save_simple_key()?;
         self.simple_key_allowed = false;
+        if self.goccy() && alias && self.at(1) == b'*' {
+            return self.err(None, "unexpected scalar value type");
+        }
+        if self.goccy()
+            && !alias
+            && let Some(previous) = self.tokens.last()
+            && matches!(previous.tok, Tok::Anchor(_))
+        {
+            let msg = if previous.start.line == self.mark.line {
+                "unexpected scalar value type"
+            } else {
+                "anchors cannot be used consecutively"
+            };
+            return self.err(None, msg);
+        }
         let t = self.scan_anchor(alias)?;
         self.insert(None, t);
         Ok(())
@@ -848,7 +952,52 @@ impl<'a> Scanner<'a> {
     fn fetch_tag(&mut self) -> R<()> {
         self.save_simple_key()?;
         self.simple_key_allowed = false;
-        let t = self.scan_tag()?;
+        let t = if self.goccy() {
+            let start = self.mark;
+            self.skip();
+            while !self.is_z(0) {
+                match self.at(0) {
+                    b' ' | b'\n' | b'\r' => break,
+                    b',' if self.flow_level > 0 => break,
+                    c @ (b'{' | b'}') => {
+                        return self.err(
+                            Some(start),
+                            &format!("found invalid tag character '{}'", char::from(c)),
+                        );
+                    }
+                    _ => self.skip(),
+                }
+            }
+            // goccy only emits a tag when it sees a terminator.
+            if self.is_z(0) {
+                return Ok(());
+            }
+            if self
+                .tag_cursor
+                .is_none_or(|cursor| cursor.line != start.line)
+            {
+                self.tag_cursor = Some(start);
+            }
+            if let Some(cursor) = &mut self.tag_cursor {
+                cursor.column += 1;
+            }
+            let raw = &self.src[start.byte..self.pos];
+            let (handle, suffix) = if raw == "!" || raw.starts_with("!<") {
+                // Non-specific and verbatim tags bypass handle expansion.
+                ("", raw)
+            } else if let Some(i) = raw[1..].find('!') {
+                raw.split_at(i + 2)
+            } else {
+                raw.split_at(1)
+            };
+            Token {
+                tok: Tok::Tag(handle.to_owned(), suffix.to_owned()),
+                start,
+                end: self.mark,
+            }
+        } else {
+            self.scan_tag()?
+        };
         self.insert(None, t);
         Ok(())
     }
@@ -887,7 +1036,13 @@ impl<'a> Scanner<'a> {
                 self.skip();
             }
             while self.at(0) == b' '
-                || ((self.flow_level > 0 || !self.simple_key_allowed) && self.at(0) == b'\t')
+                || ((self.flow_level > 0
+                    || !self.simple_key_allowed
+                    || (self.goccy()
+                        && self.tokens.last().is_some_and(|t| {
+                            t.tok == Tok::BlockEntry && t.end.line == self.mark.line
+                        })))
+                    && self.at(0) == b'\t')
             {
                 self.skip();
             }
@@ -1192,9 +1347,53 @@ impl<'a> Scanner<'a> {
         Ok(())
     }
 
-    fn scan_block_scalar(&mut self, literal: bool) -> R<Token<'a>> {
-        let start = self.mark;
-        self.skip();
+    fn preview_block_header(&mut self, start: Mark) -> R<(i8, usize)> {
+        let rest = &self.src[self.pos..];
+        // The preview lexer ends the option before the line terminator
+        // or, on an unterminated header, before the final rune.
+        let line = rest.find(['\r', '\n']);
+        let end = line.unwrap_or_else(|| rest.char_indices().next_back().map_or(0, |(i, _)| i));
+        let header = &rest[..end];
+        let comment = header.find('#').filter(|&i| i > 0).unwrap_or(end);
+        let option = header[..comment].trim_end_matches([' ', '\t']);
+        let mut digits = option;
+        for sign in ['-', '+'] {
+            digits = digits.strip_prefix(sign).unwrap_or(digits);
+        }
+        for sign in ['-', '+'] {
+            digits = digits.strip_suffix(sign).unwrap_or(digits);
+        }
+        let increment = if digits.is_empty() {
+            0
+        } else if let Ok(n) = digits.parse::<i64>()
+            && digits != "0"
+            && n <= 9
+        {
+            usize::try_from(n).unwrap_or_default()
+        } else {
+            return self.err(
+                Some(start),
+                &format!("invalid header option: {}", super::go_quote(option)),
+            );
+        };
+        let chomping = if option.starts_with('-') || option.ends_with('-') {
+            -1
+        } else {
+            i8::from(option.starts_with('+') || option.ends_with('+'))
+        };
+        let length = if line.is_none() && comment == end {
+            rest.len()
+        } else {
+            comment
+        };
+        let stop = self.pos + length;
+        while self.pos < stop {
+            self.skip();
+        }
+        Ok((chomping, increment))
+    }
+
+    fn legacy_block_header(&mut self, start: Mark) -> R<(i8, usize)> {
         let mut chomping = 0i8;
         let mut increment = 0usize;
         let ctx = Some(start);
@@ -1219,6 +1418,17 @@ impl<'a> Scanner<'a> {
                 self.skip();
             }
         }
+        Ok((chomping, increment))
+    }
+
+    fn scan_block_scalar(&mut self, literal: bool) -> R<Token<'a>> {
+        let start = self.mark;
+        self.skip();
+        let (chomping, increment) = if self.goccy() {
+            self.preview_block_header(start)?
+        } else {
+            self.legacy_block_header(start)?
+        };
         while self.is_blank(0) {
             self.skip();
         }
@@ -1229,7 +1439,7 @@ impl<'a> Scanner<'a> {
             }
         }
         if !self.is_breakz(0) {
-            return self.err(ctx, "did not find expected comment or line break");
+            return self.err(Some(start), "did not find expected comment or line break");
         }
         let header_break = self.is_break(0);
         if header_break {
@@ -1373,8 +1583,171 @@ impl<'a> Scanner<'a> {
             && self.is_blankz(3)
     }
 
-    #[allow(clippy::too_many_lines)] // a direct port
+    // goccy's hexToInt subtracts '0' for every rune outside A-F and a-f.
+    // It does not reject non-hex digits in a fixed-width escape.
+    fn preview_hex(&mut self, length: usize) -> i64 {
+        let mut code = 0;
+        for c in self.src[self.pos..].chars().take(length) {
+            let digit = c
+                .to_digit(16)
+                .map_or(i64::from(u32::from(c)) - i64::from(b'0'), i64::from);
+            code = (code << 4) + digit;
+            self.skip();
+        }
+        code
+    }
+
+    fn preview_codepoint(&mut self, length: usize) -> R<char> {
+        if self.src[self.pos..].chars().take(length).count() < length {
+            return match length {
+                2 => Ok('x'),
+                4 => self.err(None, "not enough length for escaped UTF-16 character"),
+                _ => self.err(None, "not enough length for escaped UTF-32 character"),
+            };
+        }
+        let mut code = self.preview_hex(length);
+        if length == 4 && (0xd800..=0xdbff).contains(&code) {
+            if self.src[self.pos..].chars().take(6).count() < 6 {
+                return self.err(None, "not enough length for escaped UTF-16 surrogate pair");
+            }
+            if !self.src[self.pos..].starts_with(r"\u") {
+                return self.err(
+                    None,
+                    "found unexpected character after high surrogate for UTF-16 surrogate pair",
+                );
+            }
+            self.skip();
+            self.skip();
+            let low = self.preview_hex(4);
+            if !(0xdc00..=0xdfff).contains(&low) {
+                return self.err(None, "found unexpected low surrogate after high surrogate");
+            }
+            code = 0x10000 + (code - 0xd800) * 0x400 + (low - 0xdc00);
+        }
+        // Go converts the accumulated integer to a 32-bit rune before
+        // replacing invalid Unicode scalar values.
+        Ok(u32::try_from(code.rem_euclid(1 << 32))
+            .ok()
+            .and_then(char::from_u32)
+            .unwrap_or(char::REPLACEMENT_CHARACTER))
+    }
+
+    fn flow_escape(&mut self, start: Mark, s: &mut String) -> R<()> {
+        let mut code_length = 0;
+        match self.at(1) {
+            b'0' => s.push('\0'),
+            b'a' => s.push('\x07'),
+            b'b' => s.push('\x08'),
+            b't' | b'\t' => s.push('\t'),
+            b'n' => s.push('\n'),
+            b'v' => s.push('\x0b'),
+            b'f' => s.push('\x0c'),
+            b'r' => s.push('\r'),
+            b'e' => s.push('\x1b'),
+            b' ' => s.push(' '),
+            b'"' => s.push('"'),
+            b'\'' if !self.goccy() => s.push('\''),
+            b'/' if self.goccy() => s.push('/'),
+            b'\\' => s.push('\\'),
+            b'N' => s.push('\u{85}'),
+            b'_' => s.push('\u{a0}'),
+            b'L' => s.push('\u{2028}'),
+            b'P' => s.push('\u{2029}'),
+            b'x' => code_length = 2,
+            b'u' => code_length = 4,
+            b'U' => code_length = 8,
+            _ if self.goccy() => {
+                let Some(ch) = self.src[self.pos + 1..].chars().next() else {
+                    self.skip();
+                    return Ok(());
+                };
+                let name = crate::json::scanner::quote_rune(ch);
+                return self.err(None, &format!("found unknown escape character {name}"));
+            }
+            _ => {
+                return self.err(Some(start), "found unknown escape character");
+            }
+        }
+        self.skip();
+        self.skip();
+        if code_length > 0 && self.goccy() {
+            s.push(self.preview_codepoint(code_length)?);
+        } else if code_length > 0 {
+            let mut value: u32 = 0;
+            for k in 0..code_length {
+                let d = char::from(self.at(k)).to_digit(16);
+                let Some(d) = d else {
+                    return self.err(Some(start), "did not find expected hexdecimal number");
+                };
+                value = (value << 4) + d;
+            }
+            let Some(ch) = char::from_u32(value) else {
+                return self.err(Some(start), "found invalid Unicode character escape code");
+            };
+            s.push(ch);
+            for _ in 0..code_length {
+                self.skip();
+            }
+        }
+        Ok(())
+    }
+
+    fn preview_quoted_space(
+        &mut self,
+        s: &mut String,
+        single: bool,
+        mut continuation: bool,
+    ) -> R<()> {
+        let whitespace_start = s.len();
+        while self.is_blank(0) || matches!(self.at(0), b'\r' | b'\n') {
+            if self.is_blank(0) {
+                if continuation {
+                    if self.at(0) == b'\t'
+                        && self
+                            .last_delimiter
+                            .is_some_and(|col| col >= self.mark.column)
+                    {
+                        let kind = if single { "single" } else { "double" };
+                        return self.err(
+                            None,
+                            &format!(
+                                "tab character cannot be used for indentation in {kind}-quoted text"
+                            ),
+                        );
+                    }
+                    self.skip();
+                } else {
+                    self.read(s);
+                }
+                continue;
+            }
+            // Each physical break folds to a space, or a newline for a
+            // blank continuation. CR and LF count separately inside quotes.
+            // In double quotes only literal tabs before a break disappear.
+            // A tab produced by an escape is part of the preceding text.
+            if !single && !continuation {
+                s.truncate(whitespace_start);
+            }
+            s.truncate(s.trim_end_matches(' ').len());
+            s.push(if continuation { '\n' } else { ' ' });
+            continuation = true;
+            if self.is_crlf() {
+                self.skip();
+                self.mark.column = 0;
+                self.mark.line += 1;
+                self.newlines += 1;
+            } else {
+                self.skip_line();
+            }
+            if self.at_document_indicator() && self.at(3).is_ascii() {
+                return self.err(None, "found unexpected document separator");
+            }
+        }
+        Ok(())
+    }
+
     fn scan_flow_scalar(&mut self, single: bool) -> R<Token<'a>> {
+        let quote = if single { b'\'' } else { b'"' };
         let start = self.mark;
         self.skip();
         let body = self.pos;
@@ -1384,31 +1757,32 @@ impl<'a> Scanner<'a> {
         let mut trailing_breaks = String::new();
         let mut whitespaces = String::new();
         loop {
-            if self.at_document_indicator() {
+            if !self.goccy() && self.at_document_indicator() {
                 return self.err(Some(start), "found unexpected document indicator");
             }
             if self.is_z(0) {
-                if self.goccy() {
-                    let msg = if single {
-                        "could not find end character of single-quoted text"
-                    } else {
-                        "could not find end character of double-quoted text"
-                    };
-                    return self.err(Some(start), msg);
-                }
-                return self.err(Some(start), "found unexpected end of stream");
+                let msg = match (self.goccy(), single) {
+                    (false, _) => "found unexpected end of stream",
+                    (true, true) => "could not find end character of single-quoted text",
+                    (true, false) => "could not find end character of double-quoted text",
+                };
+                return self.err(Some(start), msg);
             }
             let mut leading_blanks = false;
-            while !self.is_blankz(0) {
+            while !self.is_blankz(0) || (self.goccy() && self.at(0) >= 0x80) {
                 let c = self.at(0);
                 if single && c == b'\'' && self.at(1) == b'\'' {
                     self.materialize(&mut s, &mut plain_run, body);
                     s.push('\'');
                     self.skip();
                     self.skip();
-                } else if (single && c == b'\'') || (!single && c == b'"') {
+                } else if c == quote {
                     break;
-                } else if !single && c == b'\\' && self.is_break(1) {
+                } else if !single
+                    && c == b'\\'
+                    && self.is_break(1)
+                    && (!self.goccy() || self.at(1).is_ascii())
+                {
                     self.materialize(&mut s, &mut plain_run, body);
                     self.skip();
                     self.skip_line();
@@ -1416,64 +1790,21 @@ impl<'a> Scanner<'a> {
                     break;
                 } else if !single && c == b'\\' {
                     self.materialize(&mut s, &mut plain_run, body);
-                    let mut code_length = 0;
-                    match self.at(1) {
-                        b'0' => s.push('\0'),
-                        b'a' => s.push('\x07'),
-                        b'b' => s.push('\x08'),
-                        b't' | b'\t' => s.push('\t'),
-                        b'n' => s.push('\n'),
-                        b'v' => s.push('\x0b'),
-                        b'f' => s.push('\x0c'),
-                        b'r' => s.push('\r'),
-                        b'e' => s.push('\x1b'),
-                        b' ' => s.push(' '),
-                        b'"' => s.push('"'),
-                        b'\'' => s.push('\''),
-                        b'\\' => s.push('\\'),
-                        b'N' => s.push('\u{85}'),
-                        b'_' => s.push('\u{a0}'),
-                        b'L' => s.push('\u{2028}'),
-                        b'P' => s.push('\u{2029}'),
-                        b'x' => code_length = 2,
-                        b'u' => code_length = 4,
-                        b'U' => code_length = 8,
-                        _ => {
-                            return self.err(Some(start), "found unknown escape character");
-                        }
-                    }
-                    self.skip();
-                    self.skip();
-                    if code_length > 0 {
-                        let mut value: u32 = 0;
-                        for k in 0..code_length {
-                            let d = char::from(self.at(k)).to_digit(16);
-                            let Some(d) = d else {
-                                return self
-                                    .err(Some(start), "did not find expected hexdecimal number");
-                            };
-                            value = (value << 4) + d;
-                        }
-                        let Some(ch) = char::from_u32(value) else {
-                            return self
-                                .err(Some(start), "found invalid Unicode character escape code");
-                        };
-                        s.push(ch);
-                        for _ in 0..code_length {
-                            self.skip();
-                        }
-                    }
+                    self.flow_escape(start, &mut s)?;
                 } else if plain_run {
                     self.skip();
                 } else {
                     self.read(&mut s);
                 }
             }
-            let c = self.at(0);
-            if (single && c == b'\'') || (!single && c == b'"') {
+            if self.at(0) == quote {
                 break;
             }
             self.materialize(&mut s, &mut plain_run, body);
+            if self.goccy() {
+                self.preview_quoted_space(&mut s, single, leading_blanks)?;
+                continue;
+            }
             while self.is_blank(0) || self.is_break(0) {
                 if self.is_blank(0) {
                     if leading_blanks {
@@ -1594,7 +1925,13 @@ impl<'a> Scanner<'a> {
                             "found a tab character that violates indentation",
                         );
                     }
-                    if leading_blanks {
+                    if self.goccy() && self.at(0) == b'\t' {
+                        if let Some((a, b)) = run.take() {
+                            s.push_str(&self.src[a..b]);
+                        }
+                        self.skip();
+                        run = Some((self.pos, self.pos));
+                    } else if leading_blanks {
                         self.skip();
                     } else {
                         self.read(&mut whitespaces);

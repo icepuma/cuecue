@@ -492,6 +492,17 @@ impl Program {
         id
     }
 
+    /// Preserve source spellings other than canonical decimal integers.
+    pub(crate) fn add_number(&mut self, n: Num, text: &str, pos: Pos) -> ExprId {
+        let id = self.add(Ir::Num(n), pos);
+        let plain =
+            text == "0" || (!text.starts_with('0') && text.bytes().all(|b| b.is_ascii_digit()));
+        if !plain {
+            self.lit_texts.insert(id, Arc::from(text));
+        }
+        id
+    }
+
     pub(crate) fn add_struct(&mut self, s: StructLit) -> StructId {
         let id = StructId(u32::try_from(self.structs.len()).unwrap_or(u32::MAX));
         self.structs.push(s);

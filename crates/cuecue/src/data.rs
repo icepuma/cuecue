@@ -14,6 +14,8 @@ pub(crate) const NOPOS: u32 = u32::MAX;
 pub(crate) struct Text {
     pub text: String,
     pub map: Vec<(u32, u32)>,
+    /// The decoder supplies an embedded expression for this document.
+    pub embedded_document: bool,
     /// Decoded numeric literals whose spelling is not a CUE number token.
     pub floats: Vec<Span>,
     /// Import specs the text needs (a converted schema placed as an expression), declared at
@@ -45,6 +47,20 @@ impl Text {
                 self.imports.push(i.clone());
             }
         }
+    }
+
+    /// Go's Decoder.EvalFile embeds an expression unless the first field
+    /// already has the position of its struct. Stream positions carry no
+    /// language experiments. Ordinary JSON keeps the CUE parser's settings.
+    pub(crate) fn document(n: NodeRef<'_, '_>, src: &str, kind: cuecue_load::FileKind) -> Self {
+        use cuecue_load::FileKind;
+        let mut text = Self::default();
+        text.node(n, src, matches!(kind, FileKind::Json | FileKind::Jsonl));
+        text.embedded_document = matches!(kind, FileKind::Jsonl | FileKind::Yaml)
+            && n.entries()
+                .next()
+                .is_none_or(|(key, _)| key.span().start != n.span().start);
+        text
     }
 
     /// Appends a document node: JSON as written, other formats generated.

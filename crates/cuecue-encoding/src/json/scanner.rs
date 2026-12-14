@@ -507,7 +507,7 @@ impl Scanner {
 pub(crate) use cuecue_syntax::literal::is_print;
 
 /// Go's `strconv.QuoteRune`.
-fn quote_rune(c: char) -> String {
+pub(crate) fn quote_rune(c: char) -> String {
     let mut buf = [0; 4];
     quote_with(c.encode_utf8(&mut buf), '\'')
 }

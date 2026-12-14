@@ -10,11 +10,13 @@ pub(crate) enum Ev<'a> {
     StreamEnd,
     DocumentStart,
     DocumentEnd,
-    Alias(Cow<'a, str>),
+    Alias(Cow<'a, str>, Option<Cow<'a, str>>),
     Scalar {
         anchor: Option<Cow<'a, str>>,
         tag: Option<String>,
         value: Cow<'a, str>,
+        /// The scalar token itself, after any tag or anchor.
+        value_start: Mark,
         style: ScalarStyle,
     },
     SequenceStart {
@@ -78,6 +80,9 @@ pub(crate) struct Parser<'a> {
     tag_directives: Vec<(String, String)>,
     pub(crate) stream_end_produced: bool,
     error: Option<YamlError>,
+    // Go retries a failed flow parse without comments. If that parse
+    // also fails, it reports the original comment location.
+    flow_comment: Option<Mark>,
     /// Comments unfolded from the scanner, not yet given to an event.
     head_comment: String,
     line_comment: String,
@@ -97,6 +102,7 @@ impl<'a> Parser<'a> {
             tag_directives: Vec::new(),
             stream_end_produced: false,
             error: None,
+            flow_comment: None,
             head_comment: String::new(),
             line_comment: String::new(),
             foot_comment: String::new(),
@@ -154,7 +160,12 @@ impl<'a> Parser<'a> {
                 end: m,
             });
         }
-        let r = self.state_machine();
+        let mut r = self.state_machine();
+        if r.is_err()
+            && let Some(at) = self.flow_comment
+        {
+            r = self.err(None, "could not find flow map content", at);
+        }
         if let Err(e) = &r {
             self.error = Some(e.clone());
         }
@@ -277,7 +288,8 @@ impl<'a> Parser<'a> {
                             start,
                         );
                     }
-                    return self.err(None, "value is not allowed in this context", t.start);
+                    let mark = self.s.unexpected_mark(t.start);
+                    return self.err(None, "value is not allowed in this context", mark);
                 }
                 return self.err(None, "did not find expected <document start>", t.start);
             }
@@ -323,6 +335,20 @@ impl<'a> Parser<'a> {
     fn document_end(&mut self) -> R<Event<'a>> {
         let t = self.peek()?.clone();
         let mut end = t.start;
+        if self.goccy()
+            && !matches!(
+                t.tok,
+                Tok::DocumentEnd
+                    | Tok::DocumentStart
+                    | Tok::StreamEnd
+                    | Tok::ReservedDirective
+                    | Tok::VersionDirective(..)
+                    | Tok::TagDirective(..)
+            )
+        {
+            let at = self.s.unexpected_mark(t.start);
+            return self.err(None, "value is not allowed in this context", at);
+        }
         if t.tok == Tok::DocumentEnd {
             end = t.end;
             self.s.skip_token();
@@ -352,7 +378,7 @@ impl<'a> Parser<'a> {
             self.pop_state();
             self.s.skip_token();
             return Ok(Event {
-                ev: Ev::Alias(name),
+                ev: Ev::Alias(name, None),
                 start: t.start,
                 end: t.end,
             });
@@ -389,6 +415,29 @@ impl<'a> Parser<'a> {
                 t = self.take()?;
             }
         }
+        if self.goccy()
+            && anchor.is_some()
+            && let Tok::Alias(name) = t.tok
+        {
+            if t.start.line == start.line {
+                return self.err(None, "unexpected scalar value type", t.start);
+            }
+            self.set_event_comments();
+            self.pop_state();
+            self.s.skip_token();
+            return Ok(Event {
+                ev: Ev::Alias(name, anchor),
+                start: t.start,
+                end: t.end,
+            });
+        }
+        if self.goccy() && t.tok == Tok::FlowSequenceEnd && block {
+            return self.err(
+                None,
+                "could not find '[' character corresponding to ']'",
+                t.start,
+            );
+        }
         let mut tag = None;
         if let Some((handle, suffix)) = tag_tok {
             if handle.is_empty() {
@@ -401,6 +450,7 @@ impl<'a> Parser<'a> {
                     .map(|(_, p)| format!("{p}{suffix}"));
                 match found {
                     Some(f) if !f.is_empty() => tag = Some(f),
+                    _ if self.goccy() => tag = Some(format!("{handle}{suffix}")),
                     _ => {
                         return self.err(Some(start), "found undefined tag handle", tag_mark);
                     }
@@ -408,15 +458,9 @@ impl<'a> Parser<'a> {
             }
         }
         if self.goccy()
-            && matches!(t.tok, Tok::Alias(_))
             && let Some(tag) = &tag
         {
-            let tag = super::resolve::short_tag(tag);
-            return self.err(
-                None,
-                &format!("cannot unmarshal tag {tag:?} on alias node"),
-                tag_mark,
-            );
+            self.check_tag(tag, tag_mark, &t, anchor.is_some())?;
         }
         if indentless_sequence && t.tok == Tok::BlockEntry {
             self.state = State::IndentlessSequenceEntry;
@@ -436,11 +480,26 @@ impl<'a> Parser<'a> {
                 self.set_event_comments();
                 self.pop_state();
                 self.s.skip_token();
+                if self.goccy()
+                    && self.state == State::BlockMappingKey
+                    && matches!(style, ScalarStyle::SingleQuoted | ScalarStyle::DoubleQuoted)
+                {
+                    let next = self.peek()?;
+                    if matches!(next.tok, Tok::Scalar(..)) && next.start.line == t.end.line {
+                        let at = next.start;
+                        return self.err(
+                            None,
+                            "value is not allowed in this context. map key-value is pre-defined",
+                            at,
+                        );
+                    }
+                }
                 Ok(Event {
                     ev: Ev::Scalar {
                         anchor,
                         tag,
                         value,
+                        value_start: t.start,
                         style,
                     },
                     start,
@@ -537,6 +596,7 @@ impl<'a> Parser<'a> {
                             anchor,
                             tag,
                             value: Cow::Borrowed(""),
+                            value_start: end,
                             style: ScalarStyle::Plain,
                         },
                         start,
@@ -554,6 +614,54 @@ impl<'a> Parser<'a> {
         }
     }
 
+    // goccy checks the shape of the tagged node before scalar decoding.
+    fn check_tag(&mut self, tag: &str, at: Mark, t: &Token<'_>, anchored: bool) -> R<()> {
+        let tag = super::resolve::short_tag(tag);
+        if matches!(t.tok, Tok::Alias(_)) {
+            return self.err(
+                None,
+                &format!("cannot unmarshal tag {tag:?} on alias node"),
+                at,
+            );
+        }
+        let map = matches!(t.tok, Tok::BlockMappingStart | Tok::FlowMappingStart);
+        let seq = matches!(
+            t.tok,
+            Tok::BlockSequenceStart | Tok::FlowSequenceStart | Tok::BlockEntry
+        );
+        let message = match tag.as_str() {
+            "!!int" | "!!float" | "!!str" | "!!bool" | "!!null" | "!!binary" | "!!timestamp"
+                if map || seq =>
+            {
+                if t.tok == Tok::BlockMappingStart {
+                    "unexpected scalar value"
+                } else {
+                    "unexpected scalar value type"
+                }
+            }
+            "!!map" | "!!set" if seq => "could not find map",
+            "!!seq" | "!!omap" if map => "value is not allowed in this context",
+            "!!merge" if at.line == t.start.line && !anchored => {
+                if matches!(t.tok, Tok::StreamEnd | Tok::BlockEnd | Tok::DocumentEnd)
+                    || (matches!(&t.tok, Tok::Scalar(v, _) if v == "<<")
+                        && matches!(
+                            self.states.last(),
+                            Some(
+                                State::BlockMappingValue
+                                    | State::FlowMappingValue
+                                    | State::FlowSequenceEntryMappingValue
+                            )
+                        ))
+                {
+                    return Ok(());
+                }
+                "could not find merge key"
+            }
+            _ => return Ok(()),
+        };
+        self.err(None, message, t.start)
+    }
+
     fn block_sequence_entry(&mut self, first: bool) -> R<Event<'a>> {
         if first {
             let m = self.peek()?.start;
@@ -566,8 +674,13 @@ impl<'a> Parser<'a> {
             let prior = self.head_comment.len();
             self.s.skip_token();
             self.split_stem_comment(prior)?;
+            let preview = self.goccy();
             let t = self.peek()?;
             if t.tok != Tok::BlockEntry && t.tok != Tok::BlockEnd {
+                if preview && t.start.line > mark.line && t.start.column < mark.column {
+                    let at = t.start;
+                    return self.err(None, "value is not allowed in this context", at);
+                }
                 self.states.push(State::BlockSequenceEntry);
                 return self.node(true, false);
             }
@@ -585,6 +698,14 @@ impl<'a> Parser<'a> {
             });
         }
         let ctx = self.marks.pop();
+        if self.goccy() {
+            let at = if matches!(t.tok, Tok::Scalar(_, ScalarStyle::Plain)) {
+                t.end
+            } else {
+                t.start
+            };
+            return self.err(ctx, "value is not allowed in this context", at);
+        }
         self.err(ctx, "did not find expected '-' indicator", t.start)
     }
 
@@ -651,6 +772,8 @@ impl<'a> Parser<'a> {
                 } else {
                     "found an invalid key for this map"
                 }
+            } else if ctx.is_some_and(|m| m.column == t.start.column) {
+                "non-map value is specified"
             } else {
                 "value is not allowed in this context"
             };
@@ -710,6 +833,9 @@ impl<'a> Parser<'a> {
             return self.err(None, msg, start);
         }
         if self.s.goccy() && t.tok == Tok::FlowEntry {
+            if sequence && first {
+                return self.err(None, "expected sequence element, but found ','", t.start);
+            }
             return self.err(None, "unexpected scalar value type", t.start);
         }
         if !first && !comma {
@@ -720,7 +846,12 @@ impl<'a> Parser<'a> {
                 (false, true) => "did not find expected ',' or ']'",
                 (false, false) => "did not find expected ',' or '}'",
             };
-            return self.err(ctx, msg, t.start);
+            let at = if self.goccy() {
+                self.s.unexpected_mark(t.start)
+            } else {
+                t.start
+            };
+            return self.err(ctx, msg, at);
         }
         Ok(t)
     }
@@ -800,6 +931,12 @@ impl<'a> Parser<'a> {
     fn flow_mapping_key(&mut self, first: bool) -> R<Event<'a>> {
         let t = self.flow_entry(first, &Tok::FlowMappingEnd)?;
         if t.tok != Tok::FlowMappingEnd {
+            if self.goccy() && self.flow_comment.is_none() {
+                let at = self.s.unexpected_mark(t.start);
+                if at.line < t.start.line {
+                    self.flow_comment = Some(at);
+                }
+            }
             if t.tok == Tok::Key {
                 self.s.skip_token();
                 let t = self.peek()?.clone();
@@ -903,6 +1040,7 @@ fn empty_scalar(mark: Mark) -> Event<'static> {
             anchor: None,
             tag: None,
             value: Cow::Borrowed(""),
+            value_start: mark,
             style: ScalarStyle::Plain,
         },
         start: mark,

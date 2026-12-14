@@ -2,9 +2,8 @@
 //! packages (`Marshal` builds a tree from a value, `Unmarshal` a value from a tree).
 
 use cuecue_encoding::{Builder, Data, DateTimeKind, FileId, Kind as D, NodeId, NodeRef, Span};
+use cuecue_eval::Kind;
 use cuecue_eval::builtin::{Call, CallError, Lit, Val};
-use cuecue_eval::{Kind, Pos};
-use cuecue_num::compile_literal;
 
 /// A one-document tree of a concrete value.
 pub(crate) fn to_data(c: &mut Call<'_>, v: &Val) -> Result<Data<'static>, CallError> {
@@ -112,10 +111,7 @@ pub(crate) fn lit(c: &mut Call<'_>, n: NodeRef<'_, '_>, file: u32) -> Result<Lit
             // YAML represents -Inf as a unary minus applied to an Inf literal.
             // Signed TOML numbers retain the sign in the literal.
             let text = if t == "-Inf" { "Inf" } else { t.as_ref() };
-            Val::num(
-                compile_literal(text)
-                    .map_err(|e| CallError::new(e).at(Pos { file, offset: at }))?,
-            )
+            return c.lit_number(text, file, at);
         }
         D::String(s) => Val::string(s),
         D::Bytes(b) => Val::bytes(b),

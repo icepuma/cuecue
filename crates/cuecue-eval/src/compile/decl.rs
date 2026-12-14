@@ -103,7 +103,10 @@ impl Compiler<'_> {
         let id = self.prog.add_struct(StructLit {
             decls: out,
             closed,
-            legacy_embed: !self.prog.explicit_open.contains(&pos.file),
+            // Go's injectEmbedNode reads the experiment from the expression
+            // position. Stream decoder positions have no explicitopen flag.
+            legacy_embed: (is_file && ast.embedded_document)
+                || !self.prog.explicit_open.contains(&pos.file),
         });
         if !lets.is_empty() {
             self.prog.struct_lets.insert(id, lets);

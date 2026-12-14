@@ -57,7 +57,7 @@ Measured against `cue` v0.18.0. Latest full runs, per suite.
 | Registry and every `cue mod` command | complete | module zips byte-identical |
 | `tools/trim` | 92 / 92 | All upstream v3 archives match. A second trim leaves each valid result unchanged. |
 | `get go` on the Go standard library | 379/379 | Go 1.27.4, darwin/arm64, CGO disabled. Compare status, stdout and stderr. |
-| Open entries in `docs/SHORTCUTS.md` | 3 | plus the Go-limit table |
+| Open entries in `docs/SHORTCUTS.md` | 2 | plus the Go-limit table |
 
 ## Checklist
 
@@ -734,9 +734,10 @@ The same four Go timeouts from the run at `179d608a` remain failures.
       individual argument errors in Go declarations.
 - [x] Share YAML encoding for the CLI and builtins. Preserve tags, scalar
       styles and literal spelling. Report non-finite numbers at their source.
-- [ ] Complete the `yamlgoccy` preview comparisons. Check all 688 decoder
-      inputs with `cue export yaml: -` and compare status, stdout and stderr.
-      Check decoded literals, disjunctions and merge tags in the builtins.
+- [x] Match 688 preview YAML decoder inputs and 1,041 preview YAML exports.
+      Compare status, stdout and stderr with Go CUE in the full test suite.
+      Check merge precedence, tags, selected disjunctions, decoded numbers,
+      Unicode columns and error positions in YAML and JSON Lines streams.
 
 - [x] Reuse completed leaves inside static lists and structs, including
       fields split between struct declarations. Rebuild the containers to

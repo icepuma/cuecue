@@ -43,6 +43,7 @@ def nextest_logs(path):
                 "cuecue-cli::export_corpus export_corpus": "export.log",
                 "cuecue-cli::export_corpus get_go_standard_library": "export.log",
                 "cuecue-cli::export_corpus get_go_declarations": "export.log",
+                "cuecue-cli::yaml_resolution preview_decoder_corpus": "preview-yaml.log",
                 "cuecue-cli::script scripts": "scripts.log",
             }.get(test)
         if name:
@@ -215,7 +216,10 @@ def export():
             cause, owner = "--out yaml differs", "encoding"
         rows.append((f"{case} ({kind})", cause, owner, first_diff(want, got)))
     m = re.search(r"^(?:test export_corpus \.\.\. )?export corpus: (.*)$", read("export.log"), re.M)
-    return (m.group(1) if m else NO_RESULT), rows
+    preview = re.search(r"preview YAML export: (\d+/\d+ exact)", read("export.log"))
+    if not m or not preview:
+        return NO_RESULT, rows
+    return f"{m[1]}, preview YAML {preview[1]}", rows
 
 
 SCRIPT_OWNERS = [
@@ -296,6 +300,16 @@ def get_go():
             f"{decls[1]} exact declaration comparisons"), []
 
 
+def preview_yaml():
+    log = read("preview-yaml.log")
+    total = re.search(r"preview YAML: (\d+)/(\d+) exact", log)
+    rows = [(case, "YAML decoding", "encoding", detail)
+            for case, detail in re.findall(r"^preview difference (.+?\.yaml) (.*)$", log, re.M)]
+    if not total or int(total[2]) - int(total[1]) != len(rows):
+        return NO_RESULT, rows
+    return f"{total[1]}/{total[2]} exact", rows
+
+
 def incremental():
     result = re.search(r"Verified (\d+ cases, \d+ instances, \d+ load errors, \d+ reused fields)",
                        read("incremental.log"))
@@ -306,6 +320,7 @@ def main():
     suites = [
         ("Conformance corpus (embedding API)", conformance()),
         ("`cuecue export` on the corpus (CLI bytes)", export()),
+        ("Preview YAML decoder (`CUE_EXPERIMENT=yamlgoccy`)", preview_yaml()),
         ("CLI scripts (`cmd/cue/cmd/testdata/script`)", scripts()),
         ("Schema ratchets", schema()),
         ("`cuecue get go`", get_go()),

@@ -590,6 +590,7 @@ impl Context {
         for (ls, fi, t) in docs {
             let mut all = crate::data::Text::default();
             crate::data::place(&mut all, &ls, &t);
+            all.embedded_document = ls.is_empty() && t.embedded_document;
             match self.compile_text(fi, &all, scope) {
                 Ok(value) => out.push(value),
                 Err(err) => diagnostics.extend(err.diagnostics),
@@ -636,16 +637,11 @@ impl Context {
             let data = df
                 .decode(fid)
                 .map_err(|e| self.decode_error(&df.path, fi, &e))?;
-            let json = matches!(
-                df.kind,
-                cuecue_load::FileKind::Json | cuecue_load::FileKind::Jsonl
-            );
             let n = data.documents().len();
             for (index, doc) in data.documents().enumerate() {
                 // The document as decoded (what `--with-context` shows as `data`), and as
                 // interpreted.
-                let mut orig = crate::data::Text::default();
-                orig.node(doc, src, json);
+                let orig = crate::data::Text::document(doc, src, df.kind);
                 let mut pb = if df.protobuf {
                     // Go's `Decoder.RewriteFile` against the schema.
                     let Some(schema) = opts.schema else {
@@ -667,6 +663,7 @@ impl Context {
                     t = s;
                 } else {
                     t.append(&orig);
+                    t.embedded_document = orig.embedded_document;
                 }
                 let labels = if opts.path.is_empty() {
                     Some(Vec::new())
@@ -1012,11 +1009,13 @@ impl Context {
             }
             all.text.push_str(")\n");
             all.map.push((0, crate::data::NOPOS));
+            all.embedded_document = t.embedded_document;
             all.append(&crate::data::Text {
                 text: t.text.clone(),
                 map: t.map.clone(),
                 floats: t.floats.clone(),
                 imports: Vec::new(),
+                embedded_document: false,
             });
             return self.compile_text(real, &all, scope);
         }
@@ -1031,6 +1030,7 @@ impl Context {
             remap: t.map.clone(),
         });
         let mut parsed = Self::parse_source(fi, &t.text);
+        parsed.ast.embedded_document = t.embedded_document;
         parsed.ast.mark_float_literals(&t.floats);
         self.build_parsed_file(fi, &t.text, parsed, SourceMode::Data(scope))
     }

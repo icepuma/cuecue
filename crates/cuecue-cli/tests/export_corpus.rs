@@ -23,6 +23,7 @@ mod timeout;
 struct Earned {
     keys: Vec<String>,
     failures: String,
+    preview_match: bool,
 }
 
 impl Earned {
@@ -46,11 +47,12 @@ fn run(bin: &Path, case: &Case, raw: &str, yaml: Option<&String>, tmp: &Path) ->
         fs::write(&f, body).expect("write fixture");
     }
     fs::create_dir_all(&work).expect("create fixture directory");
-    let export = |bin: &Path, fmt: &str| {
+    let export = |bin: &Path, fmt: &str, experiment: &str| {
         timeout::output(
             Command::new(bin)
                 .args(["export", "--out", fmt])
                 .args(&case.args)
+                .env("CUE_EXPERIMENT", experiment)
                 .current_dir(&work)
                 .stdin(std::process::Stdio::null())
                 .env("CUE_REGISTRY", "none")
@@ -58,23 +60,34 @@ fn run(bin: &Path, case: &Case, raw: &str, yaml: Option<&String>, tmp: &Path) ->
             None,
         )
     };
-    let out = export(bin, "json");
+    let out = export(bin, "json", "");
     let mut e = Earned::default();
     // Private fixtures, error cases and output that cannot be stored in
     // txtar are checked against the pinned Go binary in the same directory.
     let want = yaml.map_or_else(
-        || export(Path::new("cue"), "yaml").expect("run cue export --out yaml"),
+        || export(Path::new("cue"), "yaml", "").expect("run cue export --out yaml"),
         |text| std::process::Output {
             status: std::process::ExitStatus::default(),
             stdout: text.as_bytes().to_vec(),
             stderr: Vec::new(),
         },
     );
-    let got = export(bin, "yaml");
+    let got = export(bin, "yaml", "");
     if want.status.code().is_some() && got.as_ref() == Ok(&want) {
         e.keys.push(format!("{} yaml", case.id));
     } else {
         e.miss(&case.id, "yaml", &format!("{want:?}"), &format!("{got:?}"));
+    }
+    let want = export(Path::new("cue"), "yaml", "yamlgoccy").expect("run preview YAML export");
+    let got = export(bin, "yaml", "yamlgoccy");
+    e.preview_match = want.status.code().is_some() && got.as_ref() == Ok(&want);
+    if !e.preview_match {
+        e.miss(
+            &case.id,
+            "preview-yaml",
+            &format!("{want:?}"),
+            &format!("{got:?}"),
+        );
     }
     let _ = fs::remove_dir_all(&work);
     let out = match out {
@@ -196,6 +209,8 @@ fn export_corpus() -> Result<(), String> {
         .iter()
         .find(|e| !e.failures.is_empty())
         .map(|e| e.failures.clone());
+    let preview = earned.iter().filter(|e| e.preview_match).count();
+    println!("preview YAML export: {preview}/{} exact", earned.len());
     let earned: BTreeSet<String> = earned.into_iter().flat_map(|e| e.keys).collect();
     let count = |suffix: &str| earned.iter().filter(|k| k.ends_with(suffix)).count();
     let (msg, yaml_pass) = (count(" msg"), count(" yaml"));

@@ -78,6 +78,8 @@ fn decode_docs(src: &str, file: FileId, single: bool) -> Result<Data<'_>, Error>
     let src = crate::strip_bom(src);
     let mut c = Composer {
         p: Parser::new(src),
+        src,
+        legacy_line: (0, 0),
         nodes: Vec::new(),
         anchors: FxHashMap::default(),
         file,
@@ -207,6 +209,9 @@ fn yaml_error(file: FileId, e: &YamlError) -> Error {
 
 struct Composer<'a> {
     p: Parser<'a>,
+    src: &'a str,
+    /// Last line and its byte offset, for go-yaml's rune columns.
+    legacy_line: (usize, usize),
     nodes: Vec<YNode<'a>>,
     anchors: FxHashMap<Cow<'a, str>, usize>,
     file: FileId,
@@ -233,10 +238,24 @@ impl<'a> Composer<'a> {
     fn alias(
         &mut self,
         name: Cow<'a, str>,
+        anchor: Option<Cow<'a, str>>,
         start: scanner::Mark,
         end: scanner::Mark,
     ) -> Result<usize, Error> {
+        if anchor.as_ref() == Some(&name) {
+            return Err(line_error(
+                self.file,
+                start.line + 1,
+                span(start.byte, end.byte),
+                format!("anchor {} value contains itself", go_quote(&name)),
+            ));
+        }
         let Some(&target) = self.anchors.get(&name) else {
+            // goccy completes syntax analysis before resolving aliases.
+            // A malformed document therefore reports the syntax error first.
+            if self.p.goccy() {
+                while !matches!(self.next()?.ev, Ev::DocumentEnd | Ev::StreamEnd) {}
+            }
             return Err(line_error(
                 self.file,
                 if self.p.goccy() { start.line + 1 } else { 0 },
@@ -250,12 +269,84 @@ impl<'a> Composer<'a> {
             false,
             ScalarStyle::Plain,
             name,
-            None,
+            anchor,
             start,
             end,
         );
         self.nodes[id].alias = target;
         Ok(id)
+    }
+
+    /// The preview parser groups reserved scalar tags with the scalar.
+    /// Other secondary tags before the first block key apply to the map.
+    fn goccy_tagged_scalar(&mut self, id: usize, parent: Option<usize>) -> Result<(), Error> {
+        let (parents, nodes) = self.nodes.split_at_mut(id);
+        let n = &mut nodes[0];
+        let key = parent
+            .map(|p| &parents[p])
+            .filter(|p| p.kind == YKind::Map && p.children.len().is_multiple_of(2));
+        let tag = n.tag.as_ref();
+        if tag == "!<tag:yaml.org,2002:merge>" && n.value == "<<" && key.is_some() {
+            // CUE normalizes a verbatim merge tag only on a merge key.
+            n.tag = Cow::Borrowed(MERGE);
+            return Ok(());
+        }
+        if !tag.starts_with("!!")
+            || matches!(
+                tag,
+                STR | BOOL | NULL | INT | FLOAT | MERGE | "!!timestamp" | "!!binary"
+            )
+        {
+            return Ok(());
+        }
+        let err = |message: &str| line_error(self.file, n.line, n.span, message.into());
+        if let Some(map) = key {
+            if map.flow {
+                return Err(err("could not find flow map content"));
+            }
+            if !map.children.is_empty() {
+                return Err(err("non-map value is specified"));
+            }
+            if !matches!(tag, "!!seq" | "!!omap") {
+                n.tag = Cow::Borrowed(if n.style == ScalarStyle::Plain && n.value == "<<" {
+                    MERGE
+                } else if n.style == ScalarStyle::Plain && matches!(tag, "!!map" | "!!set") {
+                    resolve::goccy_token(&n.value)
+                } else {
+                    // Unknown tags force the next scalar token to a string.
+                    STR
+                });
+                n.tagged = false;
+                return Ok(());
+            }
+        }
+        if n.style == ScalarStyle::Plain && n.value.is_empty() {
+            if matches!(tag, "!!map" | "!!seq") {
+                n.tag = Cow::Borrowed(NULL);
+                n.tagged = false;
+            }
+            return Ok(());
+        }
+        match tag {
+            "!!map" | "!!set" => Err(err("could not find map")),
+            "!!seq" | "!!omap" => Err(err("value is not allowed in this context")),
+            _ => Ok(()),
+        }
+    }
+
+    fn next_node(&mut self, parent: Option<usize>) -> Result<Event<'a>, Error> {
+        self.next().map_err(|mut err| {
+            // With no first element the parser reports the missing
+            // token. Include the unmatched opener in the error span.
+            if let Some(id) = parent
+                && self.nodes[id].flow
+                && self.nodes[id].children.is_empty()
+                && let Some(span) = &mut err.span
+            {
+                span.start = span.start.min(self.nodes[id].span.start);
+            }
+            err
+        })
     }
 
     /// Composes the next document, returning its root.
@@ -279,24 +370,14 @@ impl<'a> Composer<'a> {
         }
         let mut stack: Vec<usize> = Vec::new();
         let root = loop {
-            let ev = self.next().map_err(|mut err| {
-                // With no first element the parser reports the missing
-                // token. Include the unmatched opener in the error span.
-                if let Some(&id) = stack.last()
-                    && self.nodes[id].flow
-                    && self.nodes[id].children.is_empty()
-                    && let Some(span) = &mut err.span
-                {
-                    span.start = span.start.min(self.nodes[id].span.start);
-                }
-                err
-            })?;
+            let ev = self.next_node(stack.last().copied())?;
             let (start, end) = (ev.start, ev.end);
             let new = match ev.ev {
                 Ev::Scalar {
                     anchor,
                     tag,
                     value,
+                    value_start,
                     style,
                 } => {
                     let (tag, tagged) = match tag {
@@ -306,23 +387,27 @@ impl<'a> Composer<'a> {
                         _ if self.p.goccy() => (Cow::Borrowed(resolve::goccy_token(&value)), false),
                         _ => (Cow::Borrowed(resolve::resolve(&value)), false),
                     };
-                    self.push(YKind::Scalar, tag, tagged, style, value, anchor, start, end)
+                    let id =
+                        self.push(YKind::Scalar, tag, tagged, style, value, anchor, start, end);
+                    if self.p.goccy() {
+                        // Tag errors point to the tag, but conversion errors
+                        // point to the inner value, even on a separate line.
+                        self.nodes[id].span = span(value_start.byte, end.byte);
+                        if tagged {
+                            self.goccy_tagged_scalar(id, stack.last().copied())?;
+                        } else {
+                            self.nodes[id].line = value_start.line + 1;
+                        }
+                    }
+                    id
                 }
-                Ev::Alias(name) => self.alias(name, start, end)?,
+                Ev::Alias(name, anchor) => self.alias(name, anchor, start, end)?,
                 Ev::SequenceStart {
                     anchor, tag, flow, ..
-                } => {
-                    let id = self.collection(YKind::Seq, anchor, tag, start, end);
-                    self.nodes[id].flow = flow;
-                    id
-                }
+                } => self.collection(YKind::Seq, anchor, tag, flow, start, end),
                 Ev::MappingStart {
                     anchor, tag, flow, ..
-                } => {
-                    let id = self.collection(YKind::Map, anchor, tag, start, end);
-                    self.nodes[id].flow = flow;
-                    id
-                }
+                } => self.collection(YKind::Map, anchor, tag, flow, start, end),
                 Ev::SequenceEnd | Ev::MappingEnd => {
                     let Some(id) = stack.pop() else {
                         return Err(self.unexpected(start, &Ev::SequenceEnd, "node"));
@@ -363,16 +448,41 @@ impl<'a> Composer<'a> {
         kind: YKind,
         anchor: Option<Cow<'a, str>>,
         tag: Option<String>,
+        flow: bool,
         start: scanner::Mark,
         end: scanner::Mark,
     ) -> usize {
+        // A stream decoder embeds a map when its opening brace and first
+        // key differ in position. The anchor itself is not the opening brace.
+        let mut offset = self.node_offset(start);
+        if !flow && let Some(name) = &anchor {
+            // Both codecs stop just after the first newline following a
+            // block anchor, before any indentation on the next line.
+            offset = (offset + 1 + name.len()).min(self.src.len());
+            while matches!(self.src.as_bytes().get(offset), Some(b' ' | b'\t')) {
+                offset += 1;
+            }
+            if matches!(self.src.as_bytes().get(offset), Some(b'\r' | b'\n')) {
+                offset += 1;
+            }
+        } else if flow && anchor.is_some() || self.p.goccy() && tag.is_some() {
+            offset = end.byte.saturating_sub(usize::from(flow));
+            // The preview scanner does not advance its column for a tag's
+            // leading '!'. On the same line the opening token is one rune earlier.
+            if self.p.goccy() && tag.is_some() && start.line == end.line {
+                offset = self.src[..offset]
+                    .char_indices()
+                    .next_back()
+                    .map_or(0, |(i, _)| i);
+            }
+        }
         let (tag, tagged) = match tag {
             Some(t) if t != "!" => (Cow::Owned(resolve::short_tag(&t)), true),
             _ if kind == YKind::Seq => (Cow::Borrowed("!!seq"), false),
             _ => (Cow::Borrowed("!!map"), false),
         };
         let plain = ScalarStyle::Plain;
-        self.push(
+        let id = self.push(
             kind,
             tag,
             tagged,
@@ -381,7 +491,27 @@ impl<'a> Composer<'a> {
             anchor,
             start,
             end,
-        )
+        );
+        self.nodes[id].flow = flow;
+        self.nodes[id].span = span(offset, end.byte);
+        id
+    }
+
+    /// Legacy yamlOffset adds a rune-based column directly to the line's
+    /// byte offset. The two units differ after a non-ASCII character.
+    fn node_offset(&mut self, mark: scanner::Mark) -> usize {
+        if self.p.goccy() || mark.byte == mark.index {
+            return mark.byte;
+        }
+        let (line, offset) = &mut self.legacy_line;
+        if *line != mark.line {
+            *line = mark.line;
+            *offset = self.src.as_bytes()[..mark.byte]
+                .iter()
+                .rposition(|&b| b == b'\n')
+                .map_or(0, |i| i + 1);
+        }
+        *offset + mark.column
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -398,6 +528,7 @@ impl<'a> Composer<'a> {
     ) -> usize {
         let id = self.nodes.len();
         let c = std::mem::take(&mut self.p.comments);
+        let offset = self.node_offset(start);
         self.nodes.push(YNode {
             kind,
             tag,
@@ -405,7 +536,7 @@ impl<'a> Composer<'a> {
             style,
             value,
             line: start.line + 1,
-            span: span(start.byte, end.byte),
+            span: span(offset, end.byte),
             children: Vec::new(),
             alias: 0,
             flow: false,
@@ -839,6 +970,8 @@ impl<'a> Extractor<'a> {
         };
         let kind = match tag {
             "!!timestamp" | STR => Kind::String(n.value.clone()),
+            // Only a mapping key triggers a merge in the preview codec.
+            MERGE if self.goccy && !n.tagged => Kind::String(n.value.clone()),
             "!!binary" => match crate::base64::decode(&n.value) {
                 Some(b) => Kind::Bytes(Cow::Owned(b)),
                 None => {
@@ -861,7 +994,15 @@ impl<'a> Extractor<'a> {
                 Kind::Int(v)
             }
             FLOAT => {
+                // An explicit float tag only preserves infinity and NaN if
+                // the preview lexer classified the inner token that way.
                 let special = match &*n.value {
+                    _ if self.goccy
+                        && n.tagged
+                        && (n.style != ScalarStyle::Plain || n.value.starts_with('+')) =>
+                    {
+                        None
+                    }
                     ".inf" | ".Inf" | ".INF" | "+.inf" | "+.Inf" | "+.INF" => Some("+Inf"),
                     "-.inf" | "-.Inf" | "-.INF" => Some("-Inf"),
                     ".nan" | ".NaN" | ".NAN" => Some("NaN"),

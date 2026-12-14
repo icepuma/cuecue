@@ -419,6 +419,9 @@ pub enum ExprKind {
 #[derive(Clone, Debug, Default)]
 pub struct Ast {
     pub file: File,
+    /// The file wraps an expression from a stream decoder. Its embedding
+    /// keeps the source position of the original document.
+    pub embedded_document: bool,
     pub(crate) file_start: u32,
     pub(crate) exprs: Vec<Expr>,
     pub(crate) unclosed: Vec<ExprId>,

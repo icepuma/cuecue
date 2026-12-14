@@ -162,6 +162,7 @@ impl Engine {
         {
             return self.interpolate(*arg, env, Some(src));
         }
+        let mut origins = vec![(Pos::NONE, None); args.len()];
         let vals = if let [arg] = args
             && self.registry.lookup("", "close") == Some(f)
             && self.closed_literal(call).is_none()
@@ -176,18 +177,21 @@ impl Engine {
                 ReadMode::Value
             };
             args.iter()
-                .map(|&a| crate::engine::grow_stack(|| self.eval_expr_inner(a, env, mode)))
+                .zip(&mut origins)
+                .map(|(&a, (_, source))| self.eval_with_source(a, env, mode, source))
                 .collect()
         };
-        let arg_pos: Vec<Pos> = (vals.iter().zip(args))
-            .map(|(v, &a)| {
-                self.arg_pos(v, Some((a, env)))
-                    .first()
-                    .copied()
-                    .unwrap_or(Pos::NONE)
-            })
-            .collect();
-        self.call_func_as((f, &types), vals, &arg_pos, None, (args, env), src)
+        for ((pos, source), (v, &a)) in origins.iter_mut().zip(vals.iter().zip(args)) {
+            *pos = self
+                .arg_pos(v, Some((a, env)))
+                .first()
+                .copied()
+                .unwrap_or(Pos::NONE);
+            if let Value::Vertex(w) = v {
+                source.get_or_insert(*w);
+            }
+        }
+        self.call_func_as((f, &types), vals, origins, None, (args, env), src)
     }
 
     /// Marks `v` as part `part` of a call: its errors are reported at the call site (Go's
@@ -335,14 +339,14 @@ impl Engine {
         Value::Vertex(self.store.deref(w))
     }
 
-    /// Calls builtin `f` with arguments `vals`, whose values come from `arg_pos` (Go's
+    /// Calls builtin `f` with arguments `vals`, whose values come from `origins` (Go's
     /// `Pos(arg)`), or makes a validator of it when one argument is missing. `pos` is the
     /// call's position and `exprs` its argument expressions in `env`, if called from CUE.
     fn call_func_as(
         &mut self,
         (f, types): (FuncId, &[FuncType]),
         mut vals: Vec<Value>,
-        arg_pos: &[Pos],
+        origins: Vec<(Pos, Option<VertexId>)>,
         validation: Option<(CloseCtx, &mut Vec<Arc<Bottom>>)>,
         (exprs, env): (&[ExprId], EnvId),
         pos: Pos,
@@ -384,7 +388,7 @@ impl Engine {
                     .then(|| (exprs.to_vec(), env)),
                 args: vals,
                 src: pos,
-                arg_pos: arg_pos.to_vec(),
+                arg_pos: origins.into_iter().map(|(p, _)| p).collect(),
             }));
         }
         if vals.len() != want {
@@ -450,7 +454,7 @@ impl Engine {
             eng: self,
             pos,
             args,
-            arg_pos: arg_pos.to_vec(),
+            origins,
             name,
             validation,
             exprs: exprs.to_vec(),
@@ -661,8 +665,8 @@ impl Engine {
     ) -> Result<(), Bottom> {
         let mut args = vec![val.clone()];
         args.extend(vd.args.iter().cloned());
-        let mut arg_pos = vec![Pos::NONE];
-        arg_pos.extend(&vd.arg_pos);
+        let mut origins = vec![(Pos::NONE, None)];
+        origins.extend(vd.arg_pos.iter().map(|&p| (p, None)));
         // Go's validateWithBuiltin uses the raw qualified name and omits raw arguments.
         let mut shown = String::new();
         if let Some(f) = self.registry.func(vd.func) {
@@ -674,7 +678,7 @@ impl Engine {
         match self.call_func_as(
             (vd.func, &[]),
             args,
-            &arg_pos,
+            origins,
             Some((vd.close, pending)),
             vd.schemas
                 .as_ref()
