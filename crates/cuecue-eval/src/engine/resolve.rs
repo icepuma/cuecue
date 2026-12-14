@@ -341,7 +341,7 @@ impl Engine {
             std::sync::Arc::make_mut(&mut err).close_check = false;
             return Err(err);
         }
-        if wx.err.is_some() || (wx.status == Status::Expanding && wx.scalar.is_none()) {
+        if wx.err.is_some() {
             return Ok(());
         }
         // Go's node selects the default before checking its kind. Only a
@@ -353,6 +353,10 @@ impl Engine {
                     .arc());
             };
             self.kind_of(&selected)
+        } else if wx.status == Status::Expanding && wx.scalar.is_none() {
+            // A pending reference may still acquire its value. An ambiguous
+            // choice above already has its own error at the whole selector.
+            return Ok(());
         } else {
             k
         };
