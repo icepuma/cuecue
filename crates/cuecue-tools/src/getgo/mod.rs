@@ -305,7 +305,7 @@ fn load(args: &[String], diagnostics: &mut Vec<String>) -> Result<Packages, Stri
                                     }
                                     values.iter().for_each(&mut visit);
                                 }
-                                _ => {}
+                                Spec::Import { .. } => {}
                             }
                         }
                     }

@@ -191,7 +191,7 @@
     ("import \"strings\";var X=strings.ſplit(\"\",\"\")", false),
     ("import \"io\";type T=io.ſeeker", false),
     ("type T int;func(T) ſample(){};type A=T;type E=interface{Sample()};var x E;var X=x.(A)", false),
-    ("type T int;func(T) Key(){};type A=T;type E=interface{Key()};var X E=A(0)", false),
+    ("type T int;func(T) \u{212a}ey(){};type A=T;type E=interface{Key()};var X E=A(0)", false),
     ("type T int;func(T) ß(){};type A=T;type E=interface{SS()};var x E;var X=x.(A)", false),
     ("type T int;func(T) ς(){};type A=T;type E=interface{Σ()};var x E;var X=[...]any{func(){switch x.(type){case A:}}}", false),
     ("type T int;func(T) M(x int)int{return x};type E=interface{M(y int)string};var x E;var X=x.(T)", false),
