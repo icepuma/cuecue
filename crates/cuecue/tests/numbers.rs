@@ -114,3 +114,28 @@ fn conversion_errors() -> Result<(), Error> {
     }
     Ok(())
 }
+
+#[test]
+fn negation_keeps_number_kinds_and_evaluated_json_and_yaml() -> Result<(), Error> {
+    let mut ctx = Context::new();
+    let value = ctx.compile_str(
+        "numbers.cue",
+        r#"import "encoding/yaml"
+a: [0,-0,-0.0,-0e2,-0x0,-(-1),-(-1.50),-0x11,-1.50]
+b: yaml.Marshal(a)"#,
+    )?;
+    assert_eq!(
+        ctx.export_json(value)?,
+        r#"{"a":[0,0,0.0,0E+2,0,1,1.50,-17,-1.50],"b":"- 0\n- 0\n- 0.0\n- 0E+2\n- 0\n- 1\n- 1.50\n- -17\n- -1.50\n"}"#
+    );
+    for index in 0..9 {
+        let n = ctx.lookup(value, &format!("a[{index}]")).expect("number");
+        let kind = if matches!(index, 2 | 3 | 6 | 8) {
+            cuecue::Kind::FLOAT
+        } else {
+            cuecue::Kind::INT
+        };
+        assert_eq!(ctx.kind(n), kind, "index {index}");
+    }
+    Ok(())
+}

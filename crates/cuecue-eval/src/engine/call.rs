@@ -2,8 +2,8 @@
 
 use std::sync::Arc;
 
-use super::expr::ReadMode;
-use crate::builtin::{Call, Func, FuncId};
+use super::expr::{CallOrigin, ReadMode};
+use crate::builtin::{ArgumentForm, ArgumentOrigin, Call, Func, FuncId};
 use crate::engine::Engine;
 use crate::engine::builtinsig::{param_default, param_kind};
 use crate::engine::funcsig::func_param_name;
@@ -15,14 +15,14 @@ use crate::value::{FuncType, Validator, Value};
 
 impl Engine {
     /// Evaluates the call `call`, `func(args)`, at `src`.
-    pub(crate) fn call(
+    pub(super) fn call(
         &mut self,
         call: ExprId,
         func: ExprId,
         args: &[ExprId],
         env: EnvId,
         src: Pos,
-        called: &mut Option<FuncId>,
+        (called, source): (&mut Option<CallOrigin>, &mut Option<VertexId>),
     ) -> Value {
         let fv = self.eval_expr(func, env);
         let (partial, labels) = match self.prog.ir(call) {
@@ -126,7 +126,10 @@ impl Engine {
             }
         };
         let (f, types) = f;
-        *called = Some(f);
+        *called = Some(CallOrigin {
+            func: f,
+            expr: call,
+        });
         let bound;
         let args = if labeled {
             let Some(fx) = self.registry.func(f).cloned() else {
@@ -162,33 +165,89 @@ impl Engine {
         {
             return self.interpolate(*arg, env, Some(src));
         }
-        let mut origins = vec![(Pos::NONE, None); args.len()];
-        let vals = if let [arg] = args
+        let mut origins = vec![ArgumentOrigin::default(); args.len()];
+        let closing = args.len() == 1
             && self.registry.lookup("", "close") == Some(f)
-            && self.closed_literal(call).is_none()
-        {
-            vec![self.closed_arg(*arg, env)]
+            && self.closed_literal(call).is_none();
+        let mode = if closing {
+            ReadMode::ClosedArgument
+        } else if self.registry.lookup("", "matchIf") == Some(f) && args.len() == 3 {
+            ReadMode::Schema
+        } else if self.registry.func(f).is_some_and(|f| !f.raw) {
+            ReadMode::FieldSet
         } else {
-            let mode = if self.registry.lookup("", "matchIf") == Some(f) && args.len() == 3 {
-                ReadMode::Schema
-            } else if self.registry.func(f).is_some_and(|f| !f.raw) {
-                ReadMode::FieldSet
-            } else {
-                ReadMode::Value
-            };
-            args.iter()
-                .zip(&mut origins)
-                .map(|(&a, (_, source))| self.eval_with_source(a, env, mode, source))
-                .collect()
+            ReadMode::Value
         };
-        for ((pos, source), (v, &a)) in origins.iter_mut().zip(vals.iter().zip(args)) {
-            *pos = self
-                .arg_pos(v, Some((a, env)))
-                .first()
-                .copied()
-                .unwrap_or(Pos::NONE);
+        let mut vals = Vec::with_capacity(args.len());
+        let mut missing = None;
+        for (i, &arg) in args.iter().enumerate() {
+            let mut inner = None;
+            let mut value = self.eval_argument(arg, env, mode, &mut inner, &mut origins[i].source);
+            // Go's value unwraps the operand before calling the builtin.
+            // A singleton or can return an element with no base value yet.
+            // Raw schema reads keep this vertex intact.
+            origins[i].form = self.argument_form(inner, &value);
+            if origins[i].form == ArgumentForm::Element
+                && (matches!(mode, ReadMode::ClosedArgument | ReadMode::FieldSet)
+                    || self.registry.lookup("", "__closeAll") == Some(f)
+                    || self.registry.lookup("", "__reclose") == Some(f))
+            {
+                let name = self.fmt_expr(func);
+                let pos = if matches!(self.prog.ir(func), Ir::Builtin(_)) {
+                    Pos::NONE
+                } else {
+                    self.prog.pos(func)
+                };
+                let mut err =
+                    Bottom::eval(format!("argument {i} to function {name} is incomplete"))
+                        .at(pos)
+                        .primary();
+                // Assertf records the current path even when a predeclared
+                // builtin has no source of its own.
+                err.path = self.parked.last().map(|ctx| self.err_path(ctx.v));
+                let err = err.arc();
+                missing = Some(match missing {
+                    None => err,
+                    Some(prev) => crate::error::combine(prev, err),
+                });
+                continue;
+            }
+            if closing {
+                *source = origins[i].source;
+                // Go's and returns a conjunction, not a vertex. There is no
+                // struct to close until the caller unifies those terms.
+                if origins[i].form == ArgumentForm::Conjunction {
+                    *called = inner;
+                    return value;
+                }
+                // A scalar keeps the innermost operand's source, including
+                // through a call whose callee is an alias of close.
+                let origin = inner.filter(|c| c.func == f).map_or(arg, |c| c.expr);
+                *called = Some(CallOrigin {
+                    func: f,
+                    expr: origin,
+                });
+                if let Value::Vertex(w) = value
+                    && matches!(self.prog.ir(arg), Ir::Call { .. })
+                {
+                    value = self.value_of(w);
+                }
+            }
+            vals.push(value);
+        }
+        if let Some(err) = missing {
+            return Value::Bottom(err);
+        }
+        for (origin, (v, &a)) in origins.iter_mut().zip(vals.iter().zip(args)) {
+            if origin.form == ArgumentForm::Value {
+                origin.pos = self
+                    .arg_pos(v, Some((a, env)))
+                    .first()
+                    .copied()
+                    .unwrap_or(Pos::NONE);
+            }
             if let Value::Vertex(w) = v {
-                source.get_or_insert(*w);
+                origin.source.get_or_insert(*w);
             }
         }
         self.call_func_as((f, &types), vals, origins, None, (args, env), src)
@@ -346,7 +405,7 @@ impl Engine {
         &mut self,
         (f, types): (FuncId, &[FuncType]),
         mut vals: Vec<Value>,
-        origins: Vec<(Pos, Option<VertexId>)>,
+        origins: Vec<ArgumentOrigin>,
         validation: Option<(CloseCtx, &mut Vec<Arc<Bottom>>)>,
         (exprs, env): (&[ExprId], EnvId),
         pos: Pos,
@@ -388,7 +447,7 @@ impl Engine {
                     .then(|| (exprs.to_vec(), env)),
                 args: vals,
                 src: pos,
-                arg_pos: origins.into_iter().map(|(p, _)| p).collect(),
+                arg_pos: origins.into_iter().map(|origin| origin.pos).collect(),
             }));
         }
         if vals.len() != want {
@@ -412,7 +471,8 @@ impl Engine {
         // A validator is checked without a call (`validateWithBuiltin`): no call position.
         let call_pos = (!pos.is_none()).then_some(pos);
         for (i, v) in vals.into_iter().enumerate() {
-            if func.raw {
+            // or keeps a non-concrete list, but still checks the list parameter.
+            if func.raw && self.registry.lookup("", "or") != Some(f) {
                 // evalStateCI propagates a failed argument before the builtin runs.
                 // A vertex with an incomplete child can still be used as a schema.
                 let fault = match &v {
@@ -429,7 +489,14 @@ impl Engine {
                 args.push(v);
                 continue;
             }
-            match self.check_arg(&func, i, &v, exprs.get(i).map(|&e| (e, env)), call_pos) {
+            match self.check_arg(
+                &func,
+                i,
+                &v,
+                origins.get(i).map_or(ArgumentForm::Value, |o| o.form),
+                exprs.get(i).map(|&e| (e, env)),
+                call_pos,
+            ) {
                 Ok(c) => args.push(c),
                 Err((b, true)) => {
                     non_concrete = Some(b);
@@ -485,10 +552,15 @@ impl Engine {
         func: &Func,
         i: usize,
         v: &Value,
+        form: ArgumentForm,
         arg: Option<(ExprId, EnvId)>,
         call_pos: Option<Pos>,
     ) -> Result<Value, (Value, bool)> {
-        let c = self.concrete(v);
+        let c = if func.raw || form != ArgumentForm::Value {
+            v.clone()
+        } else {
+            self.concrete(v)
+        };
         if let Value::Bottom(b) = &c {
             // Go preserves the placeholder for scalar results. A builtin
             // returning a struct or list must report the dependency cycle.
@@ -497,11 +569,12 @@ impl Engine {
             }
             return Err((c, false));
         }
-        let k = self.kind_of(&c);
-        if let Value::Vertex(w) = c
+        let k = self.argument_kind(&c, form);
+        if !func.raw
+            && let Value::Vertex(w) = c
             && self.store.v(self.store.deref(w)).is_disjunction
         {
-            let s = self.fmt_value(&c);
+            let s = self.fmt_argument(&c, form);
             // Go's `getDefault`: `addErrf(IncompleteError, c.pos(), ...)`, at the call.
             let mut b =
                 Bottom::incomplete(format!("unresolved disjunction {s} (type {})", k.name()));
@@ -522,10 +595,14 @@ impl Engine {
             pk => pk,
         };
         if !k.overlaps(pk) {
-            let s = self.fmt_value(&c);
+            let s = self.fmt_argument(&c, form);
             // Go's `addErrf(code, Pos(a), …, a, …)`: at the argument's value, if it has a
             // position, then at where the argument is written (`appendNodePositions`).
-            let at = self.arg_pos(&c, arg);
+            let at = if form == ArgumentForm::Value {
+                self.arg_pos(v, arg)
+            } else {
+                Vec::new()
+            };
             let mut b = Bottom::eval(format!(
                 "cannot use {s} (type {}) as {} in argument {} to {}",
                 k.name(),
@@ -534,13 +611,19 @@ impl Engine {
                 func.name
             ))
             .at_all(&at);
-            if !at.is_empty() {
+            if form == ArgumentForm::Value {
+                b = b.primary_if_placed();
+                if let Value::Vertex(w) = &c {
+                    b = b.at_all(&self.node_positions(*w));
+                }
+            } else {
                 b = b.primary();
-            }
-            if let Value::Vertex(w) = &c {
-                b = b.at_all(&self.node_positions(*w));
+                b.path = self.parked.last().map(|ctx| self.err_path(ctx.v));
             }
             return Err((Value::bottom(b), false));
+        }
+        if func.raw {
+            return Ok(c);
         }
         // A list parameter is read by the builtin itself (Go's `getList`, `cue.Value.List`),
         // which reports a value that is not a list yet.
@@ -665,8 +748,11 @@ impl Engine {
     ) -> Result<(), Bottom> {
         let mut args = vec![val.clone()];
         args.extend(vd.args.iter().cloned());
-        let mut origins = vec![(Pos::NONE, None)];
-        origins.extend(vd.arg_pos.iter().map(|&p| (p, None)));
+        let mut origins = vec![ArgumentOrigin::default()];
+        origins.extend(vd.arg_pos.iter().map(|&pos| ArgumentOrigin {
+            pos,
+            ..ArgumentOrigin::default()
+        }));
         // Go's validateWithBuiltin uses the raw qualified name and omits raw arguments.
         let mut shown = String::new();
         if let Some(f) = self.registry.func(vd.func) {

@@ -214,3 +214,207 @@ fn error_prints_live_terms_and_resolves_builtin_aliases() {
     message("_f: and\na:error(\"\\(_f([1,2]))\")", "1 & 2", None);
     message("_f: or\na:error(\"\\(_f([1]))\")", "", None);
 }
+
+#[test]
+fn closing_scalar_constraints_keeps_the_value_and_its_position() {
+    for (arg, want, source) in [
+        ("int8", "int8", None),
+        ("int & >0", ">0 & int", None),
+        ("int8 & >=0", ">=0 & <=127 & int", None),
+        (">0 & <10", ">0 & <10", None),
+        (">0 & >=1", ">=1", Some(">=1")),
+        ("number & >0", ">0", Some(">0")),
+    ] {
+        message(&format!(r#"a: error("\(close({arg}))")"#), want, source);
+        message(
+            &format!(r#"a: error("\(close(close({arg})))")"#),
+            want,
+            source,
+        );
+        message(
+            &format!("_x: {arg}\na: error(\"\\(close(_x))\")"),
+            want,
+            source,
+        );
+    }
+    message(
+        r#"a: error("%12.6[1]v|%+[1]q|%04.2[1]x \(close(int & >0))")"#,
+        r#"      >0 & i|">0 & int"|3e30 %!v(MISSING)"#,
+        None,
+    );
+}
+
+#[test]
+fn pending_numeric_expressions_keep_each_minus_sign() {
+    let source = r#"a: error("\([0,-0,-0.0,-0e2,-0x0,-(-1),-(-1.50),-0x11,-1.50])")"#;
+    message(
+        source,
+        "[0,-0,-0.0,-0E+2,-0,--1,--1.50,-17,-1.50]",
+        Some("["),
+    );
+    message(
+        r#"a: error("\(and([-0.0,string]))")"#,
+        "-0.0 & string",
+        None,
+    );
+    message(r#"a: error("\(-0.0)")"#, "0.0", None);
+}
+
+#[test]
+fn closing_nested_calls_keeps_their_live_terms() {
+    for (arg, want) in [
+        ("and([])", "_"),
+        ("and([1])", "1"),
+        ("and([1,2])", "1 & 2"),
+        ("and([int,>0])", "int & >0"),
+        ("and([{a:1},{b:2}])", "{a:1} & {b:2}"),
+        ("or([1,2])", "_|_(cycle error) | _|_(cycle error)"),
+        ("or([1,1])", "_|_(cycle error) | _|_(cycle error)"),
+    ] {
+        message(&format!(r#"a: error("\(close({arg}))")"#), want, None);
+    }
+    message(
+        r#"a: error("\(close(or([1])))")"#,
+        "close(or([1]))",
+        Some("close("),
+    );
+    message(
+        "_f: and\n_c: close\na: error(\"\\(_c(_f([1,2])))\")",
+        "1 & 2",
+        None,
+    );
+    for source in [
+        "l:[{a:1},{b:2}]\na: error(\"\\(close(or(l)))\")",
+        "a: error(\"\\(close(or(l)))\")\nl:[{a:1},{b:2}]",
+    ] {
+        message(source, "~(l.0) | ~(l.1)", None);
+    }
+    message(r#"a: error("\(close({x:int}.x))")"#, "int", Some("int"));
+}
+
+#[test]
+fn close_distinguishes_a_raw_conjunction_from_a_struct() {
+    for (src, want) in [
+        ("a:close(and([{}])), a:{x:1}", r#"{"a":{"x":1}}"#),
+        ("a:close(or([1])) | 2", r#"{"a":2}"#),
+        ("l:[1]\na:close(or(l))", r#"{"l":[1],"a":1}"#),
+    ] {
+        let (mut rt, root) = compile(src);
+        assert_eq!(rt.export_json(root).unwrap(), want, "{src}");
+    }
+    let (mut rt, root) = compile("a:close(or([1]))");
+    let errors = rt.export_json(root).unwrap_err();
+    assert_eq!(
+        errors[0].err.msg,
+        "argument 0 to function close is incomplete"
+    );
+    assert_eq!(errors[0].err.pos, []);
+    let (mut rt, root) = compile("_a:and([{}])\na:close(_a), a:{x:1}");
+    assert_eq!(
+        rt.export_json(root).unwrap_err()[0].err.msg,
+        "field not allowed"
+    );
+}
+
+#[test]
+fn missing_builtin_arguments_keep_the_callee_and_argument_index() {
+    for (src, want, reference) in [
+        ("_c:close\n_o:or\na:close(_c(_o([1])))", "_c(main)", "_c("),
+        ("_m:{c:close}\na:_m.c(or([1]))", "_m(main).c", "_m.c("),
+        ("_l:len\na:_l(or([\"a\"]))", "_l(main)", "_l("),
+    ] {
+        let (mut rt, root) = compile(src);
+        let errors = rt.export_json(root).unwrap_err();
+        assert_eq!(errors.len(), 1);
+        assert_eq!(
+            errors[0].err.msg,
+            format!("argument 0 to function {want} is incomplete")
+        );
+        assert_eq!(errors[0].err.pos.len(), 1);
+        assert_eq!(
+            errors[0].err.pos[0].offset as usize,
+            src.find(reference).unwrap()
+        );
+    }
+    let (mut rt, root) = compile("a:div(or([1]),or([2]))");
+    let errors = rt.export_json(root).unwrap_err();
+    assert_eq!(errors.len(), 1);
+    let first = &errors[0].err;
+    assert_eq!(first.msg, "argument 0 to function div is incomplete");
+    assert_eq!(first.pos, []);
+    assert_eq!(first.children.len(), 1);
+    assert_eq!(
+        first.children[0].msg,
+        "argument 1 to function div is incomplete"
+    );
+    assert_eq!(first.children[0].pos, []);
+    message(
+        "_c:close\na:error(\"\\(_c(close(_c(int))))\")",
+        "int",
+        Some("int"),
+    );
+}
+
+#[test]
+fn raw_builtin_terms_keep_pending_elements_until_use() {
+    for (src, expected, positions) in [
+        ("a:error(or([42]))", "", vec![2]),
+        ("a:and(and([]))", "incomplete list: _", vec![]),
+        ("a:error(and([1,2]))", "", vec![2]),
+        (
+            "a:or(or([[1]]))",
+            "cannot use [1] (type _) as type list",
+            vec![2, 9],
+        ),
+        (
+            "a:or(1)",
+            "cannot use 1 (type int) as list in argument 1 to or",
+            vec![5],
+        ),
+        ("a:and(and([1,2]))", "incomplete list: 1 & 2", vec![]),
+        (
+            "a:len(and([1,2]))",
+            "error in call to len: incomplete argument 1 & 2 (type _)",
+            vec![2],
+        ),
+        (
+            "a:div(and([1,2]),2)",
+            "incomplete number in argument to div builtin: 1 & 2",
+            vec![],
+        ),
+        (
+            "a:len(or([1+2,3*4]))",
+            "unresolved disjunction (1 + 2) | (3 * 4) (type _)",
+            vec![2],
+        ),
+        (
+            "l:[1,2]\na:len(or(l))",
+            "unresolved disjunction 1 | 2 (type int)",
+            vec![10],
+        ),
+    ] {
+        let (mut rt, root) = compile(src);
+        let errors = rt.export_json(root).unwrap_err();
+        assert_eq!(errors.len(), 1, "{src}");
+        let err = &errors[0].err;
+        assert_eq!(err.msg, expected, "{src}");
+        assert_eq!(
+            err.pos.iter().map(|pos| pos.offset).collect::<Vec<_>>(),
+            positions,
+            "{src}"
+        );
+    }
+    let (mut rt, root) = compile("a:or(or([1,2]))");
+    let errors = rt.export_json(root).unwrap_err();
+    assert_eq!(errors.len(), 1);
+    let err = &errors[0].err;
+    assert_eq!(err.msg, "error in call to or: empty list in call to or");
+    assert_eq!(err.children.len(), 1);
+    let list = &err.children[0];
+    assert_eq!(list.msg, "incomplete list: 1 | 2");
+    assert_eq!(list.children.len(), 1);
+    assert_eq!(
+        list.children[0].msg,
+        "unresolved disjunction 1 | 2 (type _)"
+    );
+}

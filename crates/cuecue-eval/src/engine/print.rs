@@ -212,9 +212,24 @@ impl Engine {
         }
     }
 
+    // A disjunction returned by or has no declaring conjunct. Its alternatives
+    // are live list elements, including when close wraps them individually.
+    pub(super) fn wrapped_disjunction(&self, mut w: VertexId) -> Option<VertexId> {
+        while let Some(source) = self.store.v(w).extra.as_ref().and_then(|x| x.wrapped) {
+            let node = self.store.v(source);
+            if node.is_disjunction && node.parent.is_none() && node.conjuncts.is_empty() {
+                return Some(source);
+            }
+            w = source;
+        }
+        None
+    }
+
     // Go's compactNode reads the element vertices when the diagnostic is
     // printed. A pending element prints its original conjuncts.
-    fn fmt_terms(&mut self, w: VertexId) -> String {
+    pub(crate) fn fmt_terms(&mut self, w: VertexId) -> String {
+        let wrapped = self.wrapped_disjunction(w);
+        let w = wrapped.unwrap_or(w);
         let node = self.store.v(w);
         let disjunction = node.is_disjunction;
         let len = if disjunction {
@@ -234,7 +249,14 @@ impl Engine {
                 node.conjuncts[i].expr.clone()
             };
             match term {
-                ConjExpr::Value(Value::Vertex(a), _) => self.write_arc(&mut s, a, 1, false),
+                ConjExpr::Value(Value::Vertex(a), _) => {
+                    let element = self.store.v(a);
+                    if wrapped.is_some() && (element.is_struct || element.is_list) {
+                        s.push_str(&self.fmt_wrapped(a, a));
+                    } else {
+                        self.write_arc(&mut s, a, 1, wrapped.is_some());
+                    }
+                }
                 ConjExpr::Value(v, _) => self.write_value(&mut s, &v, 1),
                 ConjExpr::Expr(e) => self.write_expr(&mut s, e, 1),
             }

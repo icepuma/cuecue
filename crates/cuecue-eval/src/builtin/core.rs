@@ -1,6 +1,6 @@
 //! Predeclared builtins: `len`, `close`, `and`, `or`, `div`, `mod`, `quo`, `rem`, `error`.
 
-use super::{Call, CallError, Imp, Mode, Package, Val};
+use super::{ArgumentForm, Call, CallError, Imp, Mode, Package, Val};
 use crate::engine::Closing;
 use crate::ir::Ir;
 use crate::kind::Kind;
@@ -34,7 +34,12 @@ pub(super) fn package() -> Package {
         .func_with("quo", &int2, Kind::INT, Mode::Value, Imp::Static(quo))
         .func_with("rem", &int2, Kind::INT, Mode::Value, Imp::Static(rem))
         .raw_func("error", &[Kind::STRING], Kind::BOTTOM, |c| {
-            Ok(Val(c.eng.error_value(&c.arg(0).0, c.pos, c.arg_pos(0))))
+            Ok(Val(c.eng.error_value(
+                &c.arg(0).0,
+                c.pos,
+                c.arg_pos(0),
+                c.arg_form(0),
+            )))
         })
         .added("v0.14.0")
         .raw_validator("matchN", &[Kind::TOP, Kind::TOP, Kind::LIST], match_n)
@@ -171,12 +176,13 @@ fn len(c: &mut Call<'_>) -> Result<Val, CallError> {
     if matches!(v.0, crate::value::Value::Bottom(_)) {
         return Ok(v);
     }
-    let k = c.kind_of(&v);
+    let form = c.arg_form(0);
+    let k = c.eng.argument_kind(&v.0, form);
     // Go's lenBuiltin: a list or struct counts its elements or fields, a string or bytes
     // value its bytes; anything else, such as `string`, is incomplete.
-    let n = if k == Kind::LIST && matches!(v.0, Value::Vertex(_)) {
+    let n = if form == ArgumentForm::Value && k == Kind::LIST && matches!(v.0, Value::Vertex(_)) {
         c.list_shape(0)?.len()
-    } else if k == Kind::STRUCT {
+    } else if form == ArgumentForm::Value && k == Kind::STRUCT {
         if let Value::Vertex(w) = v.0
             && let Some(&arg) = c.exprs.first()
         {
@@ -188,9 +194,13 @@ fn len(c: &mut Call<'_>) -> Result<Val, CallError> {
     } else if let crate::value::Value::Bytes(b) = &v.0 {
         b.len()
     } else if k.overlaps(Kind::STRUCT | Kind::LIST | Kind::BYTES | Kind::STRING) {
-        let s = c.eng.fmt_value(&v.0);
+        let s = c.eng.fmt_argument(&v.0, form);
         // Go's `NewErrf(.., v, ..)`: also where the argument's value is written.
-        let mut pos = c.positions(&v);
+        let mut pos = if form == ArgumentForm::Value {
+            c.positions(&v)
+        } else {
+            Vec::new()
+        };
         if pos.is_empty() && !c.arg_pos(0).is_none() {
             pos = vec![c.arg_pos(0)];
         }
@@ -303,16 +313,73 @@ fn reclose(c: &mut Call<'_>) -> Result<Val, CallError> {
     }))
 }
 
+/// Go's getList reads the shape without evaluating the elements. A
+/// non-list vertex is a type error. An incomplete expression yields an
+/// empty list as well as an error, so or also reports its empty input.
+fn read_list(c: &mut Call<'_>) -> Result<Vec<Val>, CallError> {
+    let v = c.arg(0).0;
+    let form = c.arg_form(0);
+    if form == ArgumentForm::Value {
+        let value = c.eng.concrete(&v);
+        if matches!(value, Value::Vertex(w) if c.eng.store.v(w).is_list) {
+            return c.list_values(&value);
+        }
+        if let Value::Bottom(b) = value {
+            return Err(CallError::from_bottom(&b));
+        }
+    }
+    let text = c.eng.fmt_argument(&v, form);
+    if let Value::Vertex(w) = v
+        && form == ArgumentForm::Element
+    {
+        let k = c.eng.argument_kind(&v, form);
+        let mut err = CallError::raw(format!(
+            "cannot use {text} (type {}) as type list",
+            k.name()
+        ))
+        .at(c.pos);
+        err.at_all(&c.eng.node_positions(w));
+        err.primary = true;
+        return Err(err);
+    }
+    let mut err = CallError::incomplete(format!("incomplete list: {text}")).at(c.arg_pos(0));
+    err.raw = true;
+    err.primary = true;
+    if let Value::Vertex(w) = v
+        && c.eng.store.v(w).is_disjunction
+    {
+        let k = c.eng.argument_kind(&v, form);
+        if form == ArgumentForm::Value {
+            // A disjunction has no position. Its conjuncts are inputs.
+            err.primary = false;
+            err.at_all(&c.eng.node_positions(w));
+        }
+        err.children.push(CallError {
+            primary: true,
+            ..CallError::incomplete(format!("unresolved disjunction {text} (type {})", k.name()))
+                .at(c.pos)
+        });
+    }
+    Err(err)
+}
+
 fn and(c: &mut Call<'_>) -> Result<Val, CallError> {
-    let l = c.list_shape(0)?;
+    let l = read_list(c)?;
     Ok(c.conjunction(l, false))
 }
 
 fn or(c: &mut Call<'_>) -> Result<Val, CallError> {
-    let l = c.list_shape(0)?;
+    let (l, children) = match read_list(c) {
+        Ok(l) => (l, Vec::new()),
+        Err(err) if err.raw && err.incomplete => (Vec::new(), vec![err]),
+        Err(err) => return Err(err),
+    };
     if l.is_empty() {
         // Incomplete: the list may still grow (`or([for k, _ in jobs {k}])`).
-        return Err(CallError::incomplete("empty list in call to or"));
+        return Err(CallError {
+            children,
+            ..CallError::incomplete("empty list in call to or")
+        });
     }
     // Go returns the element itself for a singleton. Wrapping it in a
     // disjunction would start a new alternative and lose its scope.
@@ -333,7 +400,7 @@ fn int_op(
         if let Value::Num(n) = v {
             return Ok(n);
         }
-        let value = c.eng.fmt_value(&v);
+        let value = c.eng.fmt_argument(&v, c.arg_form(i));
         let mut err = CallError::incomplete(format!(
             "incomplete number in argument to {} builtin: {value}",
             c.name

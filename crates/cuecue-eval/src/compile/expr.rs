@@ -245,9 +245,13 @@ impl Compiler<'_> {
             }
             _ => return self.err(pos, "unsupported unary operator"),
         };
-        // Fold negative number literals so `-1` is a constant.
+        // Keep the unary expression when folding would erase a sign.
+        // The compact printer displays unevaluated operands, including -0
+        // and both minus signs in -(-1).
         let xe = self.expr(x);
-        if let (UnOp::Neg, Ir::Num(n)) = (op, self.prog.ir(xe)) {
+        if let (UnOp::Neg, Ir::Num(n)) = (op, self.prog.ir(xe))
+            && n.value().sign() > 0
+        {
             let n = n.neg();
             let id = self.add(Ir::Num(n), pos);
             if let Some(t) = self.prog.lit_texts.get(&xe) {

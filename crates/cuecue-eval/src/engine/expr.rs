@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 use std::sync::Arc;
 
-use crate::builtin::FuncId;
+use crate::builtin::{ArgumentForm, FuncId};
 use crate::engine::Engine;
 use crate::error::{Bottom, Message, MessageArg};
 use crate::ir::{ArcType, ExprId, Ir, UnOp};
@@ -33,6 +33,13 @@ pub(super) enum ReadMode {
     /// Schedule the arc without running its value tasks.
     ArcType,
     DynamicKey,
+}
+
+/// The resolved builtin and the expression that supplies the returned value.
+#[derive(Clone, Copy)]
+pub(super) struct CallOrigin {
+    pub func: FuncId,
+    pub expr: ExprId,
 }
 
 impl Engine {
@@ -148,7 +155,7 @@ impl Engine {
         mode: ReadMode,
         source: &mut Option<VertexId>,
     ) -> Value {
-        crate::engine::grow_stack(|| self.eval_traced(e, env, mode, &mut None, source))
+        self.eval_argument(e, env, mode, &mut None, source)
     }
 
     /// Go's concrete requests concreteKnown for an operator operand.
@@ -156,15 +163,17 @@ impl Engine {
         crate::engine::grow_stack(|| self.eval_expr_inner(e, env, ReadMode::Concrete))
     }
 
-    /// Go's closedArg keeps incomplete references for the destination.
-    /// A nested call must first evaluate in its own scope.
-    pub(super) fn closed_arg(&mut self, arg: ExprId, env: EnvId) -> Value {
-        let v =
-            crate::engine::grow_stack(|| self.eval_expr_inner(arg, env, ReadMode::ClosedArgument));
-        match v {
-            Value::Vertex(w) if matches!(self.prog.ir(arg), Ir::Call { .. }) => self.value_of(w),
-            _ => v,
-        }
+    /// Keep the resolved builtin and scalar source. Resolving an inline
+    /// selector again creates a different, unprocessed vertex.
+    pub(super) fn eval_argument(
+        &mut self,
+        arg: ExprId,
+        env: EnvId,
+        mode: ReadMode,
+        callee: &mut Option<CallOrigin>,
+        source: &mut Option<VertexId>,
+    ) -> Value {
+        crate::engine::grow_stack(|| self.eval_traced(arg, env, mode, callee, source))
     }
 
     pub(super) fn eval_expr_inner(&mut self, e: ExprId, env: EnvId, mode: ReadMode) -> Value {
@@ -180,7 +189,7 @@ impl Engine {
         e: ExprId,
         env: EnvId,
         mode: ReadMode,
-        callee: &mut Option<FuncId>,
+        callee: &mut Option<CallOrigin>,
         source: &mut Option<VertexId>,
     ) -> Value {
         if let Err(b) = self.step() {
@@ -360,7 +369,7 @@ impl Engine {
             }
             Ir::Call { func, args, .. } => {
                 let (func, args) = (*func, args.clone());
-                self.call(e, func, &args, env, pos, callee)
+                self.call(e, func, &args, env, pos, (callee, source))
             }
             Ir::Func(_) => self.func_value(e, env),
             Ir::Slice { x, lo, hi } => {
@@ -1606,6 +1615,7 @@ impl Engine {
         value: &Value,
         site: crate::ir::Pos,
         arg: crate::ir::Pos,
+        form: ArgumentForm,
     ) -> Value {
         use crate::error::{ErrCode, combine};
         let user = |msg| {
@@ -1614,7 +1624,11 @@ impl Engine {
                 .primary_if_placed()
                 .arc()
         };
-        let value = self.concrete(value);
+        let value = if form == ArgumentForm::Value {
+            self.concrete(value)
+        } else {
+            value.clone()
+        };
         let want = Kind::STRING | Kind::NUMBER | Kind::BYTES | Kind::BOOL;
         if site.is_none() {
             return Value::Bottom(user(String::new()));
@@ -1624,17 +1638,22 @@ impl Engine {
         }
         let out = scalar_text(&value, false);
         if out.is_none() {
-            let kind = self.kind_of(&value);
+            let kind = self.argument_kind(&value, form);
             if !kind.overlaps(want) {
                 let err = Bottom::eval(format!(
                     "cannot use {} (type {}) as type {}",
-                    self.fmt_value(&value),
+                    self.fmt_argument(&value, form),
                     kind.name(),
                     want.name()
                 ))
                 .at(site)
                 .primary_if_placed();
                 let err = match value {
+                    Value::Vertex(w)
+                        if form != ArgumentForm::Value || self.store.v(w).is_disjunction =>
+                    {
+                        err
+                    }
                     Value::Vertex(w) => err.at_all(&self.node_positions(w)),
                     _ => err.at(arg),
                 };
@@ -1646,39 +1665,94 @@ impl Engine {
         ))
     }
 
+    pub(super) fn argument_form(&self, called: Option<CallOrigin>, value: &Value) -> ArgumentForm {
+        let Some(call) = called else {
+            return ArgumentForm::Value;
+        };
+        if self.registry.lookup("", "and") == Some(call.func)
+            && (matches!(value, Value::Top)
+                || matches!(value, Value::Vertex(w) if self.store.v(*w).status == Status::Unprocessed))
+        {
+            return ArgumentForm::Conjunction;
+        }
+        let Value::Vertex(w) = value else {
+            return ArgumentForm::Value;
+        };
+        let node = self.store.v(*w);
+        if self.registry.lookup("", "or") == Some(call.func) {
+            if node.is_disjunction && node.parent.is_none() {
+                return ArgumentForm::Disjunction;
+            }
+            if node.status == Status::Unprocessed {
+                return ArgumentForm::Element;
+            }
+        }
+        ArgumentForm::Value
+    }
+
+    /// The kind of a conjunction or disjunction is computed from its terms
+    /// as they stand. Reading it must not evaluate pending list elements.
+    pub(crate) fn argument_kind(&mut self, value: &Value, form: ArgumentForm) -> Kind {
+        let Value::Vertex(w) = value else {
+            return value.scalar_kind();
+        };
+        let term_kind = |v: &Value| match v {
+            Value::Vertex(a) => self.store.v(self.store.deref(*a)).kind,
+            _ => v.scalar_kind(),
+        };
+        let node = self.store.v(*w);
+        match form {
+            ArgumentForm::Value => self.kind_of(value),
+            ArgumentForm::Element => node.kind,
+            ArgumentForm::Disjunction => node
+                .disjuncts()
+                .iter()
+                .fold(Kind::BOTTOM, |k, d| k | term_kind(&d.value)),
+            ArgumentForm::Conjunction => {
+                node.conjuncts.iter().fold(Kind::TOP, |k, c| match &c.expr {
+                    ConjExpr::Value(v, _) => k & term_kind(v),
+                    ConjExpr::Expr(_) => k,
+                })
+            }
+        }
+    }
+
+    pub(crate) fn fmt_argument(&mut self, value: &Value, form: ArgumentForm) -> String {
+        if let Value::Vertex(w) = value
+            && form != ArgumentForm::Value
+        {
+            return self.fmt_terms(*w);
+        }
+        self.fmt_value(value)
+    }
+
     fn error_argument(
         &mut self,
         x: ExprId,
         env: EnvId,
         v: Value,
         inputs: &mut Vec<crate::ir::Pos>,
-        callee: Option<FuncId>,
+        called: Option<CallOrigin>,
+        source: Option<VertexId>,
     ) -> MessageArg {
         // EvaluateKeepState returns and/or as an unevaluated conjunction
         // or disjunction. Expanding it here would simplify or reject terms
         // and give the result the source positions of its elements.
-        if let Some(f) = callee {
-            if self.registry.lookup("", "and") == Some(f) {
-                match &v {
-                    Value::Top => return MessageArg::Node("_".into()),
-                    Value::Vertex(w) if self.store.v(*w).status == Status::Unprocessed => {
-                        return MessageArg::Terms(*w);
-                    }
-                    _ => {}
-                }
-            } else if self.registry.lookup("", "or") == Some(f)
-                && let Value::Vertex(w) = &v
-            {
-                let node = self.store.v(*w);
-                if node.is_disjunction && node.parent.is_none() {
-                    return MessageArg::Terms(*w);
-                }
-                // A singleton or returns its element directly. Before its
-                // base value exists Go converts that element to empty text.
-                if node.status == Status::Unprocessed {
-                    return MessageArg::Scalar(Vec::new());
-                }
+        let callee = called.map(|origin| origin.func);
+        match (self.argument_form(called, &v), &v) {
+            (ArgumentForm::Conjunction, Value::Top) => return MessageArg::Node("_".into()),
+            (ArgumentForm::Conjunction | ArgumentForm::Disjunction, Value::Vertex(w)) => {
+                return MessageArg::Terms(*w);
             }
+            (ArgumentForm::Element, _) => return MessageArg::Scalar(Vec::new()),
+            _ => {}
+        }
+        let closing = callee.is_some() && callee == self.registry.lookup("", "close");
+        if closing
+            && let Value::Vertex(w) = &v
+            && self.wrapped_disjunction(*w).is_some()
+        {
+            return MessageArg::Terms(*w);
         }
         let (c, origin) = if let Value::Vertex(w) = v {
             self.expand(w);
@@ -1698,15 +1772,25 @@ impl Engine {
             Value::Vertex(w) => {
                 // A close call distributes over alternatives. The resulting
                 // disjunction itself has no source conjuncts.
-                if self.closing_call(x).is_some()
+                if closing
                     && let Some(source) = self.store.v(w).extra.as_ref().and_then(|e| e.wrapped)
                 {
-                    if !self.store.v(w).is_disjunction {
+                    let node = self.store.v(w);
+                    if !node.is_struct && !node.is_list && !node.is_disjunction {
+                        // Closing a scalar constraint returns the value itself,
+                        // without the wrapper's conjuncts or a shared path.
+                        inputs.extend(self.value_pos(w));
+                        return MessageArg::Vertex(w);
+                    }
+                    if !node.is_disjunction {
                         inputs.extend(self.node_positions(w));
                     }
                     MessageArg::Node(self.fmt_wrapped(w, source))
                 } else {
                     inputs.extend(self.node_positions(w));
+                    if !self.store.v(w).constraints().is_empty() {
+                        inputs.extend(self.value_pos(w));
+                    }
                     MessageArg::Vertex(self.message_value(w))
                 }
             }
@@ -1714,14 +1798,14 @@ impl Engine {
                 // Builtins have no source. Closing a non-composite returns
                 // the original node, including its position.
                 if !matches!(c, Value::Func(..)) {
-                    let mut arg = x;
-                    while let Some(("close", inner)) = self.closing_call(arg) {
-                        arg = inner;
-                    }
+                    let arg = called.map_or(x, |origin| origin.expr);
                     if let Some(w) = origin {
                         // NewPosf keeps a reference's conjuncts even when its
                         // value has no source of its own, as for top.
                         inputs.extend(self.node_positions(w));
+                        inputs.extend(self.value_pos(w));
+                    } else if closing && let Some(w) = source {
+                        inputs.extend(self.value_pos(self.store.deref(w)));
                     } else {
                         inputs.extend(self.arg_pos(&c, Some((arg, env))));
                     }
@@ -1763,6 +1847,7 @@ impl Engine {
             // An inline unification is kept as its vertex, whose value is reported where it
             // is written (Go's `Pos(v)` of the `BasicType` its `kindExpr` gave).
             let mut callee = None;
+            let mut source = None;
             let (v, inline) = match self.prog.ir(x) {
                 Ir::Unify(..) | Ir::Disjunction { .. } | Ir::Open(_) => {
                     match self.temp_inline(x, env, self.prog.pos(x)) {
@@ -1772,7 +1857,7 @@ impl Engine {
                 }
                 _ if error_site.is_some() => (
                     crate::engine::grow_stack(|| {
-                        self.eval_traced(x, env, ReadMode::ErrorArgument, &mut callee, &mut None)
+                        self.eval_traced(x, env, ReadMode::ErrorArgument, &mut callee, &mut source)
                     }),
                     None,
                 ),
@@ -1782,7 +1867,7 @@ impl Engine {
                 // errorBuiltin uses EvaluateKeepState, not the default that
                 // ordinary string interpolation selects from a disjunction.
                 out.extend_from_slice(b"%v");
-                args.push(self.error_argument(x, env, v, &mut inputs, callee));
+                args.push(self.error_argument(x, env, v, &mut inputs, callee, source));
                 continue;
             }
             let c = self.concrete(&v);

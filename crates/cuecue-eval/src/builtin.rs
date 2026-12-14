@@ -577,6 +577,24 @@ impl Val {
     }
 }
 
+/// How a direct builtin result is represented before unification.
+/// A singleton or returns its element, even if it has no base value.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum ArgumentForm {
+    #[default]
+    Value,
+    Element,
+    Conjunction,
+    Disjunction,
+}
+
+#[derive(Clone, Copy, Default)]
+pub(crate) struct ArgumentOrigin {
+    pub pos: Pos,
+    pub source: Option<VertexId>,
+    pub form: ArgumentForm,
+}
+
 /// A builtin invocation: typed access to the arguments and constructors for results.
 pub struct Call<'a> {
     pub(crate) eng: &'a mut Engine,
@@ -585,7 +603,7 @@ pub struct Call<'a> {
     pub(crate) args: Vec<Value>,
     /// Position and evaluated vertex of each supplied argument, before
     /// checking its kind and extracting a concrete scalar.
-    pub(crate) origins: Vec<(Pos, Option<VertexId>)>,
+    pub(crate) origins: Vec<ArgumentOrigin>,
     pub(crate) name: String,
     /// Go's `OpContext` errors shared by the checks on one value.
     pub(crate) validation: Option<(crate::store::CloseCtx, &'a mut Vec<Arc<Bottom>>)>,
@@ -737,7 +755,11 @@ impl Call<'_> {
 
     /// Where argument `i` came from (Go's `Pos` of the argument value), for errors about it.
     pub fn arg_pos(&self, i: usize) -> Pos {
-        self.origins.get(i).map_or(Pos::NONE, |(pos, _)| *pos)
+        self.origins.get(i).map_or(Pos::NONE, |o| o.pos)
+    }
+
+    fn arg_form(&self, i: usize) -> ArgumentForm {
+        self.origins.get(i).map_or(ArgumentForm::Value, |o| o.form)
     }
 
     /// The positions Go reports for a value named in an error (a list element, a field):
@@ -1383,7 +1405,7 @@ impl Call<'_> {
     /// directly, so references and unary plus retain the operand's source.
     pub fn arg_literal_text(&mut self, i: usize) -> Option<&str> {
         let arg = *self.exprs.get(i)?;
-        let origin = self.origins.get(i).and_then(|(_, v)| *v);
+        let origin = self.origins.get(i).and_then(|o| o.source);
         let source = self
             .eng
             .scalar_literal(arg, self.env, origin, self.args.get(i)?)?;
@@ -1461,7 +1483,7 @@ impl Engine {
             .into_iter()
             .map(|child| {
                 let child = CallError {
-                    raw: e.raw,
+                    raw: e.raw || child.raw,
                     ..child
                 };
                 Engine::call_error(name, child, src, validating, validator_src).arc()
