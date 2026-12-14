@@ -154,9 +154,9 @@ impl Engine {
         path.push(label);
         self.store
             .v(owner)
-            .extra
-            .iter()
-            .flat_map(|x| &x.comps_active)
+            .comps()
+            .into_iter()
+            .flat_map(|x| &x.active)
             .filter(|(body, _)| Some(*body) != exclude)
             .flat_map(|&(body, fallback)| std::iter::once(body).chain(fallback))
             .any(|b| self.produces(b, &path, false))
@@ -165,9 +165,9 @@ impl Engine {
     pub(super) fn active_bodies(&self, v: VertexId) -> impl Iterator<Item = ExprId> + '_ {
         self.store
             .v(v)
-            .extra
-            .iter()
-            .flat_map(|x| &x.comps_active)
+            .comps()
+            .into_iter()
+            .flat_map(|x| &x.active)
             .flat_map(|&(body, fallback)| std::iter::once(body).chain(fallback))
     }
 
@@ -307,9 +307,9 @@ impl Engine {
     }
 
     /// A comprehension task of `v` completed, failed or was dropped (see
-    /// `Extra::comps_active`).
+    /// `Comprehensions::active`).
     pub(crate) fn comp_done(&mut self, v: VertexId, body: ExprId) {
-        let tasks = &mut self.store.vm(v).extra().comps_active;
+        let tasks = &mut self.store.vm(v).comps_mut().active;
         if let Some(i) = tasks.iter().position(|t| t.0 == body) {
             tasks.swap_remove(i);
         } else {
@@ -447,8 +447,7 @@ impl Engine {
         let had = self
             .store
             .v(ctx.v)
-            .extra
-            .as_ref()
+            .comps()
             .is_some_and(|e| !e.blocked.is_empty());
         if on.is_some() || had {
             let body = comp.body;
@@ -460,7 +459,7 @@ impl Engine {
                     .collect(),
                 None => Vec::new(),
             };
-            let x = self.store.vm(ctx.v).extra();
+            let x = self.store.vm(ctx.v).comps_mut();
             x.blocked.retain(|b| b.0 != body);
             if let Some(w) = on {
                 x.blocked.push((body, w, labels));

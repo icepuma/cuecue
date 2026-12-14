@@ -367,6 +367,17 @@ impl Validation {
     }
 }
 
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Comprehensions {
+    /// The comprehension tasks of the vertex (Go's parent tasks of its arcs) queued, running
+    /// or deferred: they may still add conjuncts. Track the body and fallback from when its struct
+    /// literal schedules it until it completes, fails or is dropped (`Engine::comp_done`).
+    pub active: Vec<(ExprId, Option<ExprId>)>,
+    /// Comprehensions (by body) that last waited on another vertex still being evaluated,
+    /// with the fields they declare: Go's pending arcs whose parent task is blocked.
+    pub blocked: Vec<(ExprId, VertexId, Vec<Label>)>,
+}
+
 /// Additional state for expanded vertices.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Extra {
@@ -411,10 +422,7 @@ pub(crate) struct Extra {
     pub scheduled: Option<(usize, Box<crate::engine::NodeCtx>)>,
     /// Work deferred after a reader obtained the field set or a concrete scalar.
     pub deferred_tasks: Option<Box<crate::engine::NodeCtx>>,
-    /// The comprehension tasks of the vertex (Go's parent tasks of its arcs) queued, running
-    /// or deferred: they may still add conjuncts. Track the body and fallback from when its struct
-    /// literal schedules it until it completes, fails or is dropped (`Engine::comp_done`).
-    pub comps_active: Vec<(ExprId, Option<ExprId>)>,
+    comps: Option<Box<Comprehensions>>,
     /// The vertex's error when it is only that of comprehensions still blocked when it was
     /// expanded (Go keeps their tasks, and the error in `nodeContext.errs`, until the node is
     /// finalized): a lookup before then reads the fields so far.
@@ -422,9 +430,6 @@ pub(crate) struct Extra {
     /// The cycle came from a task that failed without yielding. Go's
     /// temporary cycle placeholder is the only cycle a branch can ignore.
     pub failed_cycle: bool,
-    /// Comprehensions (by body) that last waited on another vertex still being evaluated,
-    /// with the fields they declare: Go's pending arcs whose parent task is blocked.
-    pub blocked: Vec<(ExprId, VertexId, Vec<Label>)>,
     pub allowed: Vec<Allowed>,
     pub disjuncts: Vec<Disjunct>,
     /// For disjunct vertices: the term chosen for each disjunction.
@@ -583,6 +588,14 @@ impl Vertex {
 
     pub(crate) fn extra(&mut self) -> &mut Extra {
         self.extra.get_or_insert_with(Box::default)
+    }
+
+    pub(crate) fn comps(&self) -> Option<&Comprehensions> {
+        self.extra.as_ref()?.comps.as_deref()
+    }
+
+    pub(crate) fn comps_mut(&mut self) -> &mut Comprehensions {
+        self.extra().comps.get_or_insert_default()
     }
 
     pub(crate) fn checks(&self) -> Option<&Validation> {

@@ -592,7 +592,7 @@ impl Engine {
                 .zip(px.err.as_ref())
                 .is_some_and(|(task, err)| std::sync::Arc::ptr_eq(task, err));
         let unrelated = blocked
-            && px.extra.as_ref().is_some_and(|x| {
+            && px.comps().is_some_and(|x| {
                 !x.blocked.is_empty() && x.blocked.iter().all(|(_, _, ls)| !ls.contains(&label))
             });
         // During completeAllArcs a struct can still read its declared fields.
@@ -744,7 +744,7 @@ impl Engine {
     /// Whether `label` of `p` is declared by a comprehension of `p` blocked on a vertex still
     /// being evaluated (Go's pending arc whose parent task waits): `cyclic reference`.
     fn blocked_arc(&self, p: VertexId, label: Label) -> bool {
-        self.store.v(p).extra.as_ref().is_some_and(|e| {
+        self.store.v(p).comps().is_some_and(|e| {
             e.blocked.iter().any(|(_, on, ls)| {
                 self.store.v(*on).status == Status::Expanding && ls.contains(&label)
             })

@@ -566,10 +566,15 @@ output differences below now match Go CUE v0.18.0. Six inputs timed out at that 
       comparison matched 2,358 of 2,363 inputs, including one Rust timeout
       on this case among the five differences.
 
-The latest full comparison matched 2,359 of 2,363 inputs. Rust finished
+The full comparison at `179d608a` matched 2,359 of 2,363 inputs. Rust finished
 all inputs. Go exceeded the 10-second limit on the three issue 4603 inputs
 and the large inline union in issue 4540. All other exit codes, output
 bytes and diagnostics matched.
+
+At `2bed4162`, 2,357 of 2,363 inputs matched. Go also exceeded the limit
+on issue 4540 medium. Rust exceeded it on issue 4531 large. After the
+allocation and ASCII changes, separate runs of both inputs matched the
+Go output and finished within 10 seconds. See `docs/PERFORMANCE.md`.
 
 ### Not started
 

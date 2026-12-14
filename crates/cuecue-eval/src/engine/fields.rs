@@ -427,8 +427,8 @@ impl Engine {
                     let close = embed_ctx(self, Some(c.pos));
                     self.store
                         .vm(ctx.v)
-                        .extra()
-                        .comps_active
+                        .comps_mut()
+                        .active
                         .push((c.body, c.fallback));
                     ctx.comps.push_back(Pending::Comp {
                         comp: Box::new(c),

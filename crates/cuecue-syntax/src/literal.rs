@@ -456,6 +456,9 @@ fn in_ranges(table: &[(u32, u32)], c: u32) -> bool {
 /// Go's `strconv.IsPrint` (identical to `unicode.IsPrint`): letters, marks, numbers,
 /// punctuation and symbols (categories L, M, N, P, S) plus the ASCII space.
 pub fn is_print(c: char) -> bool {
+    if c.is_ascii() {
+        return !c.is_ascii_control();
+    }
     in_ranges(print_tables::IS_PRINT, u32::from(c))
 }
 
@@ -526,6 +529,9 @@ mod tests {
 
     #[test]
     fn quote_uses_go_print_tables() {
+        for c in '\0'..='\x7f' {
+            assert_eq!(is_print(c), in_ranges(print_tables::IS_PRINT, u32::from(c)));
+        }
         // U+0378 is unassigned (not L/M/N/P/S), U+00A0 and U+2028 are spaces, U+00AD is a
         // format character: Go escapes all of them. `é` and U+1F600 are printable.
         assert_eq!(

@@ -98,3 +98,18 @@ With the probe removed, the 2,000-attribute case matched all 2,257,823 bytes fro
 The debug CLI took 9.74 seconds and Go took 2.75 seconds in one run. The highest
 resident memory samples were 2,348 MiB and 1,575 MiB respectively. Sampling every
 200 ms can miss short peaks.
+
+The next measurement compares `2bed4162` with the build that allocates the
+active and blocked comprehension lists together on first use. Both builds
+produced the same JSON and evaluation counters.
+
+| Attributes | Bytes before | Bytes after | Digest in both runs |
+| ---: | ---: | ---: | --- |
+| 1 | 4,756,096 | 4,673,944 | `9c113dd02aa19ba9` |
+| 8 | 24,363,456 | 24,077,184 | `f52c5ffbcef15cfa` |
+| 16 | 46,853,656 | 46,334,104 | `90ea606fe9269ffd` |
+
+With direct ASCII print checks, the 2,000-attribute debug run matched
+all 2,257,823 output bytes in 8.94 seconds. The highest memory sample
+was 2,033 MiB. Go took 2.65 seconds and reached 1,510 MiB. Run times
+vary with system load. The strict comparison still uses 10 seconds.
