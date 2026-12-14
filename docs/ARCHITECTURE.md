@@ -104,8 +104,10 @@ of it. Design rules:
 - **Entry points:** `Context::compile_str`, `Context::load(LoadConfig)` (module root, dir, package, `./...`,
   overlays), `Value::{lookup, fields, kind, unify, fill_path, validate, default, attributes, source,
   reference_path}`.
-- **Serde:** `Value::decode::<T: DeserializeOwned>()` and `Context::encode(&T)` (Rust value → CUE value),
-  behind the default `serde` feature. JSON and YAML export are behind features (`json` on by default, `yaml`).
+- **Serde:** The default `serde` feature provides `Context::encode(&T)` and
+  `Context::decode::<T: DeserializeOwned>(value)`. A `Value` stores a handle.
+  The context owns the data and evaluates defaults before decoding.
+  JSON and YAML export are behind features (`json` on by default, `yaml`).
 - **Host I/O behind traits:** a `FileSystem` trait (std fs default, in-memory for tests and wasm) and a
   `ModuleResolver` trait (cue.mod/pkg, gen, CUE cache, registry). `cuecue-eval` never touches I/O.
 - **Errors:** a `cuecue::Error` with a list of `Diagnostic { kind, message, span: path/line/col, cue_path }`,

@@ -30,7 +30,7 @@ impl Runtime {
 
     /// An integer.
     pub fn host_int(&mut self, i: i64) -> HostExpr {
-        self.host(Ir::Num(Num::int(i)))
+        self.host_num(Num::int(i))
     }
 
     /// The number of the CUE literal `lit` (`1.5`, `0x10`).
@@ -40,7 +40,12 @@ impl Runtime {
     /// `lit` is not a number literal.
     pub fn host_number(&mut self, lit: &str) -> Result<HostExpr, NumError> {
         let n = parse_literal(lit)?;
-        Ok(self.host(Ir::Num(n)))
+        Ok(self.host_num(n))
+    }
+
+    /// A host number with its original kind and sign, including negative zero.
+    pub fn host_num(&mut self, n: Num) -> HostExpr {
+        self.host(Ir::Num(n))
     }
 
     /// A string.

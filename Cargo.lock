@@ -304,6 +304,8 @@ dependencies = [
  "cuecue-pkg",
  "cuecue-stdlib",
  "cuecue-syntax",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

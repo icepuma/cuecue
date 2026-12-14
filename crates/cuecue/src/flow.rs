@@ -26,6 +26,7 @@ use cuecue_eval::{HostExpr, Label};
 
 pub use error::{Position, TaskContext, TaskError};
 
+use crate::MAX_NESTING_DEPTH;
 use crate::context::{Context, Value};
 use crate::error::Error;
 
@@ -421,9 +422,6 @@ pub fn field_path(ctx: &Context, v: Value) -> Vec<String> {
         .map(|l| ctx.rt.label_name(l))
         .collect()
 }
-
-/// Go's `convert.maxNestingDepth`: the deepest value a task may fill in.
-const MAX_NESTING_DEPTH: usize = 10_000;
 
 /// `d`, nested `depth` levels deep in a task's result, as a value (Go's `fromGoValue`).
 fn data_expr(ctx: &mut Context, d: &Data, depth: usize) -> Result<HostExpr, TaskError> {

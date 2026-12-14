@@ -75,6 +75,20 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
+#[cfg(feature = "serde")]
+impl serde::ser::Error for Error {
+    fn custom<T: fmt::Display>(msg: T) -> Self {
+        Self::msg(msg.to_string())
+    }
+}
+
+#[cfg(feature = "serde")]
+impl serde::de::Error for Error {
+    fn custom<T: fmt::Display>(msg: T) -> Self {
+        Self::msg(msg.to_string())
+    }
+}
+
 impl Error {
     /// Sorts the errors and removes duplicates, as `cue` does before printing them (Go's
     /// `errors.Sanitize`, `list.removeMultiples`): by own position (none first, then by

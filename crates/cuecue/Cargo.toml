@@ -7,6 +7,10 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[features]
+default = ["serde"]
+serde = ["dep:serde"]
+
 [dependencies]
 cuecue-encoding = { path = "../cuecue-encoding" }
 cuecue-eval = { path = "../cuecue-eval" }
@@ -16,6 +20,10 @@ cuecue-num = { path = "../cuecue-num" }
 cuecue-pkg = { path = "../cuecue-pkg" }
 cuecue-stdlib = { path = "../cuecue-stdlib" }
 cuecue-syntax = { path = "../cuecue-syntax" }
+serde = { workspace = true, optional = true }
+
+[dev-dependencies]
+serde_json.workspace = true
 
 [lints]
 workspace = true

@@ -5,11 +5,31 @@
 //! let v = ctx.compile_str("in.cue", "a: 1\nb: a + 1").unwrap();
 //! assert_eq!(ctx.export_json(v).unwrap(), r#"{"a":1,"b":2}"#);
 //! ```
+//!
+//! With the default `serde` feature, Rust data can be checked against a CUE schema.
+//!
+//! ```
+//! # #[cfg(feature = "serde")]
+//! # {
+//! let mut ctx = cuecue::Context::new();
+//! let data = ctx.encode(&[80_u16, 443]).unwrap();
+//! let ports = ctx.compile_str("ports.cue", "[...uint16 & >0]").unwrap();
+//! let checked = ctx.unify(&[data, ports]);
+//! assert_eq!(ctx.decode::<Vec<u16>>(checked).unwrap(), [80, 443]);
+//! # }
+//! ```
+
+/// Go's `convert.maxNestingDepth` for host values and task results.
+const MAX_NESTING_DEPTH: usize = 10_000;
 
 mod args;
 mod context;
 mod data;
 mod debug;
+#[cfg(feature = "serde")]
+mod decode;
+#[cfg(feature = "serde")]
+mod encode;
 mod error;
 pub mod flow;
 mod head;

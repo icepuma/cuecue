@@ -15,7 +15,7 @@ goroutine stack must not overflow ours.
 | parser `maxChainLevel` | 100,000 | 100,000 |
 | `adt.MaxRepeatCount` (list/string repeat) | 1,000,000 | 1,000,000 |
 | `adt.maxFuncTypeDepth`, `maxWitnesses` | 8, 48 | 8, 48 |
-| `convert.maxNestingDepth` | 10,000 | 10,000 (flow task data) |
+| `convert.maxNestingDepth` | 10,000 | 10,000 (task results and Serde encoding) |
 | YAML `MaxAliasNodes` | 50,000 | 50,000 |
 | go-yaml flow level / indents | 10,000 | 10,000 |
 | JSON nesting (Go `encoding/json`) | 10,000 | 10,000 |
