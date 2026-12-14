@@ -1291,7 +1291,7 @@ impl<'a> Pending<'a> {
                 }
             }
             Check::Expression(t) => {
-                let valid = match t {
+                let mut valid = match t {
                     Expr::Selector { x, .. } => {
                         if c.has_invalid_operand(x) {
                             false
@@ -1320,10 +1320,18 @@ impl<'a> Pending<'a> {
                         Expr::Binary { .. } | Expr::Unary { .. } | Expr::BasicLit(_)
                     )
                     && let Err(err) = c.e.is_constant(&c.ty(t), c.inherited, t)
-                    && let Some((origin, msg)) = err.overflow
-                    && std::ptr::eq(origin, t)
                 {
-                    c.errors.push(msg);
+                    // Report failed constant operations before the enclosing
+                    // call checks its arguments. Precision loss alone leaves
+                    // the type usable, unlike division by zero or typed overflow.
+                    if let Some(msg) = err.diagnostic {
+                        c.errors.push(msg);
+                        valid = false;
+                    } else if let Some((origin, msg)) = err.overflow
+                        && std::ptr::eq(origin, t)
+                    {
+                        c.errors.push(msg);
+                    }
                 }
                 if !valid {
                     invalid.insert(std::ptr::from_ref(t));
