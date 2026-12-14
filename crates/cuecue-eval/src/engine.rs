@@ -223,8 +223,8 @@ pub struct Engine {
     pub(crate) printing: Vec<VertexId>,
     /// Set when the budget is exhausted; evaluation then fails fast.
     exhausted: Option<&'static str>,
-    /// All imports into a stopped engine share one diagnostic vertex.
-    pub(crate) import_error: Option<VertexId>,
+    /// Host operations on a stopped engine share one diagnostic vertex.
+    pub(crate) stop_error: Option<VertexId>,
     /// The id of the last call started.
     pub(crate) next_call: u32,
     /// Successful calls, shared by re-evaluations in the same environment.
@@ -322,7 +322,7 @@ impl Engine {
             steps: 0,
             depth: 0,
             exhausted: None,
-            import_error: None,
+            stop_error: None,
             next_call: 0,
             call_results: FxMap::default(),
             validator_src: crate::ir::Pos::NONE,
@@ -418,6 +418,22 @@ impl Engine {
 
     pub(crate) fn stop(&mut self, message: &'static str) -> Arc<Bottom> {
         Bottom::eval(*self.exhausted.get_or_insert(message)).arc()
+    }
+
+    /// Reuse a single error result when a host retries after a stop.
+    pub(crate) fn stop_vertex(&mut self, reason: &'static str) -> VertexId {
+        if let Some(v) = self.stop_error {
+            return v;
+        }
+        let err = self.stop(reason);
+        let v = self.store.new_vertex(Label::index(0), None);
+        let node = self.store.vm(v);
+        node.kind = crate::Kind::BOTTOM;
+        node.status = crate::store::Status::Final;
+        node.arc_type = crate::ir::ArcType::Member;
+        node.err = Some(err);
+        self.stop_error = Some(v);
+        v
     }
 
     pub(crate) fn check_host_limits(&self) -> Result<(), Arc<Bottom>> {

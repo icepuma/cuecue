@@ -7,7 +7,11 @@ impl Runtime {
     /// Go's `Value.Len`. Keep the result at the input path, including errors.
     pub fn len(&mut self, v: VertexId) -> VertexId {
         self.eng.finalize(v);
-        let (value, open) = match self.eng.value_of(v) {
+        let Some(w) = self.checked_read(v) else {
+            let reason = self.stop_reason().expect("size check stopped evaluation");
+            return self.eng.stop_vertex(reason);
+        };
+        let (value, open) = match self.eng.value_of(w) {
             Value::Str(s) => (count(s.chars().count()), false),
             Value::Bytes(b) => (count(b.len()), false),
             Value::Vertex(w) if self.eng.store.v(w).is_list => {
@@ -45,6 +49,9 @@ impl Runtime {
         } else {
             self.eng.value_vertex(value)
         };
+        if let Some(reason) = self.stop_reason() {
+            return self.eng.stop_vertex(reason);
+        }
         self.place_result(v, out)
     }
 }

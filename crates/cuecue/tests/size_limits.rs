@@ -398,3 +398,133 @@ fn cached_literal_checks_selected_default_at_each_read() -> Result<(), Error> {
     assert!(ctx.literal(value).is_none());
     Ok(())
 }
+
+#[test]
+fn length_rechecks_cached_and_thawed_operands() -> Result<(), Error> {
+    for (input, message) in [
+        ("[1,2]", "list length limit exceeded"),
+        (r#""é""#, "string byte limit exceeded"),
+        ("'ab'", "string byte limit exceeded"),
+    ] {
+        let mut source = Context::new();
+        let value = source.compile_str("len.cue", input)?;
+        source.export_json(value)?;
+        let frozen = source.freeze(value);
+        let mut worker = source.fresh();
+        let copy = frozen.thaw(&mut worker);
+        for (ctx, v) in [(&mut source, value), (&mut worker, copy)] {
+            ctx.set_size_limits(SizeLimits {
+                max_string_bytes: 1,
+                max_list_len: 1,
+                ..SizeLimits::default()
+            });
+            let length = ctx.len(v);
+            assert_eq!(ctx.stop_reason(), Some(message), "{input}");
+            assert_eq!(ctx.kind(length), cuecue::Kind::BOTTOM);
+            assert_eq!(ctx.len(v), length);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn lookup_checks_each_cached_parent_without_visiting_siblings() -> Result<(), Error> {
+    for (input, path, message) in [
+        ("[1,2]", "large[0]", "list length limit exceeded"),
+        ("{x:1,y:2,z:3}", "large.x", "struct field limit exceeded"),
+    ] {
+        let mut ctx = Context::new();
+        let value = ctx.compile_str("select.cue", &format!("large: {input}\nok: 3"))?;
+        ctx.export_json(value)?;
+        ctx.set_size_limits(SizeLimits {
+            max_list_len: 1,
+            max_struct_fields: 2,
+            ..SizeLimits::default()
+        });
+        let ok = ctx.lookup_field(value, "ok").expect("unrelated field");
+        assert_eq!(ctx.int64(ok)?, 3);
+        let selected = ctx.lookup_path_value(value, &cuecue::parse_path(path)?.selectors());
+        assert_eq!(ctx.stop_reason(), Some(message));
+        let err = ctx.value_err(selected).expect("host error");
+        assert!(ctx.task_error(&err).to_string().contains(message));
+    }
+    Ok(())
+}
+
+#[test]
+fn missing_required_fields_cannot_exceed_the_vertex_budget() -> Result<(), Error> {
+    let mut ctx = Context::new();
+    let value = ctx.compile_str("required.cue", "x!: int")?;
+    ctx.set_limits(cuecue::Limits {
+        max_vertices: 32,
+        ..Default::default()
+    });
+    // Each iteration creates an error value for the missing field.
+    for _ in 0..=32 {
+        let result = ctx.value_fields(value);
+        if ctx.stop_reason().is_some() {
+            let err = result.expect_err("the last error value exceeded the vertex limit");
+            assert!(
+                ctx.task_error(&err)
+                    .to_string()
+                    .contains("evaluation vertex budget exhausted")
+            );
+            break;
+        }
+        assert_eq!(result.map_err(|e| ctx.task_error(&e))?.len(), 1);
+    }
+    assert_eq!(
+        ctx.stop_reason(),
+        Some("evaluation vertex budget exhausted")
+    );
+    Ok(())
+}
+
+#[test]
+fn cached_constraint_literals_use_the_current_byte_limit() -> Result<(), Error> {
+    for input in [
+        r#"x: >"four""#,
+        "import \"strings\"\nx: strings.HasPrefix(\"four\")",
+    ] {
+        let mut ctx = Context::new();
+        let root = ctx.compile_str("bounds.cue", input)?;
+        let x = ctx.lookup_field(root, "x").expect("constraint");
+        assert_eq!(ctx.constraints(x).len(), 1);
+        ctx.set_size_limits(SizeLimits {
+            max_string_bytes: 3,
+            ..SizeLimits::default()
+        });
+        assert!(ctx.constraints(x).is_empty());
+        assert_eq!(ctx.stop_reason(), Some("string byte limit exceeded"));
+        assert!(ctx.validators(x).is_empty());
+    }
+    Ok(())
+}
+
+#[test]
+fn validator_arguments_stop_at_the_vertex_limit() -> Result<(), Error> {
+    let mut ctx = Context::new();
+    let root = ctx.compile_str(
+        "validator.cue",
+        "import \"strings\"\nx: strings.HasPrefix(\"a\")",
+    )?;
+    let x = ctx.lookup_field(root, "x").expect("validator");
+    assert_eq!(ctx.validators(x).len(), 1);
+    ctx.set_limits(cuecue::Limits {
+        max_vertices: 64,
+        ..Default::default()
+    });
+    for _ in 0..=64 {
+        let validators = ctx.validators(x);
+        if ctx.stop_reason().is_some() {
+            assert!(validators.is_empty());
+            break;
+        }
+        assert_eq!(validators.len(), 1);
+    }
+    assert_eq!(
+        ctx.stop_reason(),
+        Some("evaluation vertex budget exhausted")
+    );
+    Ok(())
+}

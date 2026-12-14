@@ -177,7 +177,7 @@ impl Runtime {
 
     // Expansion can return a cached or thawed node evaluated under other limits.
     // Check just the requested node before copying its contents to the host.
-    fn checked_read(&mut self, v: VertexId) -> Option<VertexId> {
+    pub(crate) fn checked_read(&mut self, v: VertexId) -> Option<VertexId> {
         let w = self.resolved(v);
         self.eng.check_finalized_size(w).ok()?;
         Some(w)
@@ -545,12 +545,30 @@ impl Runtime {
         literal(&val)
     }
 
+    // Bound and validator operands can be stored inline, without a vertex
+    // of their own. Check those literals without expanding referenced fields.
+    fn checked_constraints(&mut self, v: VertexId) -> Vec<(Value, crate::Pos)> {
+        let Some(w) = self.checked_read(v) else {
+            return Vec::new();
+        };
+        let constraints = self.eng.store.v(w).constraints().to_vec();
+        for (c, _) in &constraints {
+            let args = match c {
+                Value::Bound(_, b, ..) => std::slice::from_ref(b.as_ref()),
+                Value::Validator(vd) => vd.args.as_slice(),
+                _ => continue,
+            };
+            if args.iter().any(|a| self.eng.check_scalar_size(a).is_err()) {
+                return Vec::new();
+            }
+        }
+        constraints
+    }
+
     /// Bounds and validators constraining `v` that a concrete value has not settled.
     pub fn constraints(&mut self, v: VertexId) -> Vec<Constraint> {
-        let w = self.resolved(v);
-        let cs = self.eng.store.v(w).constraints().to_vec();
         let mut out = Vec::new();
-        for (c, _) in cs {
+        for (c, _) in self.checked_constraints(v) {
             match c {
                 Value::Bound(op, b, ..) => {
                     if let Some(value) = literal(&b) {
@@ -581,21 +599,21 @@ impl Runtime {
     /// (`matchN(>=1, [{a!: int}])`, `list.MatchN(1, #S)`), in the order of
     /// `constraints`.
     pub fn validators(&mut self, v: VertexId) -> Vec<(String, Vec<VertexId>)> {
-        let w = self.resolved(v);
-        let cs = self.eng.store.v(w).constraints().to_vec();
         let mut out = Vec::new();
-        for (c, _) in cs {
+        for (c, _) in self.checked_constraints(v) {
             if let Value::Validator(vd) = c {
                 let name = self
                     .eng
                     .registry
                     .func(vd.func)
                     .map_or_else(Default::default, |f| f.name.clone());
-                let args = vd
-                    .args
-                    .iter()
-                    .map(|a| self.eng.value_vertex(a.clone()))
-                    .collect();
+                let mut args = Vec::with_capacity(vd.args.len());
+                for arg in &vd.args {
+                    args.push(self.eng.value_vertex(arg.clone()));
+                    if self.stop_reason().is_some() {
+                        return Vec::new();
+                    }
+                }
                 out.push((name, args));
             }
         }
@@ -630,7 +648,7 @@ impl Runtime {
 
     /// The constraints that match every string, or top for a bare ellipsis.
     pub fn any_field(&mut self, v: VertexId) -> Option<VertexId> {
-        let w = self.resolved(v);
+        let w = self.checked_read(v)?;
         self.constraint_field(w, Label::ANY_STRING)
     }
 
@@ -642,7 +660,7 @@ impl Runtime {
 
     /// The intersection of declared patterns that match all string labels.
     pub fn string_pattern(&mut self, v: VertexId) -> Option<VertexId> {
-        let w = self.resolved(v);
+        let w = self.checked_read(v)?;
         self.instantiate_patterns(w, Label::ANY_STRING, false)
     }
 
@@ -672,7 +690,7 @@ impl Runtime {
     /// `LookupPath(AnyIndex)`): top for `[...]`, none without an ellipsis (also for a list
     /// that is open data under `@experiment(openlists)`).
     pub fn any_element(&mut self, v: VertexId) -> Option<VertexId> {
-        let w = self.resolved(v);
+        let w = self.checked_read(v)?;
         self.constraint_element(w, Label::ANY_INDEX)
     }
 

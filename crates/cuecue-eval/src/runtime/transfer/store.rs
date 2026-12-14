@@ -12,26 +12,8 @@ impl Transfer<'_> {
     /// Check before descent and after growing either arena. A stop during
     /// transfer is permanent because some edges may already be incomplete.
     pub(super) fn stopped(&mut self) -> Option<VertexId> {
-        if let Some(error) = self.dst.import_error {
-            return Some(error);
-        }
         let reason = self.dst.stop_reason()?;
-        Some(self.stop_import(reason))
-    }
-
-    fn stop_import(&mut self, reason: &'static str) -> VertexId {
-        let err = self.dst.stop(reason);
-        let v = self
-            .dst
-            .store
-            .new_vertex(crate::label::Label::index(0), None);
-        let node = self.dst.store.vm(v);
-        node.kind = crate::Kind::BOTTOM;
-        node.status = crate::store::Status::Final;
-        node.arc_type = crate::ir::ArcType::Member;
-        node.err = Some(err);
-        self.dst.import_error = Some(v);
-        v
+        Some(self.dst.stop_vertex(reason))
     }
 
     pub(crate) fn vertex(&mut self, id: VertexId) -> VertexId {
@@ -46,7 +28,7 @@ impl Transfer<'_> {
             return v;
         }
         if self.dst.store.vertices.len() >= self.dst.limits.max_vertices {
-            return self.stop_import(crate::engine::VERTEX_LIMIT);
+            return self.dst.stop_vertex(crate::engine::VERTEX_LIMIT);
         }
         if zero {
             return self.dst.store.zero_value();
@@ -73,7 +55,7 @@ impl Transfer<'_> {
         let indexed = x.arcs.len() > INDEX_THRESHOLD;
         for arc in &mut x.arcs {
             *arc = self.vertex(*arc);
-            if let Some(error) = self.dst.import_error {
+            if let Some(error) = self.dst.stop_error {
                 return error;
             }
             if indexed {

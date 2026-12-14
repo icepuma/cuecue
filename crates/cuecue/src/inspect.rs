@@ -217,12 +217,16 @@ impl Context {
         {
             self.check_selected_kind(selected, Kind::STRUCT, v)?;
         }
+        let check = |ctx: &Self| {
+            ctx.check_running()
+                .map_err(crate::flow::TaskError::from_error)
+        };
         let fields = self.fields(selected);
-        self.check_running()
-            .map_err(crate::flow::TaskError::from_error)?;
+        check(self)?;
         let mut entries = Vec::new();
         if patterns {
             entries.extend(self.pattern_fields(v).into_iter().map(FieldEntry::Pattern));
+            check(self)?;
         }
         for mut field in fields {
             if (field.is_definition() && (!definitions || concrete))
@@ -233,6 +237,7 @@ impl Context {
             }
             if field.required && (!optional || final_data) {
                 let id = self.rt.missing_required_field(field.value.vertex(self.id));
+                check(self)?;
                 field.value = field.value.with_vertex(id);
                 field.required = false;
             }

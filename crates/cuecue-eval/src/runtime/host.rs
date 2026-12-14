@@ -177,7 +177,7 @@ impl Runtime {
             _ => {}
         }
         let (label, arc) = self.selector_label(sel).ok()?;
-        let w = self.resolved(v);
+        let w = self.checked_read(v)?;
         if let Some(a) = self.eng.store.arc(w, label) {
             let at = self.eng.store.v(a).arc_type;
             if at == ArcType::Member
@@ -211,6 +211,9 @@ impl Runtime {
         sel: Selector<'_>,
         path: Vec<Label>,
     ) -> VertexId {
+        if let Some(reason) = self.stop_reason() {
+            return self.eng.stop_vertex(reason);
+        }
         let mut err = self.missing_selector(v, sel);
         err.path = Some(path);
         let out = self.eng.value_vertex(crate::value::Value::bottom(err));

@@ -113,7 +113,7 @@ impl Runtime {
         }
         Imported {
             roots,
-            error: t.dst.import_error,
+            error: t.dst.stop_error,
             files: t.files,
             packages: t.packages,
         }
