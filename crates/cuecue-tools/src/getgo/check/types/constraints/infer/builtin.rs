@@ -55,43 +55,15 @@ impl Context<'_> {
             return false;
         }
         let site = self.ty(call);
-        let mut actual = Vec::new();
         let special = matches!(name, "new" | "Offsetof");
-        if !special {
-            let mut seen = BTreeSet::new();
-            for x in args {
-                let Some(mut values) = site.at(x).values(&mut seen) else {
-                    return false;
-                };
-                if let [arg] = values.as_mut_slice()
-                    && let Err((pos, msg)) = arg.instantiate_without_target(self.file)
-                {
-                    self.error(pos, msg);
-                    return false;
-                }
-                if values.is_empty() {
-                    self.error(
-                        x.pos(),
-                        format!("{} (no value) used as value", self.file.operand_text(x)),
-                    );
-                    return false;
-                }
-                let tuple = values.len() > 1;
-                actual.extend(values.into_iter().enumerate().map(|(i, arg)| Actual {
-                    x,
-                    mode: if tuple {
-                        super::Mode::FunctionResult(i)
-                    } else {
-                        arg.mode
-                    },
-                    ..arg
-                }));
+        let actual = if special {
+            Vec::new()
+        } else {
+            match site.builtin_operands(args, &mut BTreeSet::new()) {
+                Ok(actual) => actual,
+                Err(error) => return self.report_builtin(Err(error)),
             }
-        }
-        // go/types checks all ordinary operands before checking arity.
-        if actual.iter().any(Actual::invalid_identifier) {
-            return false;
-        }
+        };
         let found = if special { args.len() } else { actual.len() };
         let expected = match name {
             "print" | "println" | "recover" => 0,
@@ -212,6 +184,78 @@ impl Context<'_> {
 }
 
 impl<'a> Ty<'a> {
+    // go/types checks all ordinary operands before copying the first
+    // operand into the result. A sole call may supply several operands.
+    fn builtin_operands(
+        &self,
+        args: &'a [Expr],
+        seen: &mut BTreeSet<*const Expr>,
+    ) -> BuiltinResult<Vec<Actual<'a>>> {
+        let mut actual = Vec::new();
+        for x in args {
+            let mut values = self.at(x).values(seen).ok_or(None)?;
+            if let [arg] = values.as_mut_slice() {
+                arg.instantiate_without_target(self.file)?;
+            }
+            if values.is_empty() {
+                return Err(Some((
+                    x.pos(),
+                    format!("{} (no value) used as value", self.file.operand_text(x)),
+                )));
+            }
+            let tuple = values.len() > 1;
+            actual.extend(values.into_iter().enumerate().map(|(i, arg)| Actual {
+                x,
+                mode: if tuple {
+                    super::Mode::FunctionResult(i)
+                } else {
+                    arg.mode
+                },
+                ..arg
+            }));
+        }
+        if actual.iter().any(Actual::invalid_identifier) {
+            return Err(None);
+        }
+        Ok(actual)
+    }
+
+    // The argument count diagnostic of an enclosing call uses the type
+    // left in go/types' operand, even for an invalid or void builtin call.
+    pub(super) fn builtin_operand_type(
+        &self,
+        name: &str,
+        args: &'a [Expr],
+        seen: &mut BTreeSet<*const Expr>,
+    ) -> Option<String> {
+        let actual = self.builtin_operands(args, seen).ok()?;
+        let first = actual.first()?;
+        if let Some(ty) = self.numeric_operand_type(name, &actual) {
+            return Some(ty);
+        }
+        let assigned = match (name, actual.as_slice()) {
+            ("delete", [map, key]) => map.delete_key(self).ok().map(|ty| (key, ty)),
+            ("panic", [arg]) => Some((arg, arg.ty.clone())),
+            _ => None,
+        };
+        let Some((arg, target)) = assigned else {
+            return Some(arity::summary(std::slice::from_ref(first)));
+        };
+        // Assignment to an interface converts an untyped constant to
+        // its default type before checking the method set.
+        let target = if target.bound().is_none() && target.underlying().interface() {
+            &arg.ty
+        } else {
+            &target
+        };
+        if arg.untyped.is_some_and(|kind| kind != "nil")
+            && arg.conversion_error(self, target).is_none()
+        {
+            return Some(target.text());
+        }
+        Some(arity::summary(std::slice::from_ref(arg)))
+    }
+
     pub(super) fn call_text(&self) -> String {
         self.file.operand_text(self.x)
     }
@@ -239,7 +283,16 @@ impl<'a> Ty<'a> {
             return Ok(errors);
         }
         let arg = &args[0];
-        let mut map_key: Option<Ty<'_>> = None;
+        if name == "delete" {
+            let key = arg.delete_key(self)?;
+            let value = &args[1];
+            if value.ty.invalid_description() && assign::failure(&value.ty, &key).is_some() {
+                return Err(None);
+            }
+            return Ok(assign::check_value(self, value, &key, || {
+                "argument to delete".into()
+            })?);
+        }
         for base in arg.ty.underlying_types() {
             let error = match (name, base.x) {
                 ("clear", Expr::MapType { .. } | Expr::ArrayType { len: None, .. }) => continue,
@@ -256,31 +309,9 @@ impl<'a> Ty<'a> {
                     "invalid operation: cannot close non-channel {}",
                     arg.operand(self)
                 ),
-                ("delete", Expr::MapType { key, .. }) => {
-                    let key = base.at(key);
-                    if map_key.as_ref().is_some_and(|k| k.key() != key.key()) {
-                        format!(
-                            "invalid argument: maps of {} must have identical key types",
-                            arg.operand(self)
-                        )
-                    } else {
-                        map_key = Some(key);
-                        continue;
-                    }
-                }
-                ("delete", _) => format!("invalid argument: {} is not a map", arg.operand(self)),
                 _ => unreachable!("statement builtin"),
             };
             return Err((!arg.ty.invalid_description()).then_some((arg.x.pos(), error)));
-        }
-        if let Some(key) = map_key {
-            let value = &args[1];
-            if value.ty.invalid_description() && assign::failure(&value.ty, &key).is_some() {
-                return Err(None);
-            }
-            return Ok(assign::check_value(self, value, &key, || {
-                "argument to delete".into()
-            })?);
         }
         Ok(errors)
     }
@@ -355,6 +386,28 @@ impl<'a> Ty<'a> {
 }
 
 impl<'a> Actual<'a> {
+    fn delete_key(&self, site: &Ty<'_>) -> BuiltinResult<Ty<'a>> {
+        let mut key_type: Option<Ty<'a>> = None;
+        for base in self.ty.underlying_types() {
+            let message = if let Expr::MapType { key, .. } = base.x {
+                let key = base.at(key);
+                if key_type.as_ref().is_none_or(|k| k.key() == key.key()) {
+                    key_type = Some(key);
+                    continue;
+                }
+                format!(
+                    "maps of {} must have identical key types",
+                    self.operand(site)
+                )
+            } else {
+                format!("{} is not a map", self.operand(site))
+            };
+            return Err((!self.ty.invalid_description())
+                .then(|| (self.x.pos(), format!("invalid argument: {message}"))));
+        }
+        key_type.ok_or(None)
+    }
+
     fn byte_source(&self, spread: bool) -> bool {
         let mut has_string = false;
         for u in self.ty.underlying_types() {

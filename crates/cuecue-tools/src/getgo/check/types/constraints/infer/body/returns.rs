@@ -96,7 +96,7 @@ impl<'a> Body<'a> {
             }
         }
         c.ty(x.unparen())
-            .invalid_argument_type(args.as_deref(), &mut seen)
+            .invalid_argument_type(args.as_deref(), &mut seen, &|v| c.has_invalid_operand(v))
     }
 
     fn return_value(&self, c: &mut Context<'a>, mut arg: Actual<'a>, t: &'a Expr, i: usize) {

@@ -48,19 +48,33 @@ impl<'a> Ty<'a> {
         &self,
         values: Option<&[Actual<'_>]>,
         seen: &mut BTreeSet<*const Expr>,
+        invalid: &dyn Fn(&Expr) -> bool,
     ) -> String {
-        // A failed conversion or a statement builtin leaves its first
-        // operand in place. panic assigns that operand to any first.
-        if let Expr::Call { fun, args, .. } = self.x
-            && let Some(x) = args.first()
-            && (self.at(fun).is_type_operand() || self.pkg.builtin(fun).is_some())
-            && let Some(arg) = self.at(x).single(seen)
+        if let Expr::Call {
+            fun,
+            args,
+            ellipsis,
+            ..
+        } = self.x
         {
-            return if self.pkg.builtin(fun) == Some("panic") {
-                arg.ty.text()
-            } else {
-                super::arity::summary(&[arg])
-            };
+            let builtin = self
+                .pkg
+                .builtin(fun)
+                .filter(|_| self.binding(fun.unparen()).is_none());
+            if let Some(name) = builtin.filter(|name| !matches!(*name, "new" | "make")) {
+                if (*ellipsis != token::NO_POS && name != "append") || args.iter().any(invalid) {
+                    return "unknown type".into();
+                }
+                return self
+                    .builtin_operand_type(name, args, seen)
+                    .unwrap_or_else(|| "unknown type".into());
+            }
+            if let Some(x) = args.first()
+                && (self.at(fun).is_type_operand() || builtin.is_some())
+                && let Some(arg) = self.at(x).single(seen)
+            {
+                return super::arity::summary(&[arg]);
+            }
         }
         match values {
             Some([]) => {

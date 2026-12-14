@@ -1,6 +1,6 @@
 //! go/types built-ins that preserve untyped constants. Use the same exact
 //! constant arithmetic as the schema writer for implicit conversions.
-use super::{Actual, Diagnostic, Ty, assign, values};
+use super::{Actual, Diagnostic, Ty, arity, assign, values};
 use crate::getgo::render::numeric;
 
 // Updates to an operand's final type can report errors while leaving the
@@ -187,11 +187,31 @@ impl Actual<'_> {
 }
 
 impl Ty<'_> {
+    // On failure go/types retains the last converted operand. Reuse the
+    // checker so an error stops promotion at exactly the same argument.
+    pub(super) fn numeric_operand_type(&self, name: &str, args: &[Actual<'_>]) -> Option<String> {
+        match (name, args) {
+            ("min" | "max", [_, ..]) => {
+                let mut selection = Extremum::default();
+                let _ = self.extrema(name, args, &mut selection);
+                Some(arity::summary(std::slice::from_ref(
+                    &args[selection.type_index],
+                )))
+            }
+            ("complex", [x, y]) => {
+                let mut converted = None;
+                let _ = self.complex(x, y, &mut converted);
+                converted
+            }
+            _ => None,
+        }
+    }
+
     pub(super) fn numeric_call(&self, name: &str, args: &[Actual<'_>]) -> NumericResult {
         let x = &args[0];
         match name {
-            "min" | "max" => self.extrema(name, args),
-            "complex" => self.complex(x, &args[1]),
+            "min" | "max" => self.extrema(name, args, &mut Extremum::default()),
+            "complex" => self.complex(x, &args[1], &mut None),
             _ if x.ty.invalid_type() => Err(Vec::new()),
             _ if x.untyped == Some("nil") => Err(vec![(
                 x.x.pos(),
@@ -218,7 +238,35 @@ impl Ty<'_> {
         }
     }
 
-    fn complex(&self, x: &Actual<'_>, y: &Actual<'_>) -> NumericResult {
+    fn complex_float64(
+        &self,
+        x: &Actual<'_>,
+        y: &Actual<'_>,
+        converted: &mut Option<String>,
+    ) -> NumericResult {
+        let mut errors = Vec::new();
+        let float = self.at(values::basic("float64").expect("predeclared float64"));
+        let mut valid = true;
+        for (i, arg) in [x, y].into_iter().enumerate() {
+            if let Some(err) = arg.implicit_error(self, "float64") {
+                valid = false;
+                errors.push(err);
+            } else {
+                if i == 0 {
+                    *converted = Some(float.text());
+                }
+                errors.extend(self.update_expr_type(arg.x, &float));
+            }
+        }
+        if valid { Ok(errors) } else { Err(errors) }
+    }
+
+    fn complex(
+        &self,
+        x: &Actual<'_>,
+        y: &Actual<'_>,
+        converted: &mut Option<String>,
+    ) -> NumericResult {
         if x.ty.invalid_type()
             || y.ty.invalid_type()
             || x.untyped.is_some() && y.ty.invalid_underlying()
@@ -239,17 +287,7 @@ impl Ty<'_> {
                         .iter()
                         .any(|arg| matches!(self.e.is_constant(self, None, arg.x), Ok(false)))
                 {
-                    let float = self.at(values::basic("float64").expect("predeclared float64"));
-                    let mut valid = true;
-                    for arg in [x, y] {
-                        if let Some(err) = arg.implicit_error(self, "float64") {
-                            valid = false;
-                            errors.push(err);
-                        } else {
-                            errors.extend(self.update_expr_type(arg.x, &float));
-                        }
-                    }
-                    return if valid { Ok(errors) } else { Err(errors) };
+                    return self.complex_float64(x, y, converted);
                 }
                 for (arg, t) in [(x, &mut a), (y, &mut b)] {
                     if arg.untyped.and_then(values::rank).is_some()
@@ -286,6 +324,9 @@ impl Ty<'_> {
                     }
                     errors.extend(self.update_expr_type(val.x, &typed.ty));
                     *text = typed.ty.text();
+                }
+                if x.untyped.is_some() && x.untyped != Some("nil") {
+                    *converted = Some(a.clone());
                 }
                 u.key()
             }
@@ -329,14 +370,13 @@ impl Ty<'_> {
         selection.type_index
     }
 
-    fn extrema(&self, name: &str, args: &[Actual<'_>]) -> NumericResult {
+    fn extrema(&self, name: &str, args: &[Actual<'_>], selection: &mut Extremum) -> NumericResult {
         let mut errors = Vec::new();
         let mut current = &args[0];
         let mut winner = 0;
         // matchTypes promotes only the pair being compared. Each discarded
         // expression retains its last untyped kind until the final conversion.
         let mut kinds = Vec::new();
-        let mut selection = Extremum::default();
         for (i, arg) in args.iter().enumerate() {
             if arg.ty.invalid_description() {
                 return Err(errors);

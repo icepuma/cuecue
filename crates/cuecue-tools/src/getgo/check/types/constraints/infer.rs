@@ -313,7 +313,11 @@ impl<'a> Ty<'a> {
             if invalid(x) {
                 actual.push(Actual {
                     x,
-                    mode: Mode::Invalid(site.invalid_argument_type(values.as_deref(), seen)),
+                    mode: Mode::Invalid(site.invalid_argument_type(
+                        values.as_deref(),
+                        seen,
+                        &invalid,
+                    )),
                     ty: site,
                     untyped: None,
                 });
